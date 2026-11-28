@@ -19,6 +19,8 @@
     })
 
     (final: prev: {
+      brother-dcp750cn = final.callPackage ../pkgs/brother-dcp750cn { };
+
       unstable = import inputs.nixpkgs-unstable {
         inherit (prev.stdenv.hostPlatform) system;
         config.allowUnfree = true;

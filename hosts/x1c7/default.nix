@@ -78,6 +78,8 @@
     };
   });
 
+  my.services.printing.enable = true;
+
   my.services.desktop = {
     greetd = {
       greeterOutput.name = "eDP-1";

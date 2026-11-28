@@ -9,5 +9,6 @@
     ./gateway
     ./llama
     ./minecraft
+    ./printing
   ];
 }
