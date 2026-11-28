@@ -1,7 +1,7 @@
-# Common settings for the "installer" stage, shared by the SBC SD image
-# (sd-installer.nix) and the VPS installer ISO (vps-installer.nix): production
-# gateway services and agenix-managed password hashes are not used, login is by a
-# temporary password (injected by build-*.ysh in an --impure build) or public key.
+# Common settings for the "installer" stage (used by sd-installer.nix):
+# production gateway services and agenix-managed password hashes are not used,
+# login is by a temporary password (injected by build-*.ysh in an --impure
+# build) or public key.
 {
   config,
   lib,

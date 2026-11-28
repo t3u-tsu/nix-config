@@ -4,7 +4,7 @@ NixOS システムの評価・ビルド・デプロイ時に発生する障害 (
 
 | 障害種別 | エラー兆候 | 影響ホスト | 初動対応 |
 | :--- | :--- | :--- | :--- |
-| メモリ枯渇 (OOM) | `Killed (signal 9)`, `exit code 137` | `torii-chan` (RAM 1GB), ConoHa VPS (512MB プラン) | 作業機からのリモートビルド (`--build-host localhost`)，または swap の一時拡張 |
+| メモリ枯渇 (OOM) | `Killed (signal 9)`, `exit code 137` | `torii-chan` (RAM 1GB) | 作業機からのリモートビルド (`--build-host localhost`)，または swap の一時拡張 |
 | Flake lock 不整合 | `cannot update locked input`, `Git tree is dirty` | 全ホスト | 未追跡ファイルのステージング，単一 input の更新，[flake.lock](../../flake.lock) の復元 |
 | 特権昇格失敗 | `pkexec: must be run as root`, `Not authorized` | ヘッドレス機，SSH セッション | 一般ユーザーでの事前ビルドと `sudo`，または `--target-host` によるリモート適用 |
 
@@ -27,7 +27,7 @@ $ dmesg -T | tail -2
 
 ### 原因
 
-Nix の評価 (モジュールの再帰的マージやオーバーレイ解決) とパッケージのコンパイルは大量のメモリを消費する．`torii-chan` (Orange Pi Zero 3: 物理 RAM 1GB) や ConoHa VPS (512MB プラン) でローカルビルドすると実メモリが枯渇し，Linux カーネルの OOM Killer が発動する．
+Nix の評価 (モジュールの再帰的マージやオーバーレイ解決) とパッケージのコンパイルは大量のメモリを消費する．`torii-chan` (Orange Pi Zero 3: 物理 RAM 1GB) でローカルビルドすると実メモリが枯渇し，Linux カーネルの OOM Killer が発動する．
 
 ### 切り分け・復旧手順
 

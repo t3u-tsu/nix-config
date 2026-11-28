@@ -17,5 +17,5 @@
 
 ## 優先度 低
 
-- OpenTofu (`terraform/`) と Cloudflare DDNS でコード化した ConoHa VPS 構成の実機検証と，torii-chan 障害時の自動フェイルオーバーを整備する．
+- OpenTofu (`terraform/`) と Cloudflare DDNS による Google Cloud 上のフェイルオーバー構成を整備し，`torii-chan` 障害時の切り替え手順を実機検証する．
 - kagutsuchi-sama / shosoin-tan の GPU を用い，LAN 内で共用可能なローカル LLM API サーバーを常時稼働させる (BrokenPC での `llama.cpp` PoC は検証済み)．

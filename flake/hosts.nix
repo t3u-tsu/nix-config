@@ -35,8 +35,7 @@ let
       profile = "desktop";
     };
 
-    # Nebula gateway / Lighthouse + DDNS. The same role runs on the physical
-    # SBC or the failover VPS, one at a time.
+    # Nebula gateway / Lighthouse + DDNS.
     torii-chan = {
       profile = "gateway";
       variants = {
@@ -63,10 +62,6 @@ let
             ../hosts/torii-chan/sbc.nix
             ../hosts/torii-chan/fs-sd.nix
           ];
-        };
-        vps = {
-          system = "x86_64-linux";
-          extraModules = [ ../hosts/torii-chan/vps.nix ];
         };
       };
     };
