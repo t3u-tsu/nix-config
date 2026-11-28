@@ -67,17 +67,18 @@ nix-config/                          # ルートフォルダ
 ├── agenix-master-key                # [セキュアメモ] AGE-SECRET-KEY-1... (agenix-rekey Master 鍵)
 ├── nebula-ca/                       # [サブフォルダ] オフライン CA 秘密鍵バックアップ
 │   └── ca.key                       # [セキュアメモ] Nebula ルート CA 秘密鍵
-└── ssh/                             # [サブフォルダ] 対外認証・フェイルオーバー用 SSH 鍵
+└── ssh/                             # [サブフォルダ] 開発端末のユーザー SSH 鍵
     ├── BrokenPC                     # [SSH キー] BrokenPC の id_ed25519 (秘密鍵・公開鍵)
-    ├── x1c7                         # [SSH キー] x1c7 の id_ed25519 (秘密鍵・公開鍵)
-    └── torii-chan                   # [SSH キー] torii-chan の ssh_host_ed25519_key (VPS フェイルオーバー用ホスト鍵)
+    └── x1c7                         # [SSH キー] x1c7 の id_ed25519 (秘密鍵・公開鍵)
 ```
 
 | アイテム | 種別 | 格納内容 | 説明 |
 | :--- | :--- | :--- | :--- |
 | `nix-config/agenix-master-key` | セキュアメモ | `AGE-SECRET-KEY-1...` | agenix-rekey の Master age 秘密鍵．Bech32 形式テキストとして保持する． |
 | `nix-config/nebula-ca/ca.key` | セキュアメモ | `ca.key` | Nebula ルート CA 秘密鍵のディザスタリカバリ用バックアップ． |
-| `nix-config/ssh/<hostname>` | SSH キー | `id_ed25519` / `ssh_host_ed25519_key` | 開発端末のユーザー SSH 鍵 (`BrokenPC`, `x1c7`) および `torii-chan` の VPS フェイルオーバー用 SSH ホスト鍵を Bitwarden の SSH キーアイテム形式で保管し，復旧時に取り出す． |
+| `nix-config/ssh/<hostname>` | SSH キー | `id_ed25519` | 開発端末 (`BrokenPC`, `x1c7`) のユーザー SSH 鍵を Bitwarden の SSH キーアイテム形式で保管し，復旧時に取り出す． |
+
+GCP フェイルオーバー用 VM (`torii-chan-gcp`) の SSH ホスト鍵は物理 SBC (`torii-chan`) から分離し，GCP Secret Manager (`torii-chan-ssh-host-key`) に保管する．公開鍵は [hosts/torii-chan/gcp.nix](../../hosts/torii-chan/gcp.nix) に設定し，`just secret rekey` により `secrets/rekeyed/hosts/torii-chan-gcp/` へ再暗号化する (手順は [GCP フェイルオーバー運用マニュアル](gcp-failover.md) 参照)．
 
 ### 2.2 RAM tmpfs 一時展開と自動消去
 
@@ -102,8 +103,7 @@ secrets/
 │       ├── backup/                  # Restic バックアップ (password.age, ssh_key.age)
 │       ├── ddns/                    # Cloudflare DDNS (cloudflare_api.env.age)
 │       ├── discord-bridge/          # Discord Bot トークン (bridge.env.age)
-│       ├── signing/                 # 署名用秘密鍵 (ssh_signing_key.age, gpg_private_key.age)
-│       └── conoha-vps-mcp/          # ConoHa API 認証情報 (credentials.env.age)
+│       └── signing/                 # 署名用秘密鍵 (ssh_signing_key.age, gpg_private_key.age)
 └── rekeyed/                         # agenix rekey で自動生成されるホスト・ユーザー別 .age 群 (Git 管理)
     ├── home/<hostname>/<username>/  # home-manager シークレット (ユーザー SSH 鍵で復号)
     └── hosts/<hostname>/            # NixOS ホストシークレット (ホスト SSH 鍵で復号)
@@ -386,4 +386,5 @@ Active: active (running)
 - [ネットワークアーキテクチャ](../architecture/network-topology.md) — ネットワーク構成とメッシュ VPN 仕様
 - [新規ホスト追加手順](adding-a-host.md) — 新規ハードウェア・ノード追加時の詳細手順
 - [非常用 SSH アクセス運用マニュアル (Cloudflare Tunnel)](emergency-cf-ssh.md) — Cloudflare Tunnel 経由の非常用アクセス手順
+- [GCP フェイルオーバー運用マニュアル](gcp-failover.md) — `torii-chan-gcp` の専用ホスト鍵登録と切替手順
 - [トラブルシューティング: 認証・シークレット](../troubleshooting/secrets-and-auth.md) — 鍵認証・復号失敗時の切り分けと対処

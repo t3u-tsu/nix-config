@@ -9,6 +9,8 @@
     ../../nixos/profiles/sbc
   ];
 
+  my.services.gateway.ddns.extraDomains = [ "torii-chan-sbc.t3u.uk" ];
+
   boot.loader = {
     generic-extlinux-compatible.enable = true;
     grub.enable = false;

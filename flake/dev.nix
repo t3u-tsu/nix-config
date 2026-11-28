@@ -137,11 +137,14 @@ in
           config.agenix-rekey.package
           pkgs.age
           pkgs.bitwarden-cli
+          pkgsYsh.unstable.cf
           pkgs.cloudflared
           pkgs.convco
           pkgs.curl
+          pkgs.dig
           pkgs.gh
           pkgs.git
+          pkgs.google-cloud-sdk
           pkgs.just
           pkgs.mkpasswd
           pkgs.nebula

@@ -25,6 +25,9 @@ mod nebula 'just/nebula.just'
 # Hardware quirks and recovery helpers.
 mod hardware 'just/hardware.just'
 
+# GCP failover instance and image deployment operations.
+mod gcp 'just/gcp.just'
+
 # Shortcut: Build and activate system configuration.
 switch *args:
     @just system switch "$@"

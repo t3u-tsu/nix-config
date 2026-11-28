@@ -1,75 +1,41 @@
-# ConoHa VPS Infrastructure (`terraform/`)
+# Cloud Failover Infrastructure (`terraform/`)
 
-Infrastructure as Code managed via [OpenTofu](https://opentofu.org/) (`tofu`) for the failover Lighthouse and relay VPS (`torii-chan-vps`).
+OpenTofu (`tofu`) configuration for the on-demand Google Cloud failover gateway (`torii-chan-gcp`) in Osaka (`asia-northeast2`).
 
-## Resources Overview
+Remote state is stored in a GCS bucket configured through a local `backend.hcl`. Local state files, `backend.hcl`, and `terraform.tfvars` are excluded by [.gitignore](.gitignore).
 
-| Resource | Terraform Name | Description |
-| :--- | :--- | :--- |
-| SSH Key Pair | `conohavps_keypair.t3u` | Operator SSH public key. |
-| Security Group | `conohavps_securitygroup.torii_chan` | Allows TCP 22 (SSH), UDP 4242 (Nebula), ICMP, and all IPv4 outbound. |
-| Storage Volume | `conohavps_volume.boot` | 30 GB SSD boot volume (`c3j1-ds02-boot`). |
-| Compute Instance | `conohavps_instance.torii_chan` | 512 MB VPS plan (`g2l-t-c1m512`) in region `c3j1`. |
+## Resources
 
-## Environment Variables & Credentials
-
-Export credentials to the environment before running `tofu`:
-
-```bash
-# ConoHa API credentials (set directly or injected from Bitwarden)
-export CONOHAVPS_USER_ID="<openstack-user-id>"
-export CONOHAVPS_PASSWORD="<openstack-password>"
-export CONOHAVPS_TENANT_ID="<openstack-tenant-id>"
-
-# Required Terraform inputs
-export TF_VAR_admin_password="<secure-root-password>"
-export TF_VAR_ssh_public_key="ssh-ed25519 AAAA... t3u@BrokenPC"
-```
-
-## CLI Operations
-
-```bash
-tofu init      # Install provider plugins
-tofu validate  # Validate syntax
-tofu plan      # Inspect planned infrastructure changes
-tofu apply     # Provision VPS (starts billing; requires user approval)
-tofu output -json torii_chan_addresses  # Retrieve assigned public IP
-tofu destroy   # Tear down VPS and stop billing (requires user approval)
-```
-
-> [!WARNING]
-> Running `tofu apply` incurs monthly/hourly VPS charges. Modifying `admin_password` forces recreation of the VPS instance. State is stored locally in `terraform.tfstate` (excluded by [.gitignore](.gitignore)).
-
-## NixOS Installation via Rescue ISO
-
-Boot the custom minimal NixOS ISO through ConoHa API rescue mode:
-
-```bash
-# 1. Provision base instance (Debian bootstrap)
-tofu apply
-
-# 2. Inject NixOS installer ISO and boot into rescue mode
-./scripts/nixos-iso.ysh install <instance_id> ../result-iso/iso/nixos-*.iso
-
-# 3. Connect via ConoHa VNC Console, configure network, partition, and install NixOS
-#    (See hosts/torii-chan/install-nixos.sh)
-
-# 4. Eject installer ISO and reboot into installed NixOS system
-./scripts/nixos-iso.ysh eject <instance_id>
-
-# 5. Extract public IP and apply NixOS configuration over SSH
-tofu output -json torii_chan_addresses
-```
-
-### ISO Helper Tool ([scripts/nixos-iso.ysh](scripts/nixos-iso.ysh))
-
-| Subcommand | Function |
+| Resource | Purpose |
 | :--- | :--- |
-| `install <instance_id> <iso_path>` | Uploads ISO to Glance Image API, stops server, attaches rescue ISO, and starts VM. |
-| `eject <instance_id>` | Stops server, terminates rescue mode, and reboots VM from root disk. |
-| `status <instance_id>` | Queries OpenStack Nova instance state, task status, and IP addresses. |
+| `google_project_service.apis` | Enables Compute Engine, Cloud Storage, and Secret Manager APIs |
+| `google_service_account.failover` | Dedicated identity for the failover VM (`torii-chan-gcp`) |
+| `google_secret_manager_secret.host_key` | Holds the SSH host key (`torii-chan-ssh-host-key`), populated out-of-band via `gcloud` |
+| `google_secret_manager_secret_iam_member.host_key_accessor` | Grants `roles/secretmanager.secretAccessor` exclusively to the failover service account |
+| `google_storage_bucket.images` | Staging bucket for NixOS GCE image tarballs with a 1-day auto-delete lifecycle rule and `soft_delete_policy` disabled (`retention_duration_seconds = 0`) |
+| `google_compute_instance.failover` | Standby `e2-micro` VM (`TERMINATED` when idle, `pd-standard` 10 GiB, `STANDARD` network tier) |
+| `google_compute_firewall.allow_nebula` | Allows UDP `4242` from `0.0.0.0/0` to `torii-chan-gateway` |
+| `google_compute_firewall.allow_minecraft` | Allows TCP `25565` from `0.0.0.0/0` to `torii-chan-gateway` |
+
+## Cost Profile
+
+While the VM remains `TERMINATED` on standby, only the 10 GiB `pd-standard` boot disk incurs charges (~$0.52/month in `asia-northeast2`). Image staging tarballs expire after 1 day with soft-delete disabled (`retention_duration_seconds = 0`), and no static IP address or custom image is retained.
+
+## Workflow
+
+1. Create local `backend.hcl` (GCS state bucket) and `terraform.tfvars` (`gcp_project_id = "<your-project-id>"`).
+2. Apply base infrastructure without `boot_image` to provision APIs, the service account, Secret Manager, the staging bucket, and firewall rules:
+
+```sh
+tofu init -backend-config=backend.hcl
+tofu apply
+```
+
+3. Upload the dedicated `torii-chan-gcp` SSH host key version out-of-band via `gcloud secrets versions add torii-chan-ssh-host-key --data-file=...` and rekey secrets (`just secret rekey`).
+4. Run `just gcp deploy-image` to build and upload the NixOS GCE image, create or replace the standby VM via OpenTofu, and delete temporary staging artifacts. Any apply that recreates the VM must go through `just gcp deploy-image` rather than manual `boot_image` edits.
 
 ## References
 
-- VPS failover & recovery runbook: [docs/operations/vps-failover.md](../docs/operations/vps-failover.md)
+- GCP failover runbook: [docs/operations/gcp-failover.md](../docs/operations/gcp-failover.md)
 - Network topology: [docs/architecture/network-topology.md](../docs/architecture/network-topology.md)
+- Gateway host configuration: [hosts/torii-chan/README.md](../hosts/torii-chan/README.md)

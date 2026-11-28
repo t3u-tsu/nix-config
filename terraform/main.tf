@@ -1,0 +1,136 @@
+resource "google_project_service" "apis" {
+  for_each = toset([
+    "compute.googleapis.com",
+    "storage.googleapis.com",
+    "secretmanager.googleapis.com",
+  ])
+
+  service            = each.value
+  disable_on_destroy = false
+}
+
+resource "google_service_account" "failover" {
+  account_id   = var.instance_name
+  display_name = "torii-chan GCP failover VM"
+}
+
+# Secret versions are added out-of-band via gcloud so plaintext never enters state.
+resource "google_secret_manager_secret" "host_key" {
+  secret_id = "torii-chan-ssh-host-key"
+
+  replication {
+    auto {}
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_secret_manager_secret_iam_member" "host_key_accessor" {
+  secret_id = google_secret_manager_secret.host_key.secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.failover.email}"
+}
+
+resource "google_storage_bucket" "images" {
+  name                        = "${var.gcp_project_id}-nixos-images"
+  location                    = upper(var.gcp_region)
+  uniform_bucket_level_access = true
+  force_destroy               = true
+
+  soft_delete_policy {
+    retention_duration_seconds = 0
+  }
+
+  lifecycle_rule {
+    condition {
+      age = 1
+    }
+    action {
+      type = "Delete"
+    }
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+# Defer VM creation until the first NixOS custom image is uploaded.
+resource "google_compute_instance" "failover" {
+  count = var.boot_image != null ? 1 : 0
+
+  name                      = var.instance_name
+  machine_type              = "e2-micro"
+  zone                      = var.gcp_zone
+  desired_status            = "TERMINATED"
+  allow_stopping_for_update = true
+  can_ip_forward            = true
+  tags                      = ["torii-chan-gateway"]
+
+  boot_disk {
+    initialize_params {
+      image = var.boot_image
+      type  = "pd-standard"
+      size  = var.boot_disk_size_gb
+    }
+  }
+
+  network_interface {
+    network = "default"
+    access_config {
+      network_tier = "STANDARD"
+    }
+  }
+
+  service_account {
+    email  = google_service_account.failover.email
+    scopes = ["cloud-platform"]
+  }
+
+  metadata = {
+    enable-oslogin     = "FALSE"
+    serial-port-enable = "TRUE"
+  }
+
+  # NixOS GCE images do not ship Microsoft-signed UEFI binaries.
+  shielded_instance_config {
+    enable_secure_boot          = false
+    enable_vtpm                 = true
+    enable_integrity_monitoring = true
+  }
+
+  # Manual start/stop during failover should not be reverted by subsequent applies.
+  lifecycle {
+    ignore_changes = [desired_status]
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_compute_firewall" "allow_nebula" {
+  name    = "${var.instance_name}-allow-nebula"
+  network = "default"
+
+  allow {
+    protocol = "udp"
+    ports    = ["4242"]
+  }
+
+  source_ranges = ["0.0.0.0/0"]
+  target_tags   = ["torii-chan-gateway"]
+
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_compute_firewall" "allow_minecraft" {
+  name    = "${var.instance_name}-allow-minecraft"
+  network = "default"
+
+  allow {
+    protocol = "tcp"
+    ports    = ["25565"]
+  }
+
+  source_ranges = ["0.0.0.0/0"]
+  target_tags   = ["torii-chan-gateway"]
+
+  depends_on = [google_project_service.apis]
+}

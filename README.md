@@ -38,7 +38,7 @@ Declarative NixOS configuration managing desktops, servers, and network gateways
 - [secrets/](secrets/) — Encrypted secrets managed via agenix-rekey
 - [scripts/](scripts/) — Fleet management and maintenance scripts
 - [just/](just/) — Modular `just` recipe files (`system`, `secret`, `update`, `qa`, `docs`, `nebula`, `hardware`)
-- [terraform/](terraform/) — ConoHa VPS infrastructure definitions (OpenTofu)
+- [terraform/](terraform/) — Cloud failover infrastructure definitions (OpenTofu)
 - [docs/](docs/) — Architecture designs, operational runbooks, hardware guides, and troubleshooting procedures
 
 See [docs/architecture/overview.md](docs/architecture/overview.md) for system architecture and module evaluation flow.
@@ -55,9 +55,7 @@ Available host configurations (defined in [flake/hosts.nix](flake/hosts.nix)):
 | `BrokenPC` | Portable gaming laptop (HP Victus 16-e1065AX) |
 | `shosoin-tan`, `kagutsuchi-sama`, `sando-kun` | Tower server cluster |
 | `torii-chan-sd` / `torii-chan-hdd` | Edge VPN gateway on Orange Pi Zero 3 SBC (SD / HDD boot) |
-| `torii-chan-vps` | Failover gateway on ConoHa VPS (x86_64) |
 | `torii-chan-sd-installer` | SD card installer image ([hosts/torii-chan/build-sd-image.ysh](hosts/torii-chan/build-sd-image.ysh)) |
-| `torii-chan-vps-iso` | VPS rescue installer ISO package (`nix build .#torii-chan-vps-iso`) |
 
 Apply configuration locally:
 ```bash

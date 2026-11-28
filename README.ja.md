@@ -38,7 +38,7 @@ Nix Flakes でデスクトップ，サーバー群，ネットワークゲート
 - [secrets/](secrets/) — agenix-rekey で暗号化された秘密情報
 - [scripts/](scripts/) — クラスタ運用・保守スクリプト
 - [just/](just/) — 用途別の `just` レシピ群 (`system`, `secret`, `update`, `qa`, `docs`, `nebula`, `hardware`)
-- [terraform/](terraform/) — ConoHa VPS インフラの OpenTofu 定義
+- [terraform/](terraform/) — クラウドフェイルオーバー基盤の OpenTofu 定義
 - [docs/](docs/) — 設計仕様，運用手順書，ハードウェア解説，障害復旧手順
 
 システムアーキテクチャとモジュール評価フローは [docs/architecture/overview.md](docs/architecture/overview.md) を参照．
@@ -55,9 +55,7 @@ Nix Flakes でデスクトップ，サーバー群，ネットワークゲート
 | `BrokenPC` | 可搬ゲーミングノートPC (HP Victus 16-e1065AX) |
 | `shosoin-tan`, `kagutsuchi-sama`, `sando-kun` | タワーサーバークラスタ |
 | `torii-chan-sd` / `torii-chan-hdd` | Orange Pi Zero 3 SBC 上のエッジ VPN ゲートウェイ (SD / HDD ブート) |
-| `torii-chan-vps` | ConoHa VPS 上のフェイルオーバーゲートウェイ (x86_64) |
 | `torii-chan-sd-installer` | SD カードインストーライメージ ([hosts/torii-chan/build-sd-image.ysh](hosts/torii-chan/build-sd-image.ysh)) |
-| `torii-chan-vps-iso` | VPS レスキューインストーラ ISO パッケージ (`nix build .#torii-chan-vps-iso`) |
 
 ローカルマシンへの設定適用:
 ```bash

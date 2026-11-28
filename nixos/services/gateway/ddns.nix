@@ -4,7 +4,7 @@ let
   cfg = config.my.services.gateway;
 in
 {
-  config = lib.mkIf cfg.enable {
+  config = lib.mkIf (cfg.enable && cfg.ddns.enable) {
     services.ddclient = {
       enable = true;
       protocol = "cloudflare";
@@ -17,7 +17,8 @@ in
         "torii-chan.t3u.uk"
         "mc.t3u.uk"
         "*.mc.t3u.uk"
-      ];
+      ]
+      ++ cfg.ddns.extraDomains;
       extraConfig = "password_env=CLOUDFLARE_API_TOKEN";
     };
 

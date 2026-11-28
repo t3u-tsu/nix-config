@@ -39,7 +39,7 @@ flowchart TD
     CheckCert -- No --> CheckFirewall{"UDP 4242 受信許可?"}
     CheckFirewall -- No --> FixFW["ファイアウォール (iptables) / ルータの UDP 4242 開放"]
     CheckFirewall -- Yes --> CheckLighthouse{"Lighthouse (torii-chan) 稼働?"}
-    CheckLighthouse -- No --> RescueLighthouse["torii-chan 復旧 または VPS フェイルオーバー"]
+    CheckLighthouse -- No --> RescueLighthouse["torii-chan 復旧"]
     CheckLighthouse -- Yes --> OtherNet["物理 NIC / ルーティング障害調査"]
 ```
 
@@ -95,7 +95,7 @@ Cloudflare Tunnel 経由の接続も不可能な場合は，実機に物理デ�
    ```
 
 3. ファイアウォールとルータで UDP 4242 の受信許可を確認する．
-4. Lighthouse (`torii-chan`) の稼働を確認し，停止している場合は [VPS フェイルオーバー手順](../operations/vps-failover.md) を実施する．
+4. Lighthouse (`torii-chan`) の稼働を確認し，停止している場合は再起動・復旧する．
 
 #### 対策 3: ノード証明書の再発行
 
@@ -234,7 +234,6 @@ getent hosts torii-chan.t3u.uk
 - [目次](../README.md) — 全ドキュメントの索引
 - [非常用 SSH アクセス運用マニュアル (Cloudflare Tunnel)](../operations/emergency-cf-ssh.md) — Cloudflare Tunnel を用いた非常用帯域外 SSH アクセス
 - [ネットワークアーキテクチャ設計](../architecture/network-topology.md) — Nebula メッシュネットワーク，IP 体系，DNS 設計
-- [VPS フェイルオーバー手順](../operations/vps-failover.md) — ConoHa VPS プロビジョニング & フェイルオーバー切替手順
 - [シークレット & 鍵ライフサイクル管理](../operations/secret-management.md) — agenix-rekey, age, Bitwarden による鍵・暗号化管理方針
 - [Nebula モジュール実装](../../nixos/networking/nebula.nix) — 本リポジトリの Nebula メッシュ VPN 定義
 - [ローカルネットワーク最適化モジュール](../../nixos/networking/local-network.nix) — NAT loopback 回避と hosts / gai.conf 最適化

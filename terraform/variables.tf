@@ -1,34 +1,34 @@
+variable "gcp_project_id" {
+  description = "Google Cloud project ID for failover resources."
+  type        = string
+}
+
+variable "gcp_region" {
+  description = "Primary Google Cloud region."
+  type        = string
+  default     = "asia-northeast2"
+}
+
+variable "gcp_zone" {
+  description = "Compute Engine zone for the failover VM."
+  type        = string
+  default     = "asia-northeast2-a"
+}
+
 variable "instance_name" {
-  description = "ConoHa VPS instance name (metadata.instance_name_tag)"
+  description = "Name of the failover VM and its dedicated service account ID."
   type        = string
-  default     = "torii-chan"
+  default     = "torii-chan-gcp"
 }
 
-variable "flavor_id" {
-  description = "ConoHa VPS Flavor ID (512MB plan: g2l-t-c1m512 = 1 vCPU / 512MB)"
-  type        = string
-  default     = "3f8244e7-c7a2-4c60-84b9-cd76dd98a177"
-}
-
-variable "boot_image_id" {
-  description = "ConoHa stock image ID for creating the boot volume. Temporary OS (vmi-debian-12.05-amd64) until NixOS is installed over it via rescue ISO"
-  type        = string
-  default     = "859b738c-b817-4b93-9e17-694cd6c37eb1"
-}
-
-variable "boot_volume_size" {
-  description = "Boot volume size (GB). ConoHa accepted values: 30/100/200/500/1000/5000/10000"
+variable "boot_disk_size_gb" {
+  description = "Size of the pd-standard boot disk in GiB."
   type        = number
-  default     = 30
+  default     = 10
 }
 
-variable "admin_password" {
-  description = "Instance admin password (9-70 chars, must include uppercase/lowercase letters, digits and symbols). Must be set via TF_VAR_admin_password or *.tfvars"
+variable "boot_image" {
+  description = "Versioned GCE custom image name (e.g. torii-chan-gcp-YYYYMMDD-HHMMSS). Leave null during initial base-infrastructure apply."
   type        = string
-  sensitive   = true
-}
-
-variable "ssh_public_key" {
-  description = "SSH public key (registered in keypair t3u; use the same key as authorizedKeys in vps.nix)"
-  type        = string
+  default     = null
 }

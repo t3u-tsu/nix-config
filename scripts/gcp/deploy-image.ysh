@@ -1,0 +1,146 @@
+#!/usr/bin/env ysh
+#
+# Builds the torii-chan-gcp NixOS GCE image, uploads it to GCS, registers a
+# temporary GCE image, applies OpenTofu, and removes staging artifacts so
+# ongoing custom-image storage stays at $0.
+#
+# Usage:
+#   ysh scripts/gcp/deploy-image.ysh [--keep-image]
+
+source $_this_dir/../lib/common.ysh
+
+shopt --unset verbose_errexit
+
+proc usage(; ; to_stderr=false) {
+  var line = 'usage: ysh scripts/gcp/deploy-image.ysh [--keep-image]'
+  if (to_stderr) {
+    echo $line >&2
+  } else {
+    echo $line
+  }
+}
+
+proc require_cmd(name) {
+  if (not command_exists(name)) {
+    die $"required command not found: ${name}"
+  }
+}
+
+var created_image = ''
+var uploaded_gcs = ''
+var keep_image = false
+
+proc cleanup_staging {
+  if (keep_image) { return }
+  if (created_image !== '') {
+    echo $"Cleaning up temporary GCE image ${created_image}"
+    try { gcloud compute images delete $created_image --quiet }
+    setglobal created_image = ''
+  }
+  if (uploaded_gcs !== '') {
+    echo $"Cleaning up GCS staging object ${uploaded_gcs}"
+    try { gcloud storage rm $uploaded_gcs }
+    setglobal uploaded_gcs = ''
+  }
+}
+
+proc check_vm_not_running(; zone) {
+  var status = ''
+  try {
+    setvar status = $(gcloud compute instances describe torii-chan-gcp --zone=$zone --format='value(status)' 2>/dev/null).trim()
+  }
+  if (_error.code === 0 and status === 'RUNNING') {
+    die 'torii-chan-gcp is currently RUNNING; stop it first (just gcp down) before replacing the boot image'
+  }
+}
+
+proc main(; argv) {
+  for arg in (argv) {
+    if (arg === '--keep-image') {
+      setglobal keep_image = true
+    } elif (arg === '-h' or arg === '--help') {
+      usage
+      exit 0
+    } else {
+      usage (to_stderr=true)
+      exit 2
+    }
+  }
+
+  for cmd in (['tofu', 'gcloud', 'nix']) {
+    require_cmd $cmd
+  }
+
+  trap --add EXIT { cleanup_staging }
+
+  cd $_this_dir/../.. {
+    var bucket = $(tofu -chdir=terraform output -raw images_bucket).trim()
+    if (bucket === '') {
+      die 'tofu output images_bucket is empty'
+    }
+
+    var zone = get(ENV, 'GCP_ZONE', '')
+    if (zone === '') {
+      try { setvar zone = $(tofu -chdir=terraform output -raw instance_zone 2>/dev/null).trim() }
+      if (_error.code !== 0 or zone === '' or zone === 'null') {
+        setvar zone = 'asia-northeast2-a'
+      }
+    }
+
+    check_vm_not_running (zone)
+
+    var out_path = $(nix build '.#nixosConfigurations.torii-chan-gcp.config.system.build.googleComputeImage' --no-link --print-out-paths).trim()
+    var tarballs = glob($"${out_path}/*.raw.tar.gz")
+    if (len(tarballs) !== 1) {
+      die $"expected 1 *.raw.tar.gz in ${out_path}, found $[len(tarballs)]"
+    }
+    var tarball = tarballs[0]
+
+    var image_name = $(date -u '+torii-chan-gcp-%Y%m%d-%H%M%S')
+    var gcs_uri = $"gs://${bucket}/${image_name}.tar.gz"
+
+    echo $"Uploading ${tarball} -> ${gcs_uri}"
+    gcloud storage cp $tarball $gcs_uri
+    setglobal uploaded_gcs = gcs_uri
+
+    echo $"Creating GCE image ${image_name}"
+    gcloud compute images create $image_name \
+      --source-uri=$gcs_uri \
+      --guest-os-features=UEFI_COMPATIBLE \
+      --family=torii-chan-gcp
+    setglobal created_image = image_name
+
+    check_vm_not_running (zone)
+
+    echo $"Applying OpenTofu with boot_image=${image_name}"
+    tofu -chdir=terraform apply -var=$"boot_image=${image_name}"
+
+    var tfvars = 'terraform/terraform.tfvars'
+    if (file_exists(tfvars)) {
+      var content = ''
+      read --all (&content) < $tfvars
+      var lines = content.split(u'\n')
+      if (len(lines) > 0 and lines[-1] === '') {
+        call lines->pop()
+      }
+      var out_lines = []
+      var updated = false
+      for line in (lines) {
+        if (line ~ / ^ space* 'boot_image' space* '=' /) {
+          call out_lines->append($"boot_image = \"${image_name}\"")
+          setvar updated = true
+        } else {
+          call out_lines->append(line)
+        }
+      }
+      if (not updated) {
+        call out_lines->append($"boot_image = \"${image_name}\"")
+      }
+      write -- $[join(out_lines, u'\n')] > $tfvars
+    }
+  }
+}
+
+if is-main {
+  main (ARGV)
+}
