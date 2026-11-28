@@ -59,10 +59,10 @@ Credentials for external services (Discord bot tokens) are managed in [secrets/m
 
 ```bash
 # Check Discord bridge status
-echo 'status' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
+echo '{"v":1,"op":"status"}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
 
-# Create a guild invitation token
-echo 'invite-create nitac23s' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
+# Create a single-use guild invitation token
+echo '{"v":1,"op":"invite.create","server":"nitac23s","name":"AdminTeam"}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
 
 # Trigger manual plugin updates via nvfetcher
 nix run nixpkgs#nvfetcher

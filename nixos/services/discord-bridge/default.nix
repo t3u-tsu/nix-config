@@ -13,7 +13,7 @@ let
 
   bridgePkg = inputs.minecraft-discord-bridge.packages.${pkgs.stdenv.hostPlatform.system}.default;
 
-  # Read at start so the values never enter the world-readable Nix store.
+  # Read at start so the secret values never enter the world-readable Nix store.
   secretEnv = lib.concatStringsSep "\n" (
     lib.mapAttrsToList (
       name: file: "export ${name}=\"$(cat ${lib.escapeShellArg file})\""
@@ -70,6 +70,7 @@ in
         RuntimeDirectory = "minecraft-discord-bridge";
         User = "minecraft";
         Group = "minecraft";
+        UMask = "0027";
       };
     };
   };

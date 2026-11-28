@@ -14,6 +14,7 @@ NixOS service module integrating the Go-based [minecraft-discord-bridge](https:/
 - Exposes a local UNIX domain socket at `/run/minecraft-discord-bridge/bridge.sock` for operator queries.
 - Operates under a dedicated unprivileged `minecraft` user and group for privilege separation.
 - Injects Discord bot tokens from an agenix environment file, and reads server RCON passwords from local secret files at start through `environmentSecretFiles`.
+- Restricts management socket connections to the bridge process UID, root, and `settings.bridge.socket_allowed_uids` (SO_PEERCRED).
 
 ## Configuration Example
 
@@ -24,14 +25,15 @@ my.services.minecraft-discord-bridge = {
     discord.admin_guild_id = "1457...";
     database.path = "/var/lib/minecraft-discord-bridge/bridge.db";
     bridge.socket_path = "/run/minecraft-discord-bridge/bridge.sock";
-    servers.my-server = {
+    servers.nitac23s = {
       network = "tcp";
       address = "127.0.0.1:25575";
-      whitelist_path = "/srv/minecraft/my-server/whitelist.json";
+      whitelist_path = "/srv/minecraft/nitac23s/whitelist.json";
+      bedrock_prefix = ".";
     };
   };
   environmentFiles = [ config.age.secrets.bridge_env.path ];
-  environmentSecretFiles.RCON_PASS_my-server = config.my.services.minecraft.rconSecretPath;
+  environmentSecretFiles.RCON_PASS_nitac23s = config.my.services.minecraft.rconSecretPath;
 };
 ```
 
@@ -39,15 +41,20 @@ my.services.minecraft-discord-bridge = {
 
 ## CLI Operations
 
-Communicate with the running daemon over its UNIX domain socket using `nc`:
+Communicate with the running daemon over its UNIX domain socket using `nc`. Each line is a v1 JSON request (`{"v":1,"op":...}`); responses are `{"v":1,"ok":true,"data":...,"result":...}` or `{"v":1,"ok":false,"error":"..."}`. Available ops: `status`, `invite.create`, `invite.list`, `invite.revoke`, `links.list`, `links.unlink`, `links.set_join`, `whitelist.list`, `whitelist.add`, `whitelist.remove`. Tokens are single-use by default (`max_uses` 0 = unlimited, `ttl_days` 0 = never expires).
 
 ```bash
 # Query daemon status
-echo 'status' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
+echo '{"v":1,"op":"status"}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
 
-# Generate an invitation token for a guild
-echo 'invite-create my-server' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
+# Issue a single-use token valid for two weeks
+echo '{"v":1,"op":"invite.create","server":"nitac23s","name":"AdminTeam","ttl_days":14}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
+
+# Add a Bedrock (Xbox) player
+echo '{"v":1,"op":"whitelist.add","server":"nitac23s","username":"Gamertag","bedrock":true}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
 ```
+
+A legacy text protocol (`status`, `invite-create <srv> <name> [max_uses] [ttl_days]`, `invite-list`, `invite-revoke <token>`, `links`, `unlink <guild_id>`, `whitelist <srv> <add|remove|list> [user]`) is still accepted on the same socket; in it, Bedrock names are prefixed with `bedrock_prefix`.
 
 ## References
 

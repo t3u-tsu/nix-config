@@ -11,16 +11,12 @@
         network = "tcp";
         address = "127.0.0.1:25575";
         whitelist_path = "/srv/minecraft/nitac23s/whitelist.json";
-        # Geyser/Floodgate prefix for Bedrock players (matches the default).
         bedrock_prefix = ".";
       };
-      # The management socket filters peers by UID: the bridge process and
-      # root are always allowed; add more via bridge.socket_allowed_uids.
     };
     environmentFiles = [
       config.age.secrets.bridge_env.path
     ];
-    # The bridge runs as the minecraft user, which owns the secret file.
     environmentSecretFiles.RCON_PASS_nitac23s = config.my.services.minecraft.rconSecretPath;
   };
 
