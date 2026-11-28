@@ -27,18 +27,18 @@
         ServerAliveInterval = 60;
       };
       "torii-chan-cf" = {
-        HostName = "torii-chan-cf-ssh.t3u.uk";
+        HostName = "torii-chan.099102.xyz";
       };
       "sando-kun-cf" = {
-        HostName = "sando-kun-cf-ssh.t3u.uk";
+        HostName = "sando-kun.099102.xyz";
       };
       "kagutsuchi-sama-cf" = {
-        HostName = "kagutsuchi-sama-cf-ssh.t3u.uk";
+        HostName = "kagutsuchi-sama.099102.xyz";
       };
       "shosoin-tan-cf" = {
-        HostName = "shosoin-tan-cf-ssh.t3u.uk";
+        HostName = "shosoin-tan.099102.xyz";
       };
-      "*-cf-ssh.t3u.uk *-cf" = {
+      "*.099102.xyz *-cf" = {
         ProxyCommand = "cloudflared access ssh --hostname %h";
         User = osConfig.my.user.name;
         IdentityFile = "~/.ssh/id_ed25519";
