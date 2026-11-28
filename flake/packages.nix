@@ -1,5 +1,6 @@
 {
   config,
+  inputs,
   lib,
   ...
 }:
@@ -7,13 +8,21 @@
 {
   perSystem =
     {
-      pkgs,
       system,
       ...
     }:
     {
       packages = lib.optionalAttrs (system == "x86_64-linux") {
-        inherit (pkgs.extend config.flake.overlays.default) brother-dcp750cn;
+        # The NixOS configs set nixpkgs.config.allowUnfree, but the flake-level
+        # `nix flake check` evaluates packages against a plain nixpkgs.
+        inherit
+          (import inputs.nixpkgs {
+            localSystem = system;
+            overlays = [ config.flake.overlays.default ];
+            config.allowUnfree = true;
+          })
+          brother-dcp750cn
+          ;
       };
     };
 }
