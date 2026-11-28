@@ -41,19 +41,22 @@ stdenv.mkDerivation {
   pname = "brother-${model}";
   inherit version;
 
-  srcs = [
-    lprDeb
-    cupsDeb
-    gplSrc
-  ];
   dontUnpack = true;
-  dontBuild = true;
   strictDeps = true;
 
   nativeBuildInputs = [
     dpkg
     makeWrapper
   ];
+
+  buildPhase = ''
+    runHook preBuild
+
+    tar -xzf ${gplSrc}
+    cc -o brcupsconfpt1 ink3_GPL_src_101-1/cupswrapper${model}_src/brcupsconfig/brcupsconfig.c
+
+    runHook postBuild
+  '';
 
   installPhase = ''
     runHook preInstall
@@ -90,8 +93,6 @@ stdenv.mkDerivation {
         ]
       }
 
-    tar -xzf ${gplSrc}
-    cc -o brcupsconfpt1 ink3_GPL_src_101-1/cupswrapper${model}_src/brcupsconfig/brcupsconfig.c
     cp brcupsconfpt1 ${modelDir}/cupswrapper/brcupsconfpt1
 
     # The upstream installer script emits the PPD and the CUPS filter; run it
