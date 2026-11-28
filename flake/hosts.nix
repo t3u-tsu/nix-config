@@ -63,6 +63,12 @@ let
             ../hosts/torii-chan/fs-sd.nix
           ];
         };
+        gcp = {
+          system = "x86_64-linux";
+          extraModules = [
+            ../hosts/torii-chan/gcp.nix
+          ];
+        };
       };
     };
   };

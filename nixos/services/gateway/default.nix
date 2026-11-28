@@ -19,6 +19,20 @@
         provisioning; keep true in steady state.
       '';
     };
+
+    ddns = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Update Cloudflare DNS records via ddclient";
+      };
+
+      extraDomains = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        description = "Additional Cloudflare domains to update alongside the shared gateway records";
+      };
+    };
   };
 
   imports = [
