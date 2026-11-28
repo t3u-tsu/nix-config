@@ -13,7 +13,7 @@ Nebula メッシュ VPN 障害時や Lighthouse 停止時に，物理コンソ�
 ### 1.1 作業前チェックリスト
 
 - [ ] Cloudflare Zero Trust の管理者権限を持つ．
-- [ ] 対象ホストの Tunnel と Public Hostname (`<hostname>-cf-ssh.t3u.uk`) が作成済みである．
+- [ ] 対象ホストの Tunnel と Public Hostname (`<hostname>.099102.xyz`) が作成済みである．
 - [ ] 接続元端末の `~/.ssh/config` に `*-cf` エイリアスが定義済みである ([2.3](#23-ssh-クライアント設定-sshconfig))．
 
 ---
@@ -32,7 +32,7 @@ sequenceDiagram
     participant CF_Tunnel as cloudflared (対象サーバー)
     participant SSHD as sshd (ローカル 22)
 
-    Admin->>CF_Edge: 接続要求 (*-cf-ssh.t3u.uk)
+    Admin->>CF_Edge: 接続要求 (*.099102.xyz)
     Note over Admin,CF_Edge: レイヤー 1: Access 認証 (メール OTP / SSO)
 
     alt Web ブラウザ接続 (xterm.js)
@@ -63,10 +63,10 @@ sequenceDiagram
 
 | ホスト名 | 接続ドメイン (FQDN) | マスターシークレット | 役割・配置拠点 |
 | :--- | :--- | :--- | :--- |
-| `torii-chan` | `torii-chan-cf-ssh.t3u.uk` | [emergency_ssh_token.age](../../secrets/master/hosts/torii-chan/emergency_ssh_token.age) | エッジゲートウェイ / Lighthouse (拠点T) |
-| `sando-kun` | `sando-kun-cf-ssh.t3u.uk` | [emergency_ssh_token.age](../../secrets/master/hosts/sando-kun/emergency_ssh_token.age) | 汎用タワーサーバー (拠点A) |
-| `kagutsuchi-sama` | `kagutsuchi-sama-cf-ssh.t3u.uk` | [emergency_ssh_token.age](../../secrets/master/hosts/kagutsuchi-sama/emergency_ssh_token.age) | 計算サーバー / バックアップ保管庫 (拠点A) |
-| `shosoin-tan` | `shosoin-tan-cf-ssh.t3u.uk` | [emergency_ssh_token.age](../../secrets/master/hosts/shosoin-tan/emergency_ssh_token.age) | アプリケーションサーバー (拠点A) |
+| `torii-chan` | `torii-chan.099102.xyz` | [emergency_ssh_token.age](../../secrets/master/hosts/torii-chan/emergency_ssh_token.age) | エッジゲートウェイ / Lighthouse (拠点T) |
+| `sando-kun` | `sando-kun.099102.xyz` | [emergency_ssh_token.age](../../secrets/master/hosts/sando-kun/emergency_ssh_token.age) | 汎用タワーサーバー (拠点A) |
+| `kagutsuchi-sama` | `kagutsuchi-sama.099102.xyz` | [emergency_ssh_token.age](../../secrets/master/hosts/kagutsuchi-sama/emergency_ssh_token.age) | 計算サーバー / バックアップ保管庫 (拠点A) |
+| `shosoin-tan` | `shosoin-tan.099102.xyz` | [emergency_ssh_token.age](../../secrets/master/hosts/shosoin-tan/emergency_ssh_token.age) | アプリケーションサーバー (拠点A) |
 
 ### 2.3 SSH クライアント設定 (`~/.ssh/config`)
 
@@ -75,18 +75,18 @@ Home Manager 設定 ([home/programs/ssh.nix](../../home/programs/ssh.nix)) が�
 ```ssh-config
 # Cloudflare Tunnel 経由 非常用帯域外アクセス
 Host torii-chan-cf
-    HostName torii-chan-cf-ssh.t3u.uk
+    HostName torii-chan.099102.xyz
 
 Host sando-kun-cf
-    HostName sando-kun-cf-ssh.t3u.uk
+    HostName sando-kun.099102.xyz
 
 Host kagutsuchi-sama-cf
-    HostName kagutsuchi-sama-cf-ssh.t3u.uk
+    HostName kagutsuchi-sama.099102.xyz
 
 Host shosoin-tan-cf
-    HostName shosoin-tan-cf-ssh.t3u.uk
+    HostName shosoin-tan.099102.xyz
 
-Host *-cf-ssh.t3u.uk *-cf
+Host *.099102.xyz *-cf
     ProxyCommand cloudflared access ssh --hostname %h
     User t3u
     IdentityFile ~/.ssh/id_ed25519
@@ -98,7 +98,7 @@ Host *-cf-ssh.t3u.uk *-cf
 
 ### Step 1: Cloudflare Tunnel の作成とトークン取得
 
-Cloudflare Zero Trust ダッシュボード (Networks → Tunnels) で各ホスト用の Tunnel を作成し，発行された Tunnel Token (`eyJh...` から始まる Base64 トークン文字列) を取得する．Public Hostname には `<hostname>-cf-ssh.t3u.uk` を設定し，サービス先として `SSH -> localhost:22` を指定する．
+Cloudflare Zero Trust ダッシュボード (Networks → Tunnels) で各ホスト用の Tunnel を作成し，発行された Tunnel Token (`eyJh...` から始まる Base64 トークン文字列) を取得する．Public Hostname には `<hostname>.099102.xyz` を設定し，サービス先として `SSH -> localhost:22` を指定する．
 
 ### Step 2: シークレットへのトークン登録
 
@@ -131,7 +131,7 @@ nix shell nixpkgs#cloudflared
 ssh torii-chan-cf
 
 # FQDN で接続する場合
-ssh shosoin-tan-cf-ssh.t3u.uk
+ssh shosoin-tan.099102.xyz
 ```
 
 初回接続時またはトークン期限切れ時は，ブラウザが自動的に開き Cloudflare Access の認証ページが表示される．認証完了後，ターミナル側で SSH セッションが確立される．
@@ -139,16 +139,16 @@ ssh shosoin-tan-cf-ssh.t3u.uk
 一時的な接続で `~/.ssh/config` を編集しない場合は，ProxyCommand を直接指定する．
 
 ```bash
-ssh -o ProxyCommand="cloudflared access ssh --hostname torii-chan-cf-ssh.t3u.uk" t3u@torii-chan-cf-ssh.t3u.uk
+ssh -o ProxyCommand="cloudflared access ssh --hostname torii-chan.099102.xyz" t3u@torii-chan.099102.xyz
 ```
 
 ### Step 5: Web ブラウザからの接続
 
 1. スマートフォンまたは PC の Web ブラウザで，対象ホストの URL を開く．
    ```text
-   https://<hostname>-cf-ssh.t3u.uk
+   https://<hostname>.099102.xyz
    ```
-   (例: `https://torii-chan-cf-ssh.t3u.uk`)
+   (例: `https://torii-chan.099102.xyz`)
 2. Cloudflare Access の認証画面でメールアドレスを入力し，ワンタイムパスコード (OTP) または SSO 認証を通過させる．
 3. 認証完了後，ブラウザ画面内に xterm.js ベースの Web ターミナルが描画され，自動的に SSH セッション (ユーザー `t3u`) が起動する．
 4. ブラウザ上のターミナルからシェルコマンドを実行し，障害調査やサービス再起動を実施する．

@@ -26,7 +26,7 @@ systemctl status cloudflared-emergency-ssh.service
 systemctl show cloudflared-emergency-ssh.service -p LoadCredential
 
 # Connect via CLI from a client machine
-cloudflared access ssh --hostname <hostname>-cf-ssh.t3u.uk
+cloudflared access ssh --hostname <hostname>.099102.xyz
 ```
 
 ## References

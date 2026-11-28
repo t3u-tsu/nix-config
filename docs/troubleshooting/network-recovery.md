@@ -30,7 +30,7 @@ Nebula デーモンの停止，ノード証明書の期限切れ，Lighthouse (`
 
 ```mermaid
 flowchart TD
-    Start["障害検知 (Nebula 疎通不可)"] --> CheckOOB{"Cloudflare Tunnel<br>(*-cf-ssh.t3u.uk) でログイン可能?"}
+    Start["障害検知 (Nebula 疎通不可)"] --> CheckOOB{"Cloudflare Tunnel<br>(*.099102.xyz) でログイン可能?"}
     CheckOOB -- Yes --> OOBRepair["帯域外アクセス経由で復旧作業<br>(nebula 再起動 / iptables / rollback)"]
     CheckOOB -- No --> CheckService{"nebula サービス稼働?<br>(物理コンソール接続時)"}
     CheckService -- No --> RestartService["systemctl restart nebula@nebula0.service"]
@@ -50,10 +50,10 @@ flowchart TD
 1. PC の CLI から接続する．
 
    ```bash
-   ssh -o ProxyCommand="cloudflared access ssh --hostname <hostname>-cf-ssh.t3u.uk" t3u@<hostname>-cf-ssh.t3u.uk
+   ssh -o ProxyCommand="cloudflared access ssh --hostname <hostname>.099102.xyz" t3u@<hostname>.099102.xyz
    ```
 
-2. スマートフォンや出先端末からは `https://<hostname>-cf-ssh.t3u.uk` を開き，Cloudflare Access 認証 (OTP / SSO) を経て xterm.js ターミナルを操作する．
+2. スマートフォンや出先端末からは `https://<hostname>.099102.xyz` を開き，Cloudflare Access 認証 (OTP / SSO) を経て xterm.js ターミナルを操作する．
 3. Nebula デーモンの状態を確認し，必要に応じて再起動する．
 
    ```bash

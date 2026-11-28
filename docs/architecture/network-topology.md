@@ -17,7 +17,7 @@ flowchart TD
 
     subgraph SiteT["【拠点T】 (LAN: 192.168.0.0/24)"]
         TRouter["拠点Tルータ (192.168.0.1)"]
-        Torii["torii-chan (10.0.0.1 / 192.168.0.128)<br>Orange Pi Zero 3 SBC<br>・プライマリ Lighthouse & Relay<br>・Cloudflare DDNS 自動更新<br>・ポートフォワード (:25565)<br>・非常用 SSH (torii-chan-cf-ssh)"]
+        Torii["torii-chan (10.0.0.1 / 192.168.0.128)<br>Orange Pi Zero 3 SBC<br>・プライマリ Lighthouse & Relay<br>・Cloudflare DDNS 自動更新<br>・ポートフォワード (:25565)<br>・非常用 SSH (torii-chan.099102.xyz)"]
         TRouter --- Torii
     end
 
@@ -25,9 +25,9 @@ flowchart TD
         ARouter["拠点Aルータ (192.168.42.1)"]
 
         subgraph Servers["サーバー群 (Nebula: 10.0.0.0/24)"]
-            Shosoin["shosoin-tan (10.0.0.4)<br>・Minecraft サーバー (:25565)<br>・Discord Bridge DB<br>・ZFS Mirror<br>・非常用 SSH (shosoin-tan-cf-ssh)"]
-            Kagutsuchi["kagutsuchi-sama (10.0.0.3)<br>・Restic バックアップ保管庫<br>・計算サーバー<br>・非常用 SSH (kagutsuchi-sama-cf-ssh)"]
-            Sando["sando-kun (10.0.0.2)<br>・汎用タワーサーバー<br>・非常用 SSH (sando-kun-cf-ssh)"]
+            Shosoin["shosoin-tan (10.0.0.4)<br>・Minecraft サーバー (:25565)<br>・Discord Bridge DB<br>・ZFS Mirror<br>・非常用 SSH (shosoin-tan.099102.xyz)"]
+            Kagutsuchi["kagutsuchi-sama (10.0.0.3)<br>・Restic バックアップ保管庫<br>・計算サーバー<br>・非常用 SSH (kagutsuchi-sama.099102.xyz)"]
+            Sando["sando-kun (10.0.0.2)<br>・汎用タワーサーバー<br>・非常用 SSH (sando-kun.099102.xyz)"]
         end
 
         ARouter --- Servers
@@ -90,7 +90,7 @@ flowchart TD
 ### 3.4 非常用帯域外アクセス (Cloudflare Tunnel)
 - Nebula メッシュ VPN や物理 LAN の疎通状態に依存しない独立した帯域外管理系統として，各サーバー (`torii-chan`, `sando-kun`, `kagutsuchi-sama`, `shosoin-tan`) 上で `cloudflared` が常時稼働する．
 - 各ノードから Cloudflare エッジへのアウトバウンド常時接続 (HTTPS / QUIC) のみでトンネルを確立し，NAT やローカルファイアウォールを越えて外部から直接到達できる．
-- Nebula 不通時や Lighthouse ダウン時でも，管理者は `<hostname>-cf-ssh.t3u.uk` を通じて PC CLI (ProxyCommand) または Web ブラウザ (xterm.js ターミナル) 経由で各サーバーへアクセスし，緊急復旧作業を実施できる (詳細は [../operations/emergency-cf-ssh.md](../operations/emergency-cf-ssh.md) 参照)．
+- Nebula 不通時や Lighthouse ダウン時でも，管理者は `<hostname>.099102.xyz` を通じて PC CLI (ProxyCommand) または Web ブラウザ (xterm.js ターミナル) 経由で各サーバーへアクセスし，緊急復旧作業を実施できる (詳細は [../operations/emergency-cf-ssh.md](../operations/emergency-cf-ssh.md) 参照)．
 
 ---
 
