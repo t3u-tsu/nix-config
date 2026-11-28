@@ -33,6 +33,22 @@
         description = "Additional Cloudflare domains to update alongside the shared gateway records";
       };
     };
+
+    heartbeat = {
+      enable = lib.mkEnableOption "SBC liveness heartbeat timer (physical SBC only; never enable on GCP standby)";
+
+      url = lib.mkOption {
+        type = lib.types.str;
+        default = "https://hb.099102.xyz/ping";
+        description = "Heartbeat Worker endpoint URL";
+      };
+
+      interval = lib.mkOption {
+        type = lib.types.str;
+        default = "2min";
+        description = "Systemd timer interval between heartbeat pings (720/day at 2min stays within Cloudflare KV 1,000 writes/day free tier)";
+      };
+    };
   };
 
   imports = [
@@ -41,5 +57,6 @@
     ./nebula.nix
     ./ssh.nix
     ./ddns.nix
+    ./heartbeat.nix
   ];
 }

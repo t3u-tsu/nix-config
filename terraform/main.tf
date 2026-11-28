@@ -14,6 +14,28 @@ resource "google_service_account" "failover" {
   display_name = "torii-chan GCP failover VM"
 }
 
+# Service account keys are created out-of-band via gcloud so private keys never enter state.
+resource "google_service_account" "watcher" {
+  account_id   = "torii-chan-watcher"
+  display_name = "torii-chan Cloudflare Worker auto-failover watcher"
+}
+
+resource "google_project_iam_custom_role" "vm_power_controller" {
+  role_id = "toriiChanVmPowerController"
+  title   = "torii-chan VM Power Controller"
+  permissions = [
+    "compute.instances.get",
+    "compute.instances.start",
+    "compute.instances.stop",
+  ]
+}
+
+resource "google_project_iam_member" "watcher_power" {
+  project = var.gcp_project_id
+  role    = google_project_iam_custom_role.vm_power_controller.name
+  member  = "serviceAccount:${google_service_account.watcher.email}"
+}
+
 # Secret versions are added out-of-band via gcloud so plaintext never enters state.
 resource "google_secret_manager_secret" "host_key" {
   secret_id = "torii-chan-ssh-host-key"
