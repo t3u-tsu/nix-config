@@ -142,6 +142,7 @@ in
           pkgs.curl
           pkgs.gh
           pkgs.git
+          pkgs.google-cloud-sdk
           pkgs.just
           pkgs.mkpasswd
           pkgs.nebula

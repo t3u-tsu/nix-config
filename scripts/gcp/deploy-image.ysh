@@ -72,6 +72,26 @@ proc main(; argv) {
     echo $"Applying OpenTofu with boot_image=${image_name}"
     tofu -chdir=terraform apply -var=$"boot_image=${image_name}"
 
+    var tfvars = 'terraform/terraform.tfvars'
+    if (file_exists(tfvars)) {
+      var content = ''
+      read --all (&content) < $tfvars
+      var out_lines = []
+      var updated = false
+      for line in (content.split(u'\n')) {
+        if (line.startsWith('boot_image')) {
+          call out_lines->append($"boot_image = \"${image_name}\"")
+          setvar updated = true
+        } elif (line !== '') {
+          call out_lines->append(line)
+        }
+      }
+      if (not updated) {
+        call out_lines->append($"boot_image = \"${image_name}\"")
+      }
+      write -- $[join(out_lines, u'\n')] > $tfvars
+    }
+
     if (not keep_image) {
       echo $"Cleaning up temporary GCE image and GCS staging object"
       gcloud compute images delete $image_name --quiet

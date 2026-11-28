@@ -68,6 +68,13 @@ in
 
   virtualisation.googleComputeImage.efi = true;
 
+  # Use a dedicated host key separate from the physical SBC so cloud and LAN
+  # credentials remain isolated.
+  age.rekey = {
+    hostPubkey = lib.mkForce "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHYebLgNpLSzK7TDGnm0d86wOMFTAynw6biTXMPe4Kt6";
+    localStorageDir = lib.mkForce ../../secrets/rekeyed/hosts/torii-chan-gcp;
+  };
+
   my.services.gateway = {
     wanInterface = "eth0";
     # Prevent the standby GCP VM from overwriting production DNS during maintenance or split-brain.
@@ -90,8 +97,11 @@ in
 
   systemd.services.gcp-fetch-host-key = {
     description = "Fetch torii-chan SSH host key from GCP Secret Manager on first boot";
-    # Run before sshd so sshd does not generate a random host key first.
-    before = [ "sshd.service" ];
+    # Run before sshd-keygen/sshd so sshd does not generate a random host key first.
+    before = [
+      "sshd-keygen.service"
+      "sshd.service"
+    ];
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
     wantedBy = [ "multi-user.target" ];
