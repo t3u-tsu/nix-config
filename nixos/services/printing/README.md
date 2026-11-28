@@ -4,7 +4,7 @@ USB printing via CUPS with the Brother DCP-750CN proprietary driver.
 
 ## Modules
 
-| File | Description | Options |
+| File | Description | Options / Notes |
 | :--- | :--- | :--- |
 | [default.nix](default.nix) | CUPS server, the `brother-dcp750cn` driver, and a declarative `DCP-750CN` queue. | `my.services.printing.enable` |
 

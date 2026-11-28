@@ -35,7 +35,8 @@ in
       ensureDefaultPrinter = "DCP-750CN";
     };
 
-    # Queue administration through the CUPS web UI at localhost:631.
-    my.user.extraGroups = [ "lp" ];
+    # Queue administration through the CUPS web UI at localhost:631
+    # (SystemGroup root wheel lpadmin).
+    my.user.extraGroups = [ "lpadmin" ];
   };
 }
