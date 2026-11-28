@@ -37,6 +37,10 @@ resource "google_storage_bucket" "images" {
   uniform_bucket_level_access = true
   force_destroy               = true
 
+  soft_delete_policy {
+    retention_duration_seconds = 0
+  }
+
   lifecycle_rule {
     condition {
       age = 1

@@ -1,6 +1,9 @@
 terraform {
   required_version = ">= 1.6.0"
 
+  # Configured via untracked backend.hcl (-backend-config=backend.hcl).
+  backend "gcs" {}
+
   required_providers {
     google = {
       source  = "hashicorp/google"

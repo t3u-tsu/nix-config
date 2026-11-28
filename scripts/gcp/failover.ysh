@@ -11,6 +11,7 @@ source $_this_dir/../lib/common.ysh
 
 shopt --unset verbose_errexit
 
+# Keep in sync with nixos/services/gateway/ddns.nix.
 const PROD_DOMAINS = ['torii-chan.t3u.uk', 'mc.t3u.uk', '*.mc.t3u.uk']
 const CF_API = 'https://api.cloudflare.com/client/v4'
 
@@ -23,21 +24,26 @@ proc require_cmd(name) {
   if (not command_exists(name)) { die $"required command not found: ${name}" }
 }
 
+func is_ipv4(s) {
+  return (s ~ / ^ [0-9]+ '.' [0-9]+ '.' [0-9]+ '.' [0-9]+ $ /)
+}
+
 func resolve_ipv4(host) {
   if (command_exists('dig')) {
     var lines = []
-    try { setvar lines = @(dig +short A $host) }
-    if (not failed) {
+    # Query 1.1.1.1 directly so local /etc/hosts and resolver cache do not mask public DNS.
+    try { setvar lines = @(dig +short '@1.1.1.1' A $host) }
+    if (_error.code === 0) {
       for line in (lines) {
         var ip = line.trim()
-        if (ip ~ / ^ [0-9]+ '.' [0-9]+ '.' [0-9]+ '.' [0-9]+ $ /) { return (ip) }
+        if (is_ipv4(ip)) { return (ip) }
       }
     }
     return ('')
   }
   var out = ''
   try { setvar out = $(getent ahostsv4 $host) }
-  if (failed or out === '') { return ('') }
+  if (_error.code !== 0 or out === '') { return ('') }
   var fields = split(out.split(u'\n')[0].trim())
   if (len(fields) > 0) { return (fields[0]) }
   return ('')
@@ -77,6 +83,9 @@ proc cf_update_dns(; token, zone_name, ip) {
   for domain in (PROD_DOMAINS) {
     var records = cf_request(token, 'GET', $"/zones/${zone_id}/dns_records", query={'name': domain, 'type': 'A'})
     var payload = {'type': 'A', 'name': domain, 'content': ip, 'ttl': 60, 'proxied': false}
+    if (len(records) > 1) {
+      echo $"WARNING: multiple A records ($[len(records)]) found for ${domain}; updating only the first" >&2
+    }
     if (len(records) > 0) {
       var rec_id = records[0].id
       call cf_request(token, 'PUT', $"/zones/${zone_id}/dns_records/${rec_id}", body=payload)
@@ -113,7 +122,10 @@ proc cmd_status(; instance, zone, sbc_host) {
 proc cmd_up(; instance, zone, cf_zone, skip_dns) {
   require_cmd 'gcloud'
   var token = get(ENV, 'CLOUDFLARE_API_TOKEN', '')
-  if (not skip_dns and token === '') { die 'CLOUDFLARE_API_TOKEN is required (or pass --skip-dns)' }
+  if (not skip_dns) {
+    require_cmd 'curl'
+    if (token === '') { die 'CLOUDFLARE_API_TOKEN is required (or pass --skip-dns)' }
+  }
   gcloud compute instances start $instance --zone=$zone
   var ip = $(gcloud compute instances describe $instance --zone=$zone --format='value(networkInterfaces[0].accessConfigs[0].natIP)').trim()
   if (ip === '') { die $"GCE instance ${instance} has no external IP after start" }
@@ -123,18 +135,23 @@ proc cmd_up(; instance, zone, cf_zone, skip_dns) {
 
 proc cmd_down(; instance, zone, cf_zone, sbc_host, skip_dns, target_ip) {
   require_cmd 'gcloud'
+  var token = get(ENV, 'CLOUDFLARE_API_TOKEN', '')
+  var ip = target_ip
+  if (not skip_dns) {
+    require_cmd 'curl'
+    if (token === '') { die 'CLOUDFLARE_API_TOKEN is required to restore DNS (or pass --skip-dns)' }
+    if (ip !== '') {
+      if (not is_ipv4(ip)) { die $"invalid IPv4 address for --ip: ${ip}" }
+    } else {
+      setvar ip = resolve_ipv4(sbc_host)
+      if (ip === '') { die $"cannot resolve SBC host ${sbc_host}; pass --ip <WAN_IP> explicitly" }
+    }
+  }
   # Stop GCE first (STONITH) so billing halts and split-brain is impossible
   # even if the subsequent DNS update fails.
   gcloud compute instances stop $instance --zone=$zone
   echo $"GCE instance ${instance} stopped"
   if (skip_dns) { return }
-  var token = get(ENV, 'CLOUDFLARE_API_TOKEN', '')
-  if (token === '') { die 'CLOUDFLARE_API_TOKEN is required to restore DNS (or pass --skip-dns)' }
-  var ip = target_ip
-  if (ip === '') {
-    setvar ip = resolve_ipv4(sbc_host)
-    if (ip === '') { die $"cannot resolve SBC host ${sbc_host}; pass --ip <WAN_IP> explicitly" }
-  }
   cf_update_dns (token, cf_zone, ip)
 }
 

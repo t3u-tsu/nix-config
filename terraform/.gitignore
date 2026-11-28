@@ -3,4 +3,5 @@
 *.tfstate.*
 *.tfvars
 *.tfvars.json
+backend.hcl
 crash.log

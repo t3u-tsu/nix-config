@@ -140,6 +140,7 @@ in
           pkgs.cloudflared
           pkgs.convco
           pkgs.curl
+          pkgs.dig
           pkgs.gh
           pkgs.git
           pkgs.google-cloud-sdk

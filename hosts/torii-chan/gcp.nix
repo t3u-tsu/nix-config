@@ -57,7 +57,7 @@ let
       setvar tmp_pub = ""
 
       # Reboot so agenix activates secrets using the fetched host key on next boot.
-      systemctl reboot
+      systemctl --no-block reboot
     '';
   };
 in
@@ -83,6 +83,17 @@ in
 
   # Match OpenTofu instance metadata (enable-oslogin = FALSE).
   security.googleOsLogin.enable = lib.mkForce false;
+
+  # Prevent sshd-keygen from generating a random host key before gcp-fetch-host-key runs.
+  services.openssh = {
+    generateHostKeys = false;
+    hostKeys = [
+      {
+        path = "/etc/ssh/ssh_host_ed25519_key";
+        type = "ed25519";
+      }
+    ];
+  };
 
   networking.useDHCP = lib.mkDefault true;
 

@@ -1,6 +1,6 @@
 # nebula0: subnet 10.0.0.0/24, UDP 4242 on the Lighthouse/Relay (torii-chan).
 # The Lighthouse is advertised as torii-chan.t3u.uk:4242; DDNS failover between the
-# SBC and the VPS lets peers reconnect without reconfiguration.
+# SBC and the GCP failover instance lets peers reconnect without reconfiguration.
 
 { config, lib, ... }:
 
@@ -81,7 +81,7 @@ in
       default = [ "torii-chan.t3u.uk:4242" ];
       description = ''
         Addresses the Lighthouse advertises to clients (used to establish P2P).
-        SBC/VPS failover is seamless: DDNS points the hostname at the active
+        SBC/GCP failover is seamless: DDNS points the hostname at the active
         public IP, so peers reconnect without reconfiguration.
       '';
     };
