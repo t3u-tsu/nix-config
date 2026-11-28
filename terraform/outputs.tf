@@ -13,6 +13,11 @@ output "service_account_email" {
   value       = google_service_account.failover.email
 }
 
+output "watcher_service_account_email" {
+  description = "Minimal-privilege service account email used by the Cloudflare Worker failover watcher."
+  value       = google_service_account.watcher.email
+}
+
 output "instance_name" {
   description = "Name of the failover VM, or null before boot_image is set."
   value       = try(google_compute_instance.failover[0].name, null)

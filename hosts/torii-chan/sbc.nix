@@ -9,7 +9,10 @@
     ../../nixos/profiles/sbc
   ];
 
-  my.services.gateway.ddns.extraDomains = [ "torii-chan-sbc.t3u.uk" ];
+  my.services.gateway = {
+    ddns.extraDomains = [ "torii-chan-sbc.t3u.uk" ];
+    heartbeat.enable = true;
+  };
 
   boot.loader = {
     generic-extlinux-compatible.enable = true;

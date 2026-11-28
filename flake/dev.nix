@@ -159,6 +159,7 @@ in
           pkgs.perl
           pkgs.perlnavigator
           pkgs.ssh-to-age
+          pkgs.wrangler
         ];
         inputsFrom = [ config.pre-commit.devShell ];
       };
