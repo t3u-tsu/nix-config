@@ -8,7 +8,7 @@ USB printing via CUPS with the Brother DCP-750CN proprietary driver.
 | :--- | :--- | :--- |
 | [default.nix](default.nix) | CUPS server, the `brother-dcp750cn` driver, and a declarative `DCP-750CN` queue. | `my.services.printing.enable` |
 
-The driver package in `pkgs/brother-dcp750cn/` bundles the i386 LPR filter, the PPD, and the CUPS filter built from Brother's driver debs. Its EULA grants redistribution rights, so `meta.license` is `unfreeRedistributable`.
+The driver package in `pkgs/by-name/br/brother-dcp750cn/` bundles the i386 LPR filter, the PPD, and the CUPS filter built from Brother's driver debs. Its EULA grants redistribution rights, so `meta.license` is `unfreeRedistributable`.
 
 ## Limitations
 

@@ -2,7 +2,6 @@
   lib,
   stdenv,
   fetchurl,
-  cups,
   dpkg,
   makeWrapper,
   ghostscript,
@@ -48,6 +47,8 @@ stdenv.mkDerivation {
     gplSrc
   ];
   dontUnpack = true;
+  dontBuild = true;
+  strictDeps = true;
 
   nativeBuildInputs = [
     dpkg
@@ -122,8 +123,8 @@ stdenv.mkDerivation {
     runHook postInstall
   '';
 
-  # NixOS has no writable /usr/local/Brother, so brprintconf cannot persist
-  # per-job options from CUPS; jobs print with the rc defaults patched above.
+  # Without a writable /usr/local/Brother, brprintconf cannot persist per-job
+  # CUPS options; jobs print with the rc defaults patched above.
   meta = {
     homepage = "https://support.brother.co.jp/j/b/producttop.aspx?c=jp&lang=ja&prod=${model}";
     downloadPage = "https://support.brother.co.jp/j/b/downloadlist.aspx?c=jp&lang=ja&prod=${model}&os=128";
