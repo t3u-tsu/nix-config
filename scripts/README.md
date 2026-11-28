@@ -32,7 +32,7 @@ Operator maintenance scripts for fleet management, credential provisioning, and 
 | **Hardware Quirks** | | |
 | [hardware/restart-touchpad.ysh](hardware/restart-touchpad.ysh) | Recovers and rebinds the AMD I2C controller and Synaptics touchpad on HP Victus 16. | `ysh`, `pkexec` |
 | **GCP Failover** | | |
-| [gcp/failover.ysh](gcp/failover.ysh) | Stateless failover controller (`status`, `up`, `down`) for the `torii-chan-gcp` GCE VM and Cloudflare DNS records (`torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk`). | `ysh`, `gcloud`, `curl` (`CLOUDFLARE_API_TOKEN` for DNS updates) |
+| [gcp/failover.ysh](gcp/failover.ysh) | Stateless failover controller (`status`, `up`, `down`) for the `torii-chan-gcp` GCE VM and Cloudflare DNS records (`torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk`). | `ysh`, `gcloud`, `cf` (`cf auth login` or `CLOUDFLARE_API_TOKEN` for DNS updates) |
 | [gcp/deploy-image.ysh](gcp/deploy-image.ysh) | Builds the `torii-chan-gcp` NixOS GCE image, uploads to GCS, creates a temporary GCE image, applies OpenTofu, and removes staging artifacts (`--keep-image` to retain). | `ysh`, `nix`, `gcloud`, `tofu` |
 | **Host Installation & Provisioning** | | |
 | [install/init-host-key.sh](install/init-host-key.sh) | Wrapper that runs [init-host-key.ysh](install/init-host-key.ysh) and installs `oils-for-unix` / `openssh` through `nix-shell` when missing. | `bash`, `nix-shell`, `ssh-keygen` |

@@ -11,15 +11,15 @@
 | 対象ホスト | `torii-chan-gcp` (`asia-northeast2-a`, `e2-micro`, `x86_64-linux`) |
 | 待機コスト | 約 $0.52/月 (`pd-standard` 10 GiB ブートディスクのみ．静的 IP・カスタムイメージは保持しない) |
 | 稼働コスト | 約 $0.0157/時間 (`network_tier = "STANDARD"` により月 200 GiB まで無料エグレス．Google AI Pro の $10/月クレジット枠内) |
-| 実行権限 | GCP プロジェクト編集権限 (`gcloud` / ADC)，Cloudflare DNS 編集トークン (`CLOUDFLARE_API_TOKEN`)，Bitwarden Master 鍵 (`just secret rekey` 時) |
-| 必要ツール | `just`, `ysh`, `tofu` (OpenTofu), `gcloud` (`just gcp` は未導入時に `nix shell` で自動取得), `curl`, `nix` |
+| 実行権限 | GCP プロジェクト編集権限 (`gcloud` / ADC)，Cloudflare DNS 編集権限 (`cf auth login` または `CLOUDFLARE_API_TOKEN`)，Bitwarden Master 鍵 (`just secret rekey` 時) |
+| 必要ツール | `just`, `ysh`, `tofu` (OpenTofu), `gcloud` (`just gcp` は未導入時に `nix shell` で自動取得), `cf`, `nix` |
 | ローカル設定 | `terraform/backend.hcl` (GCS ステートバケット設定)，`terraform/terraform.tfvars` (`gcp_project_id` 定義．いずれも Git 追跡外) |
 
 ### 1.1 作業前チェックリスト
 
 - [ ] `gcloud auth login` と `gcloud auth application-default login` が完了している．
 - [ ] `terraform/backend.hcl` と `terraform/terraform.tfvars` (`gcp_project_id`) が配置済みである．
-- [ ] DNS 切替を伴う操作では環境変数 `CLOUDFLARE_API_TOKEN` を設定できる．
+- [ ] DNS 切替を伴う操作では `cf auth login` が完了している (非対話実行時は環境変数 `CLOUDFLARE_API_TOKEN` を設定できる)．
 
 ---
 
@@ -90,8 +90,10 @@ just gcp status
 拠点T の SBC が停止または到達不能になった場合，GCE VM を起動して本番 A レコード (`torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk`，TTL 60 秒) を VM の外部 IPv4 へ切り替える．
 
 ```bash
-export CLOUDFLARE_API_TOKEN="<token>"
 just gcp up
+
+# 非対話実行時は環境変数 CLOUDFLARE_API_TOKEN を指定
+CLOUDFLARE_API_TOKEN="<token>" just gcp up
 ```
 
 ### Step 7: 切り戻し (STONITH)
@@ -99,7 +101,6 @@ just gcp up
 拠点T の SBC が復旧したら，`just gcp down` で切り戻す．課金停止とスプリットブレイン防止のため，スクリプトは先に GCE VM を停止 (STONITH) してから，本番 DNS を `torii-chan-sbc.t3u.uk` の解決先 IP へ復元する．
 
 ```bash
-export CLOUDFLARE_API_TOKEN="<token>"
 just gcp down
 
 # torii-chan-sbc.t3u.uk を解決できない場合は戻し先 IP を明示指定

@@ -13,7 +13,6 @@ shopt --unset verbose_errexit
 
 # Keep in sync with nixos/services/gateway/ddns.nix.
 const PROD_DOMAINS = ['torii-chan.t3u.uk', 'mc.t3u.uk', '*.mc.t3u.uk']
-const CF_API = 'https://api.cloudflare.com/client/v4'
 
 proc usage(; ; to_stderr=false) {
   var msg = u'usage: ysh scripts/gcp/failover.ysh <status | up [--skip-dns] | down [--skip-dns] [--ip <WAN_IP>]>'
@@ -49,49 +48,43 @@ func resolve_ipv4(host) {
   return ('')
 }
 
-func cf_request(token, method, path; body=null, query=null) {
-  var args = ['-sS', '-X', method, '-H', $"Authorization: Bearer ${token}", '-H', 'Content-Type: application/json']
-  if (query !== null) {
-    call args->append('-G')
-    for k, v in (query) {
-      call args->append('--data-urlencode')
-      call args->append($"${k}=${v}")
-    }
-  }
-  if (body !== null) {
-    call args->append('--data')
-    call args->append(toJson(body))
-  }
+proc cf_verify_zone(zone_name) {
+  require_cmd 'cf'
   var raw = ''
-  try { setvar raw = $(curl @args $"${CF_API}${path}") }
-  if failed { die $"Cloudflare API request failed: ${method} ${path}" }
-  var resp = null
-  try { setvar resp = fromJson(raw) }
-  if failed { die $"Cloudflare API returned invalid JSON for ${method} ${path}" }
-  if (get(resp, 'success', false) !== true) {
-    var errs = toJson(get(resp, 'errors', []))
-    die $"Cloudflare API error on ${method} ${path}: ${errs}"
+  try { setvar raw = $(cf zones list -q --name $zone_name) }
+  if (_error.code !== 0) {
+    die $"Cloudflare zone check failed for ${zone_name} (run 'cf auth login' or set CLOUDFLARE_API_TOKEN)"
   }
-  return (get(resp, 'result', null))
+  var zones = null
+  try { setvar zones = fromJson(raw) }
+  if (_error.code !== 0 or type(zones) !== 'List') {
+    die $"unexpected JSON from 'cf zones list' for ${zone_name}"
+  }
+  if (len(zones) === 0) { die $"Cloudflare zone not found: ${zone_name}" }
 }
 
-proc cf_update_dns(; token, zone_name, ip) {
-  require_cmd 'curl'
-  var zones = cf_request(token, 'GET', '/zones', query={'name': zone_name})
-  if (len(zones) === 0) { die $"Cloudflare zone not found: ${zone_name}" }
-  var zone_id = zones[0].id
+proc cf_update_dns(; zone_name, ip) {
   for domain in (PROD_DOMAINS) {
-    var records = cf_request(token, 'GET', $"/zones/${zone_id}/dns_records", query={'name': domain, 'type': 'A'})
-    var payload = {'type': 'A', 'name': domain, 'content': ip, 'ttl': 60, 'proxied': false}
+    var raw = ''
+    try { setvar raw = $(cf dns records list -q -z $zone_name --name $domain --type A) }
+    if (_error.code !== 0) { die $"failed to list A records for ${domain}" }
+    var records = null
+    try { setvar records = fromJson(raw) }
+    if (_error.code !== 0 or type(records) !== 'List') {
+      die $"unexpected JSON from 'cf dns records list' for ${domain}"
+    }
+    var payload = toJson({'type': 'A', 'name': domain, 'content': ip, 'ttl': 60, 'proxied': false})
     if (len(records) > 1) {
       echo $"WARNING: multiple A records ($[len(records)]) found for ${domain}; updating only the first" >&2
     }
     if (len(records) > 0) {
       var rec_id = records[0].id
-      call cf_request(token, 'PUT', $"/zones/${zone_id}/dns_records/${rec_id}", body=payload)
+      try { cf dns records edit $rec_id -q -z $zone_name --body $payload >/dev/null }
+      if (_error.code !== 0) { die $"failed to update DNS record for ${domain}" }
       echo $"DNS updated: ${domain} -> ${ip}"
     } else {
-      call cf_request(token, 'POST', $"/zones/${zone_id}/dns_records", body=payload)
+      try { cf dns records create -q -z $zone_name --body $payload >/dev/null }
+      if (_error.code !== 0) { die $"failed to create DNS record for ${domain}" }
       echo $"DNS created: ${domain} -> ${ip}"
     }
   }
@@ -103,7 +96,7 @@ proc cmd_status(; instance, zone, sbc_host) {
   try {
     setvar info = $(gcloud compute instances describe $instance --zone=$zone --format='value(status,networkInterfaces[0].accessConfigs[0].natIP)')
   }
-  if failed { die $"failed to describe GCE instance ${instance} in ${zone}" }
+  if (_error.code !== 0) { die $"failed to describe GCE instance ${instance} in ${zone}" }
   var fields = split(info.trim())
   var status = '(unknown)'
   var nat_ip = '(none)'
@@ -121,25 +114,19 @@ proc cmd_status(; instance, zone, sbc_host) {
 
 proc cmd_up(; instance, zone, cf_zone, skip_dns) {
   require_cmd 'gcloud'
-  var token = get(ENV, 'CLOUDFLARE_API_TOKEN', '')
-  if (not skip_dns) {
-    require_cmd 'curl'
-    if (token === '') { die 'CLOUDFLARE_API_TOKEN is required (or pass --skip-dns)' }
-  }
+  if (not skip_dns) { cf_verify_zone $cf_zone }
   gcloud compute instances start $instance --zone=$zone
   var ip = $(gcloud compute instances describe $instance --zone=$zone --format='value(networkInterfaces[0].accessConfigs[0].natIP)').trim()
   if (ip === '') { die $"GCE instance ${instance} has no external IP after start" }
   echo $"GCE instance ${instance} is running at ${ip}"
-  if (not skip_dns) { cf_update_dns (token, cf_zone, ip) }
+  if (not skip_dns) { cf_update_dns (cf_zone, ip) }
 }
 
 proc cmd_down(; instance, zone, cf_zone, sbc_host, skip_dns, target_ip) {
   require_cmd 'gcloud'
-  var token = get(ENV, 'CLOUDFLARE_API_TOKEN', '')
   var ip = target_ip
   if (not skip_dns) {
-    require_cmd 'curl'
-    if (token === '') { die 'CLOUDFLARE_API_TOKEN is required to restore DNS (or pass --skip-dns)' }
+    cf_verify_zone $cf_zone
     if (ip !== '') {
       if (not is_ipv4(ip)) { die $"invalid IPv4 address for --ip: ${ip}" }
     } else {
@@ -152,7 +139,7 @@ proc cmd_down(; instance, zone, cf_zone, sbc_host, skip_dns, target_ip) {
   gcloud compute instances stop $instance --zone=$zone
   echo $"GCE instance ${instance} stopped"
   if (skip_dns) { return }
-  cf_update_dns (token, cf_zone, ip)
+  cf_update_dns (cf_zone, ip)
 }
 
 proc main(; argv) {

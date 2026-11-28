@@ -137,6 +137,7 @@ in
           config.agenix-rekey.package
           pkgs.age
           pkgs.bitwarden-cli
+          pkgsYsh.unstable.cf
           pkgs.cloudflared
           pkgs.convco
           pkgs.curl
