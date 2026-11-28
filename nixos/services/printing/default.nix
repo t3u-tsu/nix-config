@@ -36,6 +36,6 @@ in
     };
 
     # Queue administration through the CUPS web UI at localhost:631.
-    users.users.${config.my.user.name}.extraGroups = [ "lp" ];
+    my.user.extraGroups = [ "lp" ];
   };
 }
