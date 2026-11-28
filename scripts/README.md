@@ -31,6 +31,9 @@ Operator maintenance scripts for fleet management, credential provisioning, and 
 | [docs/linkify.pl](docs/linkify.pl) | Scans markdown files and converts raw in-text file paths into relative links. | Perl core |
 | **Hardware Quirks** | | |
 | [hardware/restart-touchpad.ysh](hardware/restart-touchpad.ysh) | Recovers and rebinds the AMD I2C controller and Synaptics touchpad on HP Victus 16. | `ysh`, `pkexec` |
+| **GCP Failover** | | |
+| [gcp/failover.ysh](gcp/failover.ysh) | Stateless failover controller (`status`, `up`, `down`) for the `torii-chan-gcp` GCE VM and Cloudflare DNS records (`torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk`). | `ysh`, `gcloud`, `curl` (`CLOUDFLARE_API_TOKEN` for DNS updates) |
+| [gcp/deploy-image.ysh](gcp/deploy-image.ysh) | Builds the `torii-chan-gcp` NixOS GCE image, uploads to GCS, creates a temporary GCE image, applies OpenTofu, and removes staging artifacts (`--keep-image` to retain). | `ysh`, `nix`, `gcloud`, `tofu` |
 | **Host Installation & Provisioning** | | |
 | [install/init-host-key.sh](install/init-host-key.sh) | Wrapper that runs [init-host-key.ysh](install/init-host-key.ysh) and installs `oils-for-unix` / `openssh` through `nix-shell` when missing. | `bash`, `nix-shell`, `ssh-keygen` |
 | [install/init-host-key.ysh](install/init-host-key.ysh) | Generates the SSH host key in `<target_root>/etc/ssh` and prints the public key for `age.rekey.hostPubkey`. Reuses an existing key and refuses an unmounted target root. | `ysh`, `ssh-keygen`, `mountpoint` |
@@ -77,6 +80,12 @@ just nebula import-secrets
 
 # Hardware quirks
 just hardware restart-touchpad
+
+# GCP failover (just --list gcp)
+just gcp status
+just gcp up [--skip-dns]
+just gcp down [--skip-dns] [--ip <WAN_IP>]
+just gcp deploy-image [--keep-image]
 ```
 
 ### Environment Variables (`secrets/`)
@@ -91,5 +100,6 @@ just hardware restart-touchpad
 ## References
 
 - Secret management & Bitwarden/age/SSH runbook: [docs/operations/secret-management.md](../docs/operations/secret-management.md)
+- GCP failover runbook: [docs/operations/gcp-failover.md](../docs/operations/gcp-failover.md)
 - Host installation scripts: [scripts/install/README.md](install/README.md)
 - Encrypted secrets directory: [secrets/README.md](../secrets/README.md)

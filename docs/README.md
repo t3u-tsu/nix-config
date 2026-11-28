@@ -14,6 +14,7 @@
 - [operations/secret-management.md](operations/secret-management.md) — agenix-rekey / age / Bitwarden 鍵ライフサイクル，証明書更新
 - [operations/backup-and-restore.md](operations/backup-and-restore.md) — Restic バックアップ運用，障害時完全復旧 (DR) 手順
 - [operations/emergency-cf-ssh.md](operations/emergency-cf-ssh.md) — Cloudflare Tunnel を用いた非常用 SSH アクセス手順 (帯域外管理)
+- [operations/gcp-failover.md](operations/gcp-failover.md) — GCP (大阪) オンデマンドフェイルオーバー (`torii-chan-gcp`) の構築・切替・更新手順
 - [operations/maintenance.md](operations/maintenance.md) — 日次自動更新，ガベージコレクション，定期保守
 
 ### 3. [ハードウェア固有ガイド](hardware/)

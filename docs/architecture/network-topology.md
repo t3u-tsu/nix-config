@@ -63,6 +63,7 @@ flowchart TD
 | ホスト名 | Nebula IP | 物理拠点 / 内部 LAN | ロール / グループ | 役割・用途 |
 | :--- | :--- | :--- | :--- | :--- |
 | `torii-chan` | `10.0.0.1` | 拠点T (`192.168.0.128`) | `mgmt` | プライマリ Lighthouse & Relay，エッジゲートウェイ |
+| `torii-chan-gcp` | `10.0.0.1` (代替) | GCP 大阪 (`asia-northeast2-a`) | `mgmt` | オンデマンド待機フェイルオーバー VM (通常時は停止，拠点T 障害時に代替起動) |
 | `sando-kun` | `10.0.0.2` | 拠点A (`192.168.42.x`) | `mgmt` | 汎用タワーサーバー (レガシー BIOS) |
 | `kagutsuchi-sama` | `10.0.0.3` | 拠点A (`192.168.42.x`) | `mgmt` | 計算サーバー，Restic リモートバックアップ保管庫 |
 | `shosoin-tan` | `10.0.0.4` | 拠点A (`192.168.42.x`) | `mgmt,app` | Minecraft サーバー，Discord Bridge，ZFS ストレージ |
@@ -78,7 +79,8 @@ flowchart TD
 - 同一 LAN (拠点A 内など) にあるノード間は直接通信し，拠点間など直接到達できない場合は Lighthouse / Relay (`torii-chan`) を経由して接続する．
 
 ### 3.2 外部公開とポートフォワーディング
-- 拠点Tの `torii-chan` 上で稼働する Cloudflare DDNS サービスが，動的グローバル IPv4 アドレスを検知して A レコード (`torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk` 等) を自動更新する．
+- 拠点Tの `torii-chan` 上で稼働する Cloudflare DDNS サービスが，動的グローバル IPv4 アドレスを検知して本番 A レコード (`torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk`) および SBC の WAN IP 追跡用 A レコード (`torii-chan-sbc.t3u.uk`) を自動更新する．
+- 拠点T 障害時は，Google Cloud 大阪リージョン (`asia-northeast2-a`) のオンデマンド待機 VM (`torii-chan-gcp`) を `just gcp up` で起動し，本番 A レコードを VM の外部 IPv4 へ切り替える．切り戻し時は `just gcp down` が VM を停止したうえで `torii-chan-sbc.t3u.uk` の解決先へ DNS を復元する (手順は [../operations/gcp-failover.md](../operations/gcp-failover.md) 参照)．
 - 外部から届いた Minecraft トラフィック (TCP 25565) は，`torii-chan` の NixOS 標準ファイアウォール (iptables バックエンド，`networking.nat`) により Nebula トンネルを経由して拠点Aの `shosoin-tan` (`10.0.0.4:25565`) へ DNAT 転送する．
 
 ### 3.3 同一 LAN 内での直接接続と名前解決
@@ -115,6 +117,7 @@ Cloudflare Tunnel はアウトバウンド接続のみで確立するため，�
 ## 関連ドキュメント
 - [目次 (設計・運用ドキュメント)](../README.md) — 設計・運用ドキュメント一覧
 - [非常用 SSH アクセス運用マニュアル (Cloudflare Tunnel)](../operations/emergency-cf-ssh.md) — Cloudflare Tunnel 経由の非常用アクセス手順
+- [GCP フェイルオーバー運用マニュアル](../operations/gcp-failover.md) — 大阪リージョン待機 VM (`torii-chan-gcp`) の切替・切り戻し手順
 - [リポジトリ全体アーキテクチャ](overview.md) — リポジトリの全体構成と設計方針
 - [シークレット & 鍵ライフサイクル管理](../operations/secret-management.md) — agenix-rekey, age, Bitwarden による鍵・暗号化管理方針
 - [トラブルシューティング: ネットワーク](../troubleshooting/network-recovery.md) — ネットワーク障害時の切り分けと復旧手順
