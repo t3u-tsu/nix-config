@@ -1,0 +1,183 @@
+#!/usr/bin/env ysh
+#
+# Stateless GCP failover controller for torii-chan-gcp and Cloudflare DNS.
+#
+# Usage:
+#   ysh scripts/gcp/failover.ysh status
+#   ysh scripts/gcp/failover.ysh up [--skip-dns]
+#   ysh scripts/gcp/failover.ysh down [--skip-dns] [--ip <WAN_IP>]
+
+source $_this_dir/../lib/common.ysh
+
+shopt --unset verbose_errexit
+
+const PROD_DOMAINS = ['torii-chan.t3u.uk', 'mc.t3u.uk', '*.mc.t3u.uk']
+const CF_API = 'https://api.cloudflare.com/client/v4'
+
+proc usage(; ; to_stderr=false) {
+  var msg = u'usage: ysh scripts/gcp/failover.ysh <status | up [--skip-dns] | down [--skip-dns] [--ip <WAN_IP>]>'
+  if (to_stderr) { echo $msg >&2 } else { echo $msg }
+}
+
+proc require_cmd(name) {
+  if (not command_exists(name)) { die $"required command not found: ${name}" }
+}
+
+func resolve_ipv4(host) {
+  if (command_exists('dig')) {
+    var lines = []
+    try { setvar lines = @(dig +short A $host) }
+    if (not failed) {
+      for line in (lines) {
+        var ip = line.trim()
+        if (ip ~ / ^ [0-9]+ '.' [0-9]+ '.' [0-9]+ '.' [0-9]+ $ /) { return (ip) }
+      }
+    }
+    return ('')
+  }
+  var out = ''
+  try { setvar out = $(getent ahostsv4 $host) }
+  if (failed or out === '') { return ('') }
+  var fields = split(out.split(u'\n')[0].trim())
+  if (len(fields) > 0) { return (fields[0]) }
+  return ('')
+}
+
+func cf_request(token, method, path; body=null, query=null) {
+  var args = ['-sS', '-X', method, '-H', $"Authorization: Bearer ${token}", '-H', 'Content-Type: application/json']
+  if (query !== null) {
+    call args->append('-G')
+    for k, v in (query) {
+      call args->append('--data-urlencode')
+      call args->append($"${k}=${v}")
+    }
+  }
+  if (body !== null) {
+    call args->append('--data')
+    call args->append(toJson(body))
+  }
+  var raw = ''
+  try { setvar raw = $(curl @args $"${CF_API}${path}") }
+  if failed { die $"Cloudflare API request failed: ${method} ${path}" }
+  var resp = null
+  try { setvar resp = fromJson(raw) }
+  if failed { die $"Cloudflare API returned invalid JSON for ${method} ${path}" }
+  if (get(resp, 'success', false) !== true) {
+    var errs = toJson(get(resp, 'errors', []))
+    die $"Cloudflare API error on ${method} ${path}: ${errs}"
+  }
+  return (get(resp, 'result', null))
+}
+
+proc cf_update_dns(; token, zone_name, ip) {
+  require_cmd 'curl'
+  var zones = cf_request(token, 'GET', '/zones', query={'name': zone_name})
+  if (len(zones) === 0) { die $"Cloudflare zone not found: ${zone_name}" }
+  var zone_id = zones[0].id
+  for domain in (PROD_DOMAINS) {
+    var records = cf_request(token, 'GET', $"/zones/${zone_id}/dns_records", query={'name': domain, 'type': 'A'})
+    var payload = {'type': 'A', 'name': domain, 'content': ip, 'ttl': 60, 'proxied': false}
+    if (len(records) > 0) {
+      var rec_id = records[0].id
+      call cf_request(token, 'PUT', $"/zones/${zone_id}/dns_records/${rec_id}", body=payload)
+      echo $"DNS updated: ${domain} -> ${ip}"
+    } else {
+      call cf_request(token, 'POST', $"/zones/${zone_id}/dns_records", body=payload)
+      echo $"DNS created: ${domain} -> ${ip}"
+    }
+  }
+}
+
+proc cmd_status(; instance, zone, sbc_host) {
+  require_cmd 'gcloud'
+  var info = ''
+  try {
+    setvar info = $(gcloud compute instances describe $instance --zone=$zone --format='value(status,networkInterfaces[0].accessConfigs[0].natIP)')
+  }
+  if failed { die $"failed to describe GCE instance ${instance} in ${zone}" }
+  var fields = split(info.trim())
+  var status = '(unknown)'
+  var nat_ip = '(none)'
+  if (len(fields) >= 1) { setvar status = fields[0] }
+  if (len(fields) >= 2) { setvar nat_ip = fields[1] }
+  echo $"GCE Instance : ${instance} (${zone})"
+  echo $"GCE Status   : ${status}"
+  echo $"GCE Nat IP   : ${nat_ip}"
+  for host in (['torii-chan.t3u.uk', 'mc.t3u.uk', sbc_host]) {
+    var resolved = resolve_ipv4(host)
+    if (resolved === '') { setvar resolved = '(unresolved)' }
+    echo $"DNS ${host} : ${resolved}"
+  }
+}
+
+proc cmd_up(; instance, zone, cf_zone, skip_dns) {
+  require_cmd 'gcloud'
+  var token = get(ENV, 'CLOUDFLARE_API_TOKEN', '')
+  if (not skip_dns and token === '') { die 'CLOUDFLARE_API_TOKEN is required (or pass --skip-dns)' }
+  gcloud compute instances start $instance --zone=$zone
+  var ip = $(gcloud compute instances describe $instance --zone=$zone --format='value(networkInterfaces[0].accessConfigs[0].natIP)').trim()
+  if (ip === '') { die $"GCE instance ${instance} has no external IP after start" }
+  echo $"GCE instance ${instance} is running at ${ip}"
+  if (not skip_dns) { cf_update_dns (token, cf_zone, ip) }
+}
+
+proc cmd_down(; instance, zone, cf_zone, sbc_host, skip_dns, target_ip) {
+  require_cmd 'gcloud'
+  # Stop GCE first (STONITH) so billing halts and split-brain is impossible
+  # even if the subsequent DNS update fails.
+  gcloud compute instances stop $instance --zone=$zone
+  echo $"GCE instance ${instance} stopped"
+  if (skip_dns) { return }
+  var token = get(ENV, 'CLOUDFLARE_API_TOKEN', '')
+  if (token === '') { die 'CLOUDFLARE_API_TOKEN is required to restore DNS (or pass --skip-dns)' }
+  var ip = target_ip
+  if (ip === '') {
+    setvar ip = resolve_ipv4(sbc_host)
+    if (ip === '') { die $"cannot resolve SBC host ${sbc_host}; pass --ip <WAN_IP> explicitly" }
+  }
+  cf_update_dns (token, cf_zone, ip)
+}
+
+proc main(; argv) {
+  if (len(argv) === 0 or argv[0] === '-h' or argv[0] === '--help') { usage; exit 0 }
+  var instance = get(ENV, 'GCP_INSTANCE', 'torii-chan-gcp')
+  var zone = get(ENV, 'GCP_ZONE', 'asia-northeast2-a')
+  var cf_zone = get(ENV, 'CF_ZONE', 't3u.uk')
+  var sbc_host = get(ENV, 'SBC_DNS_HOST', 'torii-chan-sbc.t3u.uk')
+  var subcmd = argv[0]
+  var rest = argv[1:]
+  var skip_dns = false
+  var target_ip = ''
+  var i = 0
+  while (i < len(rest)) {
+    var arg = rest[i]
+    if (arg === '--skip-dns') {
+      setvar skip_dns = true
+    } elif (arg === '--ip') {
+      if (i + 1 >= len(rest)) { die '--ip requires a value' }
+      setvar i += 1
+      setvar target_ip = rest[i]
+    } elif (arg === '-h' or arg === '--help') {
+      usage; exit 0
+    } else {
+      die $"unknown argument: ${arg}"
+    }
+    setvar i += 1
+  }
+  case (subcmd) {
+    ('status') {
+      if (skip_dns or target_ip !== '') { die 'status takes no options' }
+      cmd_status (instance, zone, sbc_host)
+    }
+    ('up') {
+      if (target_ip !== '') { die '--ip is only valid for down' }
+      cmd_up (instance, zone, cf_zone, skip_dns)
+    }
+    ('down') { cmd_down (instance, zone, cf_zone, sbc_host, skip_dns, target_ip) }
+    (else) { usage (to_stderr=true); exit 2 }
+  }
+}
+
+if is-main {
+  main (ARGV)
+}

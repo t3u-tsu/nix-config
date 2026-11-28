@@ -1,0 +1,85 @@
+#!/usr/bin/env ysh
+#
+# Builds the torii-chan-gcp NixOS GCE image, uploads it to GCS, registers a
+# temporary GCE image, applies OpenTofu, and removes staging artifacts so
+# ongoing custom-image storage stays at $0.
+#
+# Usage:
+#   ysh scripts/gcp/deploy-image.ysh [--keep-image]
+
+source $_this_dir/../lib/common.ysh
+
+shopt --unset verbose_errexit
+
+proc usage(; ; to_stderr=false) {
+  var line = 'usage: ysh scripts/gcp/deploy-image.ysh [--keep-image]'
+  if (to_stderr) {
+    echo $line >&2
+  } else {
+    echo $line
+  }
+}
+
+proc require_cmd(name) {
+  if (not command_exists(name)) {
+    die $"required command not found: ${name}"
+  }
+}
+
+proc main(; argv) {
+  var keep_image = false
+  for arg in (argv) {
+    if (arg === '--keep-image') {
+      setvar keep_image = true
+    } elif (arg === '-h' or arg === '--help') {
+      usage
+      exit 0
+    } else {
+      usage (to_stderr=true)
+      exit 2
+    }
+  }
+
+  for cmd in (['tofu', 'gcloud', 'nix']) {
+    require_cmd $cmd
+  }
+
+  cd $_this_dir/../.. {
+    var bucket = $(tofu -chdir=terraform output -raw images_bucket).trim()
+    if (bucket === '') {
+      die 'tofu output images_bucket is empty'
+    }
+
+    var out_path = $(nix build '.#nixosConfigurations.torii-chan-gcp.config.system.build.googleComputeImage' --no-link --print-out-paths).trim()
+    var tarballs = glob($"${out_path}/*.raw.tar.gz")
+    if (len(tarballs) !== 1) {
+      die $"expected 1 *.raw.tar.gz in ${out_path}, found $[len(tarballs)]"
+    }
+    var tarball = tarballs[0]
+
+    var image_name = $(date -u '+torii-chan-gcp-%Y%m%d-%H%M%S')
+    var gcs_uri = $"gs://${bucket}/${image_name}.tar.gz"
+
+    echo $"Uploading ${tarball} -> ${gcs_uri}"
+    gcloud storage cp $tarball $gcs_uri
+
+    echo $"Creating GCE image ${image_name}"
+    gcloud compute images create $image_name \
+      --source-uri=$gcs_uri \
+      --guest-os-features=UEFI_COMPATIBLE \
+      --family=torii-chan-gcp
+
+    echo $"Applying OpenTofu with boot_image=${image_name}"
+    tofu -chdir=terraform apply -var=$"boot_image=${image_name}"
+
+    if (not keep_image) {
+      echo $"Cleaning up temporary GCE image and GCS staging object"
+      gcloud compute images delete $image_name --quiet
+      gcloud storage rm $gcs_uri
+    }
+  }
+}
+
+if is-main {
+  main (ARGV)
+}
