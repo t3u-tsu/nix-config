@@ -131,9 +131,14 @@ stdenv.mkDerivation {
     downloadPage = "https://support.brother.co.jp/j/b/downloadlist.aspx?c=jp&lang=ja&prod=${model}&os=128";
     description = "Brother DCP-750CN LPR and CUPS printer driver";
     sourceProvenance = with lib.sourceTypes; [ binaryNativeCode ];
-    # The Brother driver EULA grants a royalty-free, non-exclusive right to
-    # copy, redistribute, modify and publish the software.
-    license = lib.licenses.unfreeRedistributable;
+    # GPLv2+ shell wrappers and brcupsconfpt1 built from Brother's GPL
+    # source, plus i386 filter binaries under the Brother driver EULA, which
+    # grants a royalty-free, non-exclusive right to copy, redistribute,
+    # modify and publish the software.
+    license = [
+      lib.licenses.gpl2Plus
+      lib.licenses.unfreeRedistributable
+    ];
     platforms = [
       "x86_64-linux"
       "i686-linux"
