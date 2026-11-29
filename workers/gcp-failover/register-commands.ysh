@@ -25,6 +25,11 @@ proc main {
     options: [
       {
         type: 1,
+        name: 'help',
+        description: 'Show available /torii commands and usage',
+      },
+      {
+        type: 1,
         name: 'status',
         description: 'Show failover mode, GCE status, and last heartbeat',
       },
@@ -36,12 +41,12 @@ proc main {
       {
         type: 1,
         name: 'pause',
-        description: 'Pause automatic failover and failback',
+        description: 'Pause automatic failover and failback (confirmation required)',
       },
       {
         type: 1,
         name: 'resume',
-        description: 'Resume automatic failover and failback',
+        description: 'Resume automatic failover and failback (confirmation required)',
       },
       {
         type: 1,
@@ -51,7 +56,7 @@ proc main {
           {
             type: 5,
             name: 'dry_run',
-            description: 'Preview action without modifying GCE or DNS (default: true)',
+            description: 'Preview without modifying GCE or DNS (default: true; false requires confirmation)',
             required: false,
           },
         ],

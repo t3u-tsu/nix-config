@@ -13,7 +13,8 @@ The Worker is bound to `099102.xyz` (canonical `/torii-chan/*` prefix) and tempo
 | `GET /torii-chan/status` | `ADMIN_TOKEN` (fallback: `HEARTBEAT_TOKEN`) | Returns Durable Object state (`mode`, `paused`, `sbcSyncedIp`, `prodSyncedIp`, `metrics`, heartbeat metadata) and live GCE instance status/IP. |
 | `POST /torii-chan/mode` | `ADMIN_TOKEN` (fallback: `HEARTBEAT_TOKEN`) | Updates `mode` (`"NORMAL"` / `"FAILOVER"`) and/or `paused` (`boolean`) for CLI sync and maintenance. |
 | `POST /torii-chan/trigger` | `ADMIN_TOKEN` (fallback: `HEARTBEAT_TOKEN`) | Runs failover/failback evaluation immediately (supports `?dry_run=1`). |
-| `POST /torii-chan/discord` | Discord Ed25519 signature | Handles Discord Interactions (`PING` and `/torii` slash subcommands) restricted to `DISCORD_ALLOWED_USER_IDS`. |
+| `POST /torii-chan/discord` | Discord Ed25519 signature | Handles Discord Interactions (`PING`, `/torii` slash subcommands, and confirmation button components) restricted to `DISCORD_ALLOWED_USER_IDS`. |
+| `POST /torii-chan/discord/sync` | `ADMIN_TOKEN` (fallback: `HEARTBEAT_TOKEN`) | Registers or updates the `/torii` slash command via the Discord API using `DISCORD_BOT_TOKEN`. Accepts `{ applicationId, guildId? }`. |
 
 A cron trigger (`*/2 * * * *`) runs failover evaluation automatically, respecting `AUTO_ENABLED` and `paused` (auto-clearing `paused` after `MAX_PAUSE_SEC` seconds).
 
@@ -21,14 +22,15 @@ A cron trigger (`*/2 * * * *`) runs failover evaluation automatically, respectin
 
 Supported subcommands:
 
+- `/torii help`: Displays an ephemeral usage summary for all `/torii` subcommands.
 - `/torii status`: Failover mode, auto-failover state, GCE status/IP, last ping age, synced SBC IP, and latest metrics summary.
 - `/torii sys`: Fetches live system metrics from `${AGENT_URL}/sys` (`Authorization: Bearer ${AGENT_TOKEN}`, 2.5s timeout) when configured, falling back to the latest heartbeat metrics snapshot stored in `FailoverState`.
-- `/torii pause` / `/torii resume`: Pauses or resumes automatic failover/failback.
-- `/torii failover [dry_run]`: Runs `evaluateFailover` (`dry_run` defaults to `true`; pass `false` to execute).
+- `/torii pause` / `/torii resume`: Pauses or resumes automatic failover/failback (requires ephemeral button confirmation).
+- `/torii failover [dry_run]`: Runs `evaluateFailover` (`dry_run` defaults to `true` and runs immediately; pass `false` to require button confirmation before modifying GCE or DNS).
 
 Event notifications (failover, failback, DDNS sync failure, and uncaught cron errors) are posted as embeds to `DISCORD_NOTIFY_CHANNEL_ID` when `DISCORD_BOT_TOKEN` is configured.
 
-Register the `/torii` slash command (set `DISCORD_GUILD_ID` for instant guild-scoped registration, or omit for global registration):
+Register the `/torii` slash command either via `POST /torii-chan/discord/sync` (JSON `{ "applicationId": "...", "guildId": "..." }`, omitting `guildId` for global registration) or via the local script:
 
 ```sh
 DISCORD_APPLICATION_ID=... DISCORD_BOT_TOKEN=... DISCORD_GUILD_ID=... \
@@ -47,9 +49,9 @@ State is stored in the SQLite-backed Durable Object binding `FAILOVER_DO` (`clas
 | `GCP_SA_KEY` | Yes | JSON key for `torii-chan-watcher` (created out-of-band via `gcloud`) |
 | `CF_API_TOKEN` | Yes | Cloudflare API token with `Zone:Read` and `DNS:Edit` on `t3u.uk` |
 | `HEARTBEAT_TOKEN` | Yes | Bearer token for `POST /torii-chan/ping` (and management fallback when `ADMIN_TOKEN` is unset) |
-| `ADMIN_TOKEN` | No | Dedicated Bearer token for `/status`, `/mode`, `/trigger` |
+| `ADMIN_TOKEN` | No | Dedicated Bearer token for `/status`, `/mode`, `/trigger`, `/discord/sync` |
 | `DISCORD_PUBLIC_KEY` | No | Hex-encoded Ed25519 public key for verifying `POST /torii-chan/discord` |
-| `DISCORD_BOT_TOKEN` | No | Discord Bot token for event notifications to `DISCORD_NOTIFY_CHANNEL_ID` |
+| `DISCORD_BOT_TOKEN` | No | Discord Bot token for event notifications to `DISCORD_NOTIFY_CHANNEL_ID` and `POST /torii-chan/discord/sync` |
 | `DISCORD_NOTIFY_CHANNEL_ID` | No | Target Discord channel ID for failover/failback/error notifications |
 | `DISCORD_ALLOWED_USER_IDS` | No | Comma-separated Discord user IDs authorized to invoke `/torii` |
 | `AGENT_URL` | No | Optional base URL of the SBC metrics agent (e.g., via Cloudflare Tunnel) for live `/torii sys` |

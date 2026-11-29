@@ -7,9 +7,56 @@ const POLL_MAX_ATTEMPTS = 10;
 const MAX_PING_BODY_BYTES = 8192;
 const MAX_DISCORD_BODY_BYTES = 65536;
 const DISCORD_SIGNATURE_MAX_SKEW_SEC = 300;
+const CONFIRM_TTL_SEC = 300;
+const DISCORD_SNOWFLAKE_RE = /^\d{17,20}$/;
 const DNS_ERROR_NOTIFY_COOLDOWN_MS = 1800_000;
 const AGENT_TIMEOUT_MS = 2500;
 const DISCORD_API_BASE = "https://discord.com/api/v10";
+
+const TORII_COMMAND_DEF = {
+  name: "torii",
+  description: "Manage torii-chan failover and inspect SBC status",
+  options: [
+    {
+      type: 1,
+      name: "help",
+      description: "Show available /torii commands and usage",
+    },
+    {
+      type: 1,
+      name: "status",
+      description: "Show failover mode, GCE status, and last heartbeat",
+    },
+    {
+      type: 1,
+      name: "sys",
+      description: "Show live or cached SBC system metrics",
+    },
+    {
+      type: 1,
+      name: "pause",
+      description: "Pause automatic failover and failback (confirmation required)",
+    },
+    {
+      type: 1,
+      name: "resume",
+      description: "Resume automatic failover and failback (confirmation required)",
+    },
+    {
+      type: 1,
+      name: "failover",
+      description: "Evaluate failover or failback immediately",
+      options: [
+        {
+          type: 5,
+          name: "dry_run",
+          description: "Preview without modifying GCE or DNS (default: true; false requires confirmation)",
+          required: false,
+        },
+      ],
+    },
+  ],
+};
 
 const COLOR_GREEN = 0x2ecc71;
 const COLOR_BLUE = 0x3498db;
@@ -868,6 +915,233 @@ async function buildFailoverEmbed(env, dryRun) {
   };
 }
 
+function buildHelpEmbed() {
+  return {
+    title: "/torii コマンド一覧",
+    description: "torii-chan フェイルオーバー制御・監視コマンドの使い方です．",
+    color: COLOR_BLUE,
+    fields: [
+      { name: "/torii help", value: "このヘルプを表示します．", inline: false },
+      {
+        name: "/torii status",
+        value: "フェイルオーバーモード，GCE 状態，最終ハートビート，最新メトリクス概要を表示します．",
+        inline: false,
+      },
+      {
+        name: "/torii sys",
+        value: "SBC のシステムメトリクス (ライブまたはキャッシュ済みスナップショット)を表示します．",
+        inline: false,
+      },
+      {
+        name: "/torii pause",
+        value: "自動フェイルオーバー・フェイルバックを一時停止します (ボタン確認あり)．",
+        inline: false,
+      },
+      {
+        name: "/torii resume",
+        value: "一時停止中の自動フェイルオーバー・フェイルバックを再開します (ボタン確認あり)．",
+        inline: false,
+      },
+      {
+        name: "/torii failover [dry_run]",
+        value:
+          "フェイルオーバー／フェイルバック評価を即時実行します．`dry_run` はデフォルト `true` (読み取り専用で即時実行)，`false` 指定時はボタン確認後に実行します．",
+        inline: false,
+      },
+    ],
+    timestamp: new Date().toISOString(),
+  };
+}
+
+function buildConfirmResponse(action) {
+  const epochSec = Math.floor(Date.now() / 1000);
+  const prompts = {
+    pause: "自動フェイルオーバー・フェイルバックを一時停止しますか？",
+    resume: "自動フェイルオーバー・フェイルバックを再開しますか？",
+    failover:
+      "フェイルオーバー／フェイルバック評価を本番実行 (`dry_run: false`) しますか？ GCE インスタンスや DNS レコードが変更される場合があります．",
+  };
+  return jsonResponse({
+    type: 4,
+    data: {
+      content: prompts[action],
+      flags: 64,
+      components: [
+        {
+          type: 1,
+          components: [
+            {
+              type: 2,
+              style: action === "failover" ? 4 : 1,
+              label: "実行する",
+              custom_id: `confirm:${action}:${epochSec}`,
+            },
+            {
+              type: 2,
+              style: 2,
+              label: "キャンセル",
+              custom_id: `cancel:${epochSec}`,
+            },
+          ],
+        },
+      ],
+    },
+  });
+}
+
+async function handleDiscordComponent(interaction, env, ctx) {
+  const customId = typeof interaction.data?.custom_id === "string" ? interaction.data.custom_id : "";
+  const nowSec = Math.floor(Date.now() / 1000);
+  const cancelMatch = /^cancel:(\d+)$/.exec(customId);
+  const confirmMatch = /^confirm:(pause|resume|failover):(\d+)$/.exec(customId);
+
+  const ts = cancelMatch ? Number(cancelMatch[1]) : confirmMatch ? Number(confirmMatch[2]) : NaN;
+  if ((!cancelMatch && !confirmMatch) || !Number.isSafeInteger(ts) || Math.abs(nowSec - ts) > CONFIRM_TTL_SEC) {
+    return jsonResponse({
+      type: 7,
+      data: {
+        content: "確認の有効期限が切れました．再度コマンドを実行してください．",
+        embeds: [],
+        components: [],
+      },
+    });
+  }
+
+  if (cancelMatch) {
+    return jsonResponse({
+      type: 7,
+      data: {
+        content: "操作をキャンセルしました．",
+        embeds: [],
+        components: [],
+      },
+    });
+  }
+
+  const action = confirmMatch[1];
+
+  if (action === "pause") {
+    const stub = getFailoverStub(env);
+    const state = await stub.getState();
+    const pausedAtMs = state.paused && state.pausedAtMs !== null ? state.pausedAtMs : Date.now();
+    await stub.patchState({ paused: true, pausedAtMs });
+    return jsonResponse({
+      type: 7,
+      data: {
+        content: "",
+        embeds: [
+          {
+            title: "Auto-Failover Paused",
+            description: `Automatic failover/failback is paused (auto-resumes after ${formatDuration(Number(env.MAX_PAUSE_SEC || 3600))}).`,
+            color: COLOR_AMBER,
+            timestamp: new Date().toISOString(),
+          },
+        ],
+        components: [],
+      },
+    });
+  }
+
+  if (action === "resume") {
+    await getFailoverStub(env).patchState({ paused: false, pausedAtMs: null });
+    return jsonResponse({
+      type: 7,
+      data: {
+        content: "",
+        embeds: [
+          {
+            title: "Auto-Failover Resumed",
+            description: "Automatic failover/failback is active.",
+            color: COLOR_GREEN,
+            timestamp: new Date().toISOString(),
+          },
+        ],
+        components: [],
+      },
+    });
+  }
+
+  // Defer update so GCE/DNS operations never breach Discord's 3-second deadline.
+  ctx.waitUntil(
+    (async () => {
+      try {
+        const embed = await buildFailoverEmbed(env, false);
+        await editDiscordOriginalResponse(interaction.application_id, interaction.token, {
+          content: "",
+          embeds: [embed],
+          components: [],
+        });
+      } catch (err) {
+        console.error("Discord /torii failover failed:", err);
+        await editDiscordOriginalResponse(interaction.application_id, interaction.token, {
+          content: "",
+          embeds: [
+            {
+              title: "Command Failed: /torii failover",
+              description: "An internal error occurred while executing the command.",
+              color: COLOR_RED,
+              timestamp: new Date().toISOString(),
+            },
+          ],
+          components: [],
+        });
+      }
+    })(),
+  );
+  return jsonResponse({ type: 6 });
+}
+
+async function handleDiscordSync(request, env) {
+  if (!env.DISCORD_BOT_TOKEN) {
+    return jsonResponse({ error: "discord_bot_token_not_configured" }, 500);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "invalid_json" }, 400);
+  }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    return jsonResponse({ error: "invalid_body" }, 400);
+  }
+
+  const { applicationId, guildId } = body;
+  if (typeof applicationId !== "string" || !DISCORD_SNOWFLAKE_RE.test(applicationId)) {
+    return jsonResponse({ error: "invalid_application_id" }, 400);
+  }
+  if (guildId !== undefined && guildId !== null && guildId !== "") {
+    if (typeof guildId !== "string" || !DISCORD_SNOWFLAKE_RE.test(guildId)) {
+      return jsonResponse({ error: "invalid_guild_id" }, 400);
+    }
+  }
+
+  const scopedGuildId = guildId || null;
+  const url = `${DISCORD_API_BASE}/applications/${applicationId}${scopedGuildId ? `/guilds/${scopedGuildId}` : ""}/commands`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(TORII_COMMAND_DEF),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return jsonResponse(
+      { error: "discord_api_error", status: res.status, message: data.message ?? "unknown" },
+      502,
+    );
+  }
+
+  return jsonResponse({
+    ok: true,
+    id: data.id,
+    name: data.name,
+    scope: scopedGuildId ? "guild" : "global",
+  });
+}
+
 async function handleDiscord(request, env, ctx) {
   const contentLength = Number(request.headers.get("Content-Length") ?? "0");
   if (Number.isFinite(contentLength) && contentLength > MAX_DISCORD_BODY_BYTES) {
@@ -892,7 +1166,7 @@ async function handleDiscord(request, env, ctx) {
     return jsonResponse({ type: 1 });
   }
 
-  if (interaction.type !== 2) {
+  if (interaction.type !== 2 && interaction.type !== 3) {
     return jsonResponse({ error: "unsupported_interaction" }, 400);
   }
 
@@ -901,54 +1175,37 @@ async function handleDiscord(request, env, ctx) {
     return jsonResponse({ type: 4, data: { content: "Unauthorized.", flags: 64 } });
   }
 
+  if (interaction.type === 3) {
+    return await handleDiscordComponent(interaction, env, ctx);
+  }
+
   const sub = interaction.data?.options?.[0];
   const subName = sub?.name;
   const subOptions = sub?.options ?? [];
 
-  if (subName === "pause") {
-    const stub = getFailoverStub(env);
-    const state = await stub.getState();
-    const pausedAtMs = state.paused && state.pausedAtMs !== null ? state.pausedAtMs : Date.now();
-    await stub.patchState({ paused: true, pausedAtMs });
+  if (subName === "help") {
     return jsonResponse({
       type: 4,
       data: {
         flags: 64,
-        embeds: [
-          {
-            title: "Auto-Failover Paused",
-            description: `Automatic failover/failback is paused (auto-resumes after ${formatDuration(Number(env.MAX_PAUSE_SEC || 3600))}).`,
-            color: COLOR_AMBER,
-            timestamp: new Date().toISOString(),
-          },
-        ],
+        embeds: [buildHelpEmbed()],
       },
     });
   }
 
-  if (subName === "resume") {
-    await getFailoverStub(env).patchState({ paused: false, pausedAtMs: null });
-    return jsonResponse({
-      type: 4,
-      data: {
-        flags: 64,
-        embeds: [
-          {
-            title: "Auto-Failover Resumed",
-            description: "Automatic failover/failback is active.",
-            color: COLOR_GREEN,
-            timestamp: new Date().toISOString(),
-          },
-        ],
-      },
-    });
+  if (subName === "pause" || subName === "resume") {
+    return buildConfirmResponse(subName);
   }
 
   if (subName === "status" || subName === "sys" || subName === "failover") {
-    // Defer response so GCE/agent network calls never breach Discord's 3-second deadline.
     const dryRunOpt = subOptions.find((o) => o.name === "dry_run");
     const dryRun = dryRunOpt !== undefined ? Boolean(dryRunOpt.value) : true;
 
+    if (subName === "failover" && !dryRun) {
+      return buildConfirmResponse("failover");
+    }
+
+    // Defer response so GCE/agent network calls never breach Discord's 3-second deadline.
     ctx.waitUntil(
       (async () => {
         try {
@@ -999,7 +1256,8 @@ export default {
         route !== "POST /ping" &&
         route !== "GET /status" &&
         route !== "POST /mode" &&
-        route !== "POST /trigger"
+        route !== "POST /trigger" &&
+        route !== "POST /discord/sync"
       ) {
         return jsonResponse({ error: "not_found" }, 404);
       }
@@ -1019,6 +1277,8 @@ export default {
           return await handleMode(request, env);
         case "POST /trigger":
           return await handleTrigger(url, env);
+        case "POST /discord/sync":
+          return await handleDiscordSync(request, env);
         default:
           return jsonResponse({ error: "not_found" }, 404);
       }
