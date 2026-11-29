@@ -25,14 +25,14 @@
 
       url = lib.mkOption {
         type = lib.types.str;
-        default = "https://hb.099102.xyz/ping";
+        default = "https://099102.xyz/torii-chan/ping";
         description = "Heartbeat Worker endpoint URL";
       };
 
       interval = lib.mkOption {
         type = lib.types.str;
         default = "2min";
-        description = "Systemd timer interval between heartbeat pings (720/day at 2min stays within Cloudflare KV 1,000 writes/day free tier)";
+        description = "Systemd timer interval between heartbeat pings";
       };
     };
   };

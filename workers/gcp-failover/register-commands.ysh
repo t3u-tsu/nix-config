@@ -1,0 +1,89 @@
+#!/usr/bin/env ysh
+
+const DISCORD_API_BASE = 'https://discord.com/api/v10'
+
+proc main {
+  var app_id = get(ENV, 'DISCORD_APPLICATION_ID', '')
+  var bot_token = get(ENV, 'DISCORD_BOT_TOKEN', '')
+  var guild_id = get(ENV, 'DISCORD_GUILD_ID', '')
+
+  if (app_id === '' or bot_token === '') {
+    echo 'Error: DISCORD_APPLICATION_ID and DISCORD_BOT_TOKEN must be set.' >&2
+    exit 1
+  }
+
+  var url = ''
+  if (guild_id !== '') {
+    setvar url = "$DISCORD_API_BASE/applications/$app_id/guilds/$guild_id/commands"
+  } else {
+    setvar url = "$DISCORD_API_BASE/applications/$app_id/commands"
+  }
+
+  var command = {
+    name: 'torii',
+    description: 'Manage torii-chan failover and inspect SBC status',
+    options: [
+      {
+        type: 1,
+        name: 'help',
+        description: 'Show available /torii commands and usage',
+      },
+      {
+        type: 1,
+        name: 'status',
+        description: 'Show failover mode, GCE status, and last heartbeat',
+      },
+      {
+        type: 1,
+        name: 'sys',
+        description: 'Show live or cached SBC system metrics',
+      },
+      {
+        type: 1,
+        name: 'pause',
+        description: 'Pause automatic failover and failback (confirmation required)',
+      },
+      {
+        type: 1,
+        name: 'resume',
+        description: 'Resume automatic failover and failback (confirmation required)',
+      },
+      {
+        type: 1,
+        name: 'failover',
+        description: 'Evaluate failover or failback immediately',
+        options: [
+          {
+            type: 5,
+            name: 'dry_run',
+            description: 'Preview without modifying GCE or DNS (default: true; false requires confirmation)',
+            required: false,
+          },
+        ],
+      },
+    ],
+  }
+
+  try {
+    json write (command) | curl -fsS -X POST \
+      -H "Authorization: Bot $bot_token" \
+      -H 'Content-Type: application/json' \
+      --data-binary '@-' \
+      $url
+  }
+  if (_error.code !== 0) {
+    echo "Error: failed to register /torii command (curl exit $[_error.code])." >&2
+    exit 1
+  }
+
+  echo ''
+  if (guild_id !== '') {
+    echo "Registered /torii command for guild $guild_id."
+  } else {
+    echo 'Registered global /torii command.'
+  }
+}
+
+if is-main {
+  main
+}

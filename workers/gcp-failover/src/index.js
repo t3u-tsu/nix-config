@@ -1,6 +1,67 @@
+import { DurableObject } from "cloudflare:workers";
+
 const STATE_KEY = "state";
+const DO_INSTANCE_NAME = "torii-chan";
 const POLL_INTERVAL_MS = 2000;
 const POLL_MAX_ATTEMPTS = 10;
+const MAX_PING_BODY_BYTES = 8192;
+const MAX_DISCORD_BODY_BYTES = 65536;
+const DISCORD_SIGNATURE_MAX_SKEW_SEC = 300;
+const CONFIRM_TTL_SEC = 300;
+const DISCORD_SNOWFLAKE_RE = /^\d{17,20}$/;
+const DNS_ERROR_NOTIFY_COOLDOWN_MS = 1800_000;
+const AGENT_TIMEOUT_MS = 2500;
+const DISCORD_API_BASE = "https://discord.com/api/v10";
+
+const TORII_COMMAND_DEF = {
+  name: "torii",
+  description: "Manage torii-chan failover and inspect SBC status",
+  options: [
+    {
+      type: 1,
+      name: "help",
+      description: "Show available /torii commands and usage",
+    },
+    {
+      type: 1,
+      name: "status",
+      description: "Show failover mode, GCE status, and last heartbeat",
+    },
+    {
+      type: 1,
+      name: "sys",
+      description: "Show live or cached SBC system metrics",
+    },
+    {
+      type: 1,
+      name: "pause",
+      description: "Pause automatic failover and failback (confirmation required)",
+    },
+    {
+      type: 1,
+      name: "resume",
+      description: "Resume automatic failover and failback (confirmation required)",
+    },
+    {
+      type: 1,
+      name: "failover",
+      description: "Evaluate failover or failback immediately",
+      options: [
+        {
+          type: 5,
+          name: "dry_run",
+          description: "Preview without modifying GCE or DNS (default: true; false requires confirmation)",
+          required: false,
+        },
+      ],
+    },
+  ],
+};
+
+const COLOR_GREEN = 0x2ecc71;
+const COLOR_BLUE = 0x3498db;
+const COLOR_AMBER = 0xf39c12;
+const COLOR_RED = 0xe74c3c;
 
 const DEFAULT_STATE = Object.freeze({
   mode: "NORMAL",
@@ -9,6 +70,11 @@ const DEFAULT_STATE = Object.freeze({
   lastPingMs: null,
   recoveredSinceMs: null,
   sbcIp: null,
+  sbcSyncedIp: null,
+  prodSyncedIp: null,
+  gceIp: null,
+  lastDnsErrorNotifyMs: null,
+  metrics: null,
   lastAction: null,
   lastActionAt: null,
 });
@@ -27,6 +93,137 @@ function jsonResponse(body, status = 200) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function normalizePathname(pathname) {
+  if (pathname === "/torii-chan") return "/";
+  if (pathname.startsWith("/torii-chan/")) return pathname.slice("/torii-chan".length);
+  return pathname;
+}
+
+function getFailoverStub(env) {
+  return env.FAILOVER_DO.get(env.FAILOVER_DO.idFromName(DO_INSTANCE_NAME));
+}
+
+function finiteNumberOrNull(value, { min = -Infinity, max = Infinity } = {}) {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max
+    ? value
+    : null;
+}
+
+function sanitizeLoad(value) {
+  if (Array.isArray(value)) {
+    const nums = value.slice(0, 3).filter((n) => typeof n === "number" && Number.isFinite(n));
+    return nums.length > 0 ? nums : null;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim().slice(0, 64);
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  return null;
+}
+
+function sanitizeServices(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const result = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(value)) {
+    if (count >= 20) break;
+    const key = String(k).trim().slice(0, 64);
+    if (!key) continue;
+    if (typeof v === "boolean" || typeof v === "string") {
+      result[key] = typeof v === "string" ? v.trim().slice(0, 64) : v;
+      count++;
+    }
+  }
+  return count > 0 ? result : null;
+}
+
+function sanitizeMetrics(raw, nowMs) {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const host = typeof raw.host === "string" ? raw.host.trim().slice(0, 128) || null : null;
+  const reportedAtIso =
+    typeof raw.reportedAtIso === "string" && !Number.isNaN(Date.parse(raw.reportedAtIso))
+      ? raw.reportedAtIso
+      : new Date(nowMs).toISOString();
+
+  return {
+    host,
+    uptimeSec: finiteNumberOrNull(raw.uptimeSec, { min: 0 }),
+    load: sanitizeLoad(raw.load),
+    memTotalMb: finiteNumberOrNull(raw.memTotalMb, { min: 0 }),
+    memAvailMb: finiteNumberOrNull(raw.memAvailMb, { min: 0 }),
+    diskUsedPct: finiteNumberOrNull(raw.diskUsedPct, { min: 0, max: 100 }),
+    cpuTempC: finiteNumberOrNull(raw.cpuTempC, { min: -50, max: 150 }),
+    services: sanitizeServices(raw.services),
+    reportedAtIso,
+  };
+}
+
+/**
+ * Strongly consistent SQLite-backed Durable Object holding the failover
+ * state machine and DDNS sync checkpoints for `torii-chan`.
+ *
+ * @example
+ * const stub = env.FAILOVER_DO.get(env.FAILOVER_DO.idFromName("torii-chan"));
+ * const state = await stub.getState();
+ */
+export class FailoverState extends DurableObject {
+  /**
+   * Returns the current persisted failover state merged with defaults.
+   *
+   * @example
+   * const state = await stub.getState();
+   */
+  async getState() {
+    const stored = await this.ctx.storage.get(STATE_KEY);
+    return { ...DEFAULT_STATE, ...(stored ?? {}) };
+  }
+
+  /**
+   * Atomically merges `patch` into the persisted state and returns the new state.
+   *
+   * @example
+   * const next = await stub.patchState({ paused: true, pausedAtMs: Date.now() });
+   */
+  async patchState(patch) {
+    const prev = await this.getState();
+    const next = { ...prev, ...patch };
+    await this.ctx.storage.put(STATE_KEY, next);
+    return next;
+  }
+
+  /**
+   * Atomically records an SBC heartbeat and reports whether SBC or production
+   * DNS records still need to be synced to `connectingIp`.
+   *
+   * @example
+   * const { state, needSbcSync, needProdSync } = await stub.recordPing({
+   *   now: Date.now(),
+   *   connectingIp: "203.0.113.10",
+   *   metrics: null,
+   * });
+   */
+  async recordPing({ now, connectingIp, metrics }) {
+    const prev = await this.getState();
+    const hasValidIp = isIpv4(connectingIp);
+    const sbcIp = hasValidIp ? connectingIp : prev.sbcIp;
+    const recoveredSinceMs = prev.mode === "FAILOVER" ? (prev.recoveredSinceMs ?? now) : null;
+    const nextMetrics = metrics !== null ? metrics : prev.metrics;
+
+    const needSbcSync = Boolean(this.env.SBC_DNS_HOST) && hasValidIp && connectingIp !== prev.sbcSyncedIp;
+    const needProdSync = prev.mode === "NORMAL" && hasValidIp && connectingIp !== prev.prodSyncedIp;
+
+    const next = {
+      ...prev,
+      lastPingMs: now,
+      sbcIp,
+      recoveredSinceMs,
+      metrics: nextMetrics,
+    };
+    await this.ctx.storage.put(STATE_KEY, next);
+    return { state: next, needSbcSync, needProdSync };
+  }
 }
 
 // --- Auth ---
@@ -48,15 +245,114 @@ async function isAuthorized(request, expectedToken) {
   return diff === 0;
 }
 
-// --- State ---
-
-async function loadState(env) {
-  const stored = await env.FAILOVER_STATE.get(STATE_KEY, "json");
-  return { ...DEFAULT_STATE, ...(stored ?? {}) };
+function hexToBytes(hex) {
+  if (typeof hex !== "string" || hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) {
+    return null;
+  }
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
 }
 
-async function saveState(env, state) {
-  await env.FAILOVER_STATE.put(STATE_KEY, JSON.stringify(state));
+async function verifyDiscordSignature(request, rawBody, publicKeyHex) {
+  const signatureHex = request.headers.get("X-Signature-Ed25519");
+  const timestamp = request.headers.get("X-Signature-Timestamp");
+  if (!signatureHex || !timestamp || !publicKeyHex) return false;
+
+  const tsSec = Number(timestamp);
+  if (!Number.isFinite(tsSec) || Math.abs(Date.now() / 1000 - tsSec) > DISCORD_SIGNATURE_MAX_SKEW_SEC) {
+    return false;
+  }
+
+  const publicKeyBytes = hexToBytes(publicKeyHex);
+  const signatureBytes = hexToBytes(signatureHex);
+  if (!publicKeyBytes || !signatureBytes) return false;
+
+  try {
+    const key = await crypto.subtle.importKey("raw", publicKeyBytes, { name: "Ed25519" }, false, ["verify"]);
+    const message = new TextEncoder().encode(timestamp + rawBody);
+    return await crypto.subtle.verify("Ed25519", key, signatureBytes, message);
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedDiscordUser(env, userId) {
+  if (!userId || !env.DISCORD_ALLOWED_USER_IDS) return false;
+  const allowed = env.DISCORD_ALLOWED_USER_IDS.split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  return allowed.includes(userId);
+}
+
+// --- Discord Notifications & Formatting ---
+
+async function notifyDiscord(env, { title, description, color = COLOR_BLUE, fields = [] }) {
+  if (!env.DISCORD_BOT_TOKEN || !env.DISCORD_NOTIFY_CHANNEL_ID) return;
+  try {
+    const res = await fetch(`${DISCORD_API_BASE}/channels/${env.DISCORD_NOTIFY_CHANNEL_ID}/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        embeds: [{ title, description, color, fields, timestamp: new Date().toISOString() }],
+      }),
+    });
+    if (!res.ok) {
+      console.error(`Discord notification failed (${res.status}): ${await res.text()}`);
+    }
+  } catch (err) {
+    console.error("Discord notification error:", err);
+  }
+}
+
+async function editDiscordOriginalResponse(applicationId, token, payload) {
+  const res = await fetch(`${DISCORD_API_BASE}/webhooks/${applicationId}/${token}/messages/@original`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    console.error(`Discord webhook follow-up failed (${res.status}): ${await res.text()}`);
+  }
+}
+
+function formatDuration(sec) {
+  if (sec === null || sec === undefined) return "n/a";
+  const total = Math.max(0, Math.floor(sec));
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  if (days > 0) return `${days}d ${hours}h ${minutes}m`;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  if (minutes > 0) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
+}
+
+function formatLoad(load) {
+  if (Array.isArray(load)) return load.map((n) => n.toFixed(2)).join(", ");
+  if (typeof load === "string") return load;
+  return "n/a";
+}
+
+function formatRam(metrics) {
+  if (metrics.memTotalMb === null || metrics.memAvailMb === null) return "n/a";
+  const usedMb = Math.max(0, Math.round(metrics.memTotalMb - metrics.memAvailMb));
+  const totalMb = Math.round(metrics.memTotalMb);
+  const pct = totalMb > 0 ? Math.round((usedMb / totalMb) * 100) : 0;
+  return `${usedMb} / ${totalMb} MB (${pct}%)`;
+}
+
+function formatServices(services) {
+  if (!services) return "n/a";
+  return Object.entries(services)
+    .map(([name, status]) => `${name}: ${status}`)
+    .join("\n");
 }
 
 // --- GCP Client ---
@@ -204,9 +500,10 @@ async function updateDnsRecords(env, domains, targetIp) {
 
 // --- Failover State Machine ---
 
-async function performFailover(env, pingAgeMs, { dryRun }) {
+async function performFailover(env, stub, pingAgeMs, { dryRun }) {
+  const pingAgeSec = Math.floor(pingAgeMs / 1000);
   if (dryRun) {
-    return { action: "failover", dryRun: true, pingAgeSec: Math.floor(pingAgeMs / 1000) };
+    return { action: "failover", dryRun: true, pingAgeSec };
   }
 
   const token = await getGcpAccessToken(env);
@@ -221,32 +518,38 @@ async function performFailover(env, pingAgeMs, { dryRun }) {
   }
 
   await updateDnsRecords(env, prodDomains(env), gce.externalIp);
-  // Reload KV after GCE polling so concurrent /ping updates are not overwritten.
-  const latest = await loadState(env);
-  await saveState(env, {
-    ...latest,
+  // Clear prodSyncedIp so a subsequent failback or SBC IP change re-syncs production DNS.
+  await stub.patchState({
     mode: "FAILOVER",
+    gceIp: gce.externalIp,
+    prodSyncedIp: null,
     recoveredSinceMs: null,
     lastAction: "failover",
     lastActionAt: new Date().toISOString(),
   });
+
+  await notifyDiscord(env, {
+    title: "Failover Activated",
+    description: "Primary SBC missed heartbeat window; traffic switched to standby GCE.",
+    color: COLOR_RED,
+    fields: [
+      { name: "GCE IP", value: gce.externalIp, inline: true },
+      { name: "Last Ping Age", value: formatDuration(pingAgeSec), inline: true },
+    ],
+  });
   return { action: "failover", dryRun: false, gceIp: gce.externalIp };
 }
 
-async function performFailback(env, state, now, { dryRun }) {
+async function performFailback(env, stub, state, now, { dryRun }) {
   if (!state.sbcIp) {
     return { action: "noop", reason: "missing_sbc_ip", mode: state.mode, dryRun };
   }
   if (!isIpv4(state.sbcIp)) {
     return { action: "noop", reason: "invalid_sbc_ipv4", mode: state.mode, dryRun };
   }
+  const stableSec = Math.floor((now - state.recoveredSinceMs) / 1000);
   if (dryRun) {
-    return {
-      action: "failback",
-      dryRun: true,
-      sbcIp: state.sbcIp,
-      stableSec: Math.floor((now - state.recoveredSinceMs) / 1000),
-    };
+    return { action: "failback", dryRun: true, sbcIp: state.sbcIp, stableSec };
   }
 
   const token = await getGcpAccessToken(env);
@@ -261,26 +564,35 @@ async function performFailback(env, state, now, { dryRun }) {
   }
 
   await updateDnsRecords(env, prodDomains(env), state.sbcIp);
-  const latest = await loadState(env);
-  await saveState(env, {
-    ...latest,
+  await stub.patchState({
     mode: "NORMAL",
+    gceIp: null,
+    prodSyncedIp: state.sbcIp,
     recoveredSinceMs: null,
     lastAction: "failback",
     lastActionAt: new Date().toISOString(),
+  });
+
+  await notifyDiscord(env, {
+    title: "Failback Completed",
+    description: "GCE stopped and production DNS restored to primary SBC.",
+    color: COLOR_GREEN,
+    fields: [
+      { name: "SBC IP", value: state.sbcIp, inline: true },
+      { name: "Stable Window", value: formatDuration(stableSec), inline: true },
+    ],
   });
   return { action: "failback", dryRun: false, sbcIp: state.sbcIp };
 }
 
 async function evaluateFailover(env, { dryRun }) {
-  let state = await loadState(env);
+  const stub = getFailoverStub(env);
+  let state = await stub.getState();
   const now = Date.now();
   if (state.paused === true) {
     const maxPauseMs = Number(env.MAX_PAUSE_SEC || 3600) * 1000;
     if (state.pausedAtMs !== null && now - state.pausedAtMs >= maxPauseMs) {
-      const latest = await loadState(env);
-      state = { ...latest, paused: false, pausedAtMs: null };
-      await saveState(env, state);
+      state = await stub.patchState({ paused: false, pausedAtMs: null });
     } else {
       return { action: "noop", reason: "paused", mode: state.mode, paused: true, dryRun };
     }
@@ -294,18 +606,18 @@ async function evaluateFailover(env, { dryRun }) {
   const failbackStableMs = Number(env.FAILBACK_STABLE_SEC) * 1000;
 
   if (state.mode === "NORMAL" && pingAgeMs >= failoverAfterMs) {
-    return performFailover(env, pingAgeMs, { dryRun });
+    return performFailover(env, stub, pingAgeMs, { dryRun });
   }
 
   if (state.mode === "FAILOVER") {
     if (pingAgeMs >= failoverAfterMs) {
       if (state.recoveredSinceMs !== null) {
-        await saveState(env, { ...state, recoveredSinceMs: null });
+        await stub.patchState({ recoveredSinceMs: null });
       }
       return { action: "noop", reason: "sbc_still_down", mode: state.mode, dryRun };
     }
     if (state.recoveredSinceMs !== null && now - state.recoveredSinceMs >= failbackStableMs) {
-      return performFailback(env, state, now, { dryRun });
+      return performFailback(env, stub, state, now, { dryRun });
     }
     return { action: "noop", reason: "awaiting_stable_recovery", mode: state.mode, dryRun };
   }
@@ -315,46 +627,92 @@ async function evaluateFailover(env, { dryRun }) {
 
 // --- Route Handlers ---
 
-async function handlePing(request, env) {
-  const state = await loadState(env);
+async function parseOptionalPingMetrics(request, now) {
+  const contentLength = Number(request.headers.get("Content-Length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > MAX_PING_BODY_BYTES) return null;
+  try {
+    const rawText = await request.text();
+    if (!rawText || rawText.length > MAX_PING_BODY_BYTES) return null;
+    return sanitizeMetrics(JSON.parse(rawText), now);
+  } catch {
+    return null;
+  }
+}
+
+async function handleHealth(env) {
+  const state = await getFailoverStub(env).getState();
+  const pingAgeSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
+  const failoverAfterSec = Number(env.FAILOVER_AFTER_SEC || 360);
+  const ok = state.mode === "NORMAL" && state.lastPingMs !== null && pingAgeSec < failoverAfterSec;
+  return jsonResponse({ ok, mode: state.mode, paused: Boolean(state.paused), pingAgeSec }, ok ? 200 : 503);
+}
+
+async function handlePing(request, env, ctx) {
+  const stub = getFailoverStub(env);
   const now = Date.now();
   const connectingIp = request.headers.get("CF-Connecting-IP");
-  const hasValidIp = isIpv4(connectingIp);
-  const ipChanged = hasValidIp && connectingIp !== state.sbcIp;
-  const sbcIp = hasValidIp ? connectingIp : state.sbcIp;
-  const recoveredSinceMs = state.mode === "FAILOVER" ? (state.recoveredSinceMs ?? now) : null;
-  const next = { ...state, lastPingMs: now, sbcIp, recoveredSinceMs };
-
-  // Save heartbeat state before DNS sync so a Cloudflare API error cannot drop liveness.
-  await saveState(env, next);
+  const metrics = await parseOptionalPingMetrics(request, now);
+  const { state, needSbcSync, needProdSync } = await stub.recordPing({ now, connectingIp, metrics });
 
   let dnsSynced = [];
   let dnsSyncError = null;
-  if (ipChanged) {
+  if (needSbcSync || needProdSync) {
     const domainsToSync = [
-      ...(env.SBC_DNS_HOST ? [env.SBC_DNS_HOST] : []),
-      ...(state.mode === "NORMAL" ? prodDomains(env) : []),
+      ...(needSbcSync && env.SBC_DNS_HOST ? [env.SBC_DNS_HOST] : []),
+      ...(needProdSync ? prodDomains(env) : []),
     ];
     try {
       dnsSynced = await updateDnsRecords(env, domainsToSync, connectingIp);
+      const latest = await stub.getState();
+      if (needProdSync && latest.mode === "FAILOVER") {
+        // Cron failover won the race while DDNS was in flight; restore prod DNS to GCE.
+        if (latest.gceIp) {
+          await updateDnsRecords(env, prodDomains(env), latest.gceIp);
+        }
+        if (needSbcSync) {
+          await stub.patchState({ sbcSyncedIp: connectingIp });
+        }
+      } else {
+        const syncPatch = { lastDnsErrorNotifyMs: null };
+        if (needSbcSync) syncPatch.sbcSyncedIp = connectingIp;
+        if (needProdSync) syncPatch.prodSyncedIp = connectingIp;
+        await stub.patchState(syncPatch);
+      }
     } catch (err) {
+      // Leave sbcSyncedIp/prodSyncedIp unchanged so the next heartbeat retries DDNS automatically.
       dnsSyncError = err instanceof Error ? err.message : String(err);
+      const shouldNotify =
+        state.lastDnsErrorNotifyMs === null || now - state.lastDnsErrorNotifyMs >= DNS_ERROR_NOTIFY_COOLDOWN_MS;
+      if (shouldNotify) {
+        await stub.patchState({ lastDnsErrorNotifyMs: now });
+        ctx.waitUntil(
+          notifyDiscord(env, {
+            title: "DDNS Sync Failed",
+            description: dnsSyncError,
+            color: COLOR_AMBER,
+            fields: [
+              { name: "Target IP", value: connectingIp ?? "unknown", inline: true },
+              { name: "Domains", value: domainsToSync.join(", ") || "none", inline: false },
+            ],
+          }),
+        );
+      }
     }
   }
 
   return jsonResponse({
     ok: true,
-    mode: next.mode,
-    sbcIp: next.sbcIp,
+    mode: state.mode,
+    sbcIp: state.sbcIp,
     lastPingMs: now,
-    recoveredSinceMs,
+    recoveredSinceMs: state.recoveredSinceMs,
     dnsSynced,
     ...(dnsSyncError ? { dnsSyncError } : {}),
   });
 }
 
 async function handleStatus(env) {
-  const state = await loadState(env);
+  const state = await getFailoverStub(env).getState();
   const token = await getGcpAccessToken(env);
   const gce = await getGceInstance(env, token);
   const ageSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
@@ -366,8 +724,11 @@ async function handleStatus(env) {
     lastPingIso: state.lastPingMs !== null ? new Date(state.lastPingMs).toISOString() : null,
     ageSec,
     sbcIp: state.sbcIp,
+    sbcSyncedIp: state.sbcSyncedIp,
+    prodSyncedIp: state.prodSyncedIp,
     gceStatus: gce.status,
     gceIp: gce.externalIp,
+    metrics: state.metrics,
     lastAction: state.lastAction,
     lastActionAt: state.lastActionAt,
   });
@@ -390,7 +751,8 @@ async function handleMode(request, env) {
     return jsonResponse({ error: "invalid_paused" }, 400);
   }
 
-  const state = await loadState(env);
+  const stub = getFailoverStub(env);
+  const state = await stub.getState();
   const mode = body.mode ?? state.mode;
   const paused = body.paused ?? Boolean(state.paused);
   let pausedAtMs = state.pausedAtMs;
@@ -400,8 +762,7 @@ async function handleMode(request, env) {
     pausedAtMs = null;
   }
   const recoveredSinceMs = mode === "NORMAL" ? null : state.recoveredSinceMs;
-  const next = { ...state, mode, paused, pausedAtMs, recoveredSinceMs };
-  await saveState(env, next);
+  const next = await stub.patchState({ mode, paused, pausedAtMs, recoveredSinceMs });
   return jsonResponse({ ok: true, mode: next.mode, paused: next.paused });
 }
 
@@ -410,26 +771,514 @@ async function handleTrigger(url, env) {
   return jsonResponse(await evaluateFailover(env, { dryRun }));
 }
 
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    const route = `${request.method} ${url.pathname}`;
-    const expectedToken =
-      route === "POST /ping" ? env.HEARTBEAT_TOKEN : (env.ADMIN_TOKEN || env.HEARTBEAT_TOKEN);
-    if (!(await isAuthorized(request, expectedToken))) {
-      return jsonResponse({ error: "unauthorized" }, 401);
+// --- Discord Slash Command Handlers ---
+
+async function buildStatusEmbed(env) {
+  const state = await getFailoverStub(env).getState();
+  const ageSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
+
+  let gceText = "unavailable";
+  try {
+    const token = await getGcpAccessToken(env);
+    const gce = await getGceInstance(env, token);
+    gceText = gce.externalIp ? `${gce.status} (${gce.externalIp})` : gce.status;
+  } catch (err) {
+    console.error("Discord /torii status GCE query failed:", err);
+  }
+
+  const autoStatus = state.paused
+    ? "paused"
+    : env.AUTO_ENABLED === "true"
+      ? "enabled"
+      : "disabled (dry-run)";
+
+  const fields = [
+    { name: "Mode", value: state.mode, inline: true },
+    { name: "Auto-Failover", value: autoStatus, inline: true },
+    { name: "Last Ping Age", value: ageSec !== null ? formatDuration(ageSec) : "never", inline: true },
+    { name: "GCE", value: gceText, inline: true },
+    { name: "SBC IP (synced)", value: state.sbcSyncedIp ?? state.sbcIp ?? "unknown", inline: true },
+  ];
+
+  if (state.metrics) {
+    const m = state.metrics;
+    const summary = [
+      m.cpuTempC !== null ? `Temp ${m.cpuTempC.toFixed(1)}°C` : null,
+      m.load !== null ? `Load ${formatLoad(m.load)}` : null,
+      m.memTotalMb !== null && m.memAvailMb !== null ? `RAM ${formatRam(m)}` : null,
+      m.diskUsedPct !== null ? `Disk ${m.diskUsedPct}%` : null,
+    ]
+      .filter(Boolean)
+      .join(" | ");
+    if (summary) {
+      fields.push({ name: "Latest Metrics", value: summary, inline: false });
+    }
+  }
+
+  return {
+    title: "torii-chan Status",
+    color: state.mode === "NORMAL" ? COLOR_GREEN : COLOR_RED,
+    fields,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+async function buildSysEmbed(env) {
+  let metrics = null;
+  let source = "Last Ping Snapshot";
+
+  if (env.AGENT_URL && env.AGENT_TOKEN) {
+    try {
+      const baseUrl = env.AGENT_URL.replace(/\/+$/, "");
+      const res = await fetch(`${baseUrl}/sys`, {
+        headers: { Authorization: `Bearer ${env.AGENT_TOKEN}` },
+        signal: AbortSignal.timeout(AGENT_TIMEOUT_MS),
+      });
+      if (res.ok) {
+        metrics = sanitizeMetrics(await res.json(), Date.now());
+        if (metrics) source = "Live";
+      }
+    } catch (err) {
+      console.error("Live agent /sys fetch failed, falling back to snapshot:", err);
+    }
+  }
+
+  if (!metrics) {
+    const state = await getFailoverStub(env).getState();
+    metrics = state.metrics;
+  }
+
+  if (!metrics) {
+    return {
+      title: "torii-chan System Metrics",
+      description: "No metrics available yet (live agent unreachable and no heartbeat snapshot recorded).",
+      color: COLOR_AMBER,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  return {
+    title: `torii-chan System Metrics (${source})`,
+    color: source === "Live" ? COLOR_GREEN : COLOR_BLUE,
+    fields: [
+      { name: "Host", value: metrics.host ?? "unknown", inline: true },
+      { name: "Uptime", value: formatDuration(metrics.uptimeSec), inline: true },
+      {
+        name: "CPU Temp",
+        value: metrics.cpuTempC !== null ? `${metrics.cpuTempC.toFixed(1)} °C` : "n/a",
+        inline: true,
+      },
+      { name: "Load Avg", value: formatLoad(metrics.load), inline: true },
+      { name: "RAM", value: formatRam(metrics), inline: true },
+      {
+        name: "Disk",
+        value: metrics.diskUsedPct !== null ? `${metrics.diskUsedPct}%` : "n/a",
+        inline: true,
+      },
+      { name: "Services", value: formatServices(metrics.services), inline: false },
+    ],
+    footer: { text: `Reported at ${metrics.reportedAtIso}` },
+    timestamp: new Date().toISOString(),
+  };
+}
+
+async function buildFailoverEmbed(env, dryRun) {
+  const result = await evaluateFailover(env, { dryRun });
+  const fields = [
+    { name: "Action", value: String(result.action), inline: true },
+    { name: "Dry Run", value: String(dryRun), inline: true },
+  ];
+  if (result.reason) fields.push({ name: "Reason", value: String(result.reason), inline: true });
+  if (result.mode) fields.push({ name: "Mode", value: String(result.mode), inline: true });
+  if (result.gceIp) fields.push({ name: "GCE IP", value: result.gceIp, inline: true });
+  if (result.sbcIp) fields.push({ name: "SBC IP", value: result.sbcIp, inline: true });
+  if (result.gceStatus) fields.push({ name: "GCE Status", value: result.gceStatus, inline: true });
+  if (result.pingAgeSec !== undefined) {
+    fields.push({ name: "Last Ping Age", value: formatDuration(result.pingAgeSec), inline: true });
+  }
+  if (result.stableSec !== undefined) {
+    fields.push({ name: "Stable Window", value: formatDuration(result.stableSec), inline: true });
+  }
+
+  const color =
+    result.action === "failover"
+      ? COLOR_RED
+      : result.action === "failback"
+        ? COLOR_GREEN
+        : COLOR_BLUE;
+
+  return {
+    title: dryRun ? "Failover Evaluation (Dry Run)" : "Failover Evaluation",
+    color,
+    fields,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+function buildHelpEmbed() {
+  return {
+    title: "/torii コマンド一覧",
+    description: "torii-chan フェイルオーバー制御・監視コマンドの使い方です．",
+    color: COLOR_BLUE,
+    fields: [
+      { name: "/torii help", value: "このヘルプを表示します．", inline: false },
+      {
+        name: "/torii status",
+        value: "フェイルオーバーモード，GCE 状態，最終ハートビート，最新メトリクス概要を表示します．",
+        inline: false,
+      },
+      {
+        name: "/torii sys",
+        value: "SBC のシステムメトリクス (ライブまたはキャッシュ済みスナップショット)を表示します．",
+        inline: false,
+      },
+      {
+        name: "/torii pause",
+        value: "自動フェイルオーバー・フェイルバックを一時停止します (ボタン確認あり)．",
+        inline: false,
+      },
+      {
+        name: "/torii resume",
+        value: "一時停止中の自動フェイルオーバー・フェイルバックを再開します (ボタン確認あり)．",
+        inline: false,
+      },
+      {
+        name: "/torii failover [dry_run]",
+        value:
+          "フェイルオーバー／フェイルバック評価を即時実行します．`dry_run` はデフォルト `true` (読み取り専用で即時実行)，`false` 指定時はボタン確認後に実行します．",
+        inline: false,
+      },
+    ],
+    timestamp: new Date().toISOString(),
+  };
+}
+
+function buildConfirmResponse(action) {
+  const epochSec = Math.floor(Date.now() / 1000);
+  const prompts = {
+    pause: "自動フェイルオーバー・フェイルバックを一時停止しますか？",
+    resume: "自動フェイルオーバー・フェイルバックを再開しますか？",
+    failover:
+      "フェイルオーバー／フェイルバック評価を本番実行 (`dry_run: false`) しますか？ GCE インスタンスや DNS レコードが変更される場合があります．",
+  };
+  return jsonResponse({
+    type: 4,
+    data: {
+      content: prompts[action],
+      flags: 64,
+      components: [
+        {
+          type: 1,
+          components: [
+            {
+              type: 2,
+              style: action === "failover" ? 4 : 1,
+              label: "実行する",
+              custom_id: `confirm:${action}:${epochSec}`,
+            },
+            {
+              type: 2,
+              style: 2,
+              label: "キャンセル",
+              custom_id: `cancel:${epochSec}`,
+            },
+          ],
+        },
+      ],
+    },
+  });
+}
+
+async function handleDiscordComponent(interaction, env, ctx) {
+  const customId = typeof interaction.data?.custom_id === "string" ? interaction.data.custom_id : "";
+  const nowSec = Math.floor(Date.now() / 1000);
+  const cancelMatch = /^cancel:(\d+)$/.exec(customId);
+  const confirmMatch = /^confirm:(pause|resume|failover):(\d+)$/.exec(customId);
+
+  const ts = cancelMatch ? Number(cancelMatch[1]) : confirmMatch ? Number(confirmMatch[2]) : NaN;
+  if ((!cancelMatch && !confirmMatch) || !Number.isSafeInteger(ts) || Math.abs(nowSec - ts) > CONFIRM_TTL_SEC) {
+    return jsonResponse({
+      type: 7,
+      data: {
+        content: "確認の有効期限が切れました．再度コマンドを実行してください．",
+        embeds: [],
+        components: [],
+      },
+    });
+  }
+
+  if (cancelMatch) {
+    return jsonResponse({
+      type: 7,
+      data: {
+        content: "操作をキャンセルしました．",
+        embeds: [],
+        components: [],
+      },
+    });
+  }
+
+  const action = confirmMatch[1];
+
+  if (action === "pause") {
+    const stub = getFailoverStub(env);
+    const state = await stub.getState();
+    const pausedAtMs = state.paused && state.pausedAtMs !== null ? state.pausedAtMs : Date.now();
+    await stub.patchState({ paused: true, pausedAtMs });
+    return jsonResponse({
+      type: 7,
+      data: {
+        content: "",
+        embeds: [
+          {
+            title: "Auto-Failover Paused",
+            description: `Automatic failover/failback is paused (auto-resumes after ${formatDuration(Number(env.MAX_PAUSE_SEC || 3600))}).`,
+            color: COLOR_AMBER,
+            timestamp: new Date().toISOString(),
+          },
+        ],
+        components: [],
+      },
+    });
+  }
+
+  if (action === "resume") {
+    await getFailoverStub(env).patchState({ paused: false, pausedAtMs: null });
+    return jsonResponse({
+      type: 7,
+      data: {
+        content: "",
+        embeds: [
+          {
+            title: "Auto-Failover Resumed",
+            description: "Automatic failover/failback is active.",
+            color: COLOR_GREEN,
+            timestamp: new Date().toISOString(),
+          },
+        ],
+        components: [],
+      },
+    });
+  }
+
+  // Defer update so GCE/DNS operations never breach Discord's 3-second deadline.
+  ctx.waitUntil(
+    (async () => {
+      try {
+        const embed = await buildFailoverEmbed(env, false);
+        await editDiscordOriginalResponse(interaction.application_id, interaction.token, {
+          content: "",
+          embeds: [embed],
+          components: [],
+        });
+      } catch (err) {
+        console.error("Discord /torii failover failed:", err);
+        await editDiscordOriginalResponse(interaction.application_id, interaction.token, {
+          content: "",
+          embeds: [
+            {
+              title: "Command Failed: /torii failover",
+              description: "An internal error occurred while executing the command.",
+              color: COLOR_RED,
+              timestamp: new Date().toISOString(),
+            },
+          ],
+          components: [],
+        });
+      }
+    })(),
+  );
+  return jsonResponse({ type: 6 });
+}
+
+async function handleDiscordSync(request, env) {
+  if (!env.DISCORD_BOT_TOKEN) {
+    return jsonResponse({ error: "discord_bot_token_not_configured" }, 500);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "invalid_json" }, 400);
+  }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    return jsonResponse({ error: "invalid_body" }, 400);
+  }
+
+  const { applicationId, guildId } = body;
+  if (typeof applicationId !== "string" || !DISCORD_SNOWFLAKE_RE.test(applicationId)) {
+    return jsonResponse({ error: "invalid_application_id" }, 400);
+  }
+  if (guildId !== undefined && guildId !== null && guildId !== "") {
+    if (typeof guildId !== "string" || !DISCORD_SNOWFLAKE_RE.test(guildId)) {
+      return jsonResponse({ error: "invalid_guild_id" }, 400);
+    }
+  }
+
+  const scopedGuildId = guildId || null;
+  const url = `${DISCORD_API_BASE}/applications/${applicationId}${scopedGuildId ? `/guilds/${scopedGuildId}` : ""}/commands`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(TORII_COMMAND_DEF),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return jsonResponse(
+      { error: "discord_api_error", status: res.status, message: data.message ?? "unknown" },
+      502,
+    );
+  }
+
+  return jsonResponse({
+    ok: true,
+    id: data.id,
+    name: data.name,
+    scope: scopedGuildId ? "guild" : "global",
+  });
+}
+
+async function handleDiscord(request, env, ctx) {
+  const contentLength = Number(request.headers.get("Content-Length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > MAX_DISCORD_BODY_BYTES) {
+    return jsonResponse({ error: "payload_too_large" }, 413);
+  }
+  const rawBody = await request.text();
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_DISCORD_BODY_BYTES) {
+    return jsonResponse({ error: "payload_too_large" }, 413);
+  }
+  if (!(await verifyDiscordSignature(request, rawBody, env.DISCORD_PUBLIC_KEY))) {
+    return jsonResponse({ error: "invalid_signature" }, 401);
+  }
+
+  let interaction;
+  try {
+    interaction = JSON.parse(rawBody);
+  } catch {
+    return jsonResponse({ error: "invalid_json" }, 400);
+  }
+
+  if (interaction.type === 1) {
+    return jsonResponse({ type: 1 });
+  }
+
+  if (interaction.type !== 2 && interaction.type !== 3) {
+    return jsonResponse({ error: "unsupported_interaction" }, 400);
+  }
+
+  const callerId = interaction.member?.user?.id ?? interaction.user?.id ?? null;
+  if (!isAllowedDiscordUser(env, callerId)) {
+    return jsonResponse({ type: 4, data: { content: "Unauthorized.", flags: 64 } });
+  }
+
+  if (interaction.type === 3) {
+    return await handleDiscordComponent(interaction, env, ctx);
+  }
+
+  const sub = interaction.data?.options?.[0];
+  const subName = sub?.name;
+  const subOptions = sub?.options ?? [];
+
+  if (subName === "help") {
+    return jsonResponse({
+      type: 4,
+      data: {
+        flags: 64,
+        embeds: [buildHelpEmbed()],
+      },
+    });
+  }
+
+  if (subName === "pause" || subName === "resume") {
+    return buildConfirmResponse(subName);
+  }
+
+  if (subName === "status" || subName === "sys" || subName === "failover") {
+    const dryRunOpt = subOptions.find((o) => o.name === "dry_run");
+    const dryRun = dryRunOpt !== undefined ? Boolean(dryRunOpt.value) : true;
+
+    if (subName === "failover" && !dryRun) {
+      return buildConfirmResponse("failover");
     }
 
+    // Defer response so GCE/agent network calls never breach Discord's 3-second deadline.
+    ctx.waitUntil(
+      (async () => {
+        try {
+          const embed =
+            subName === "status"
+              ? await buildStatusEmbed(env)
+              : subName === "sys"
+                ? await buildSysEmbed(env)
+                : await buildFailoverEmbed(env, dryRun);
+          await editDiscordOriginalResponse(interaction.application_id, interaction.token, { embeds: [embed] });
+        } catch (err) {
+          console.error(`Discord /torii ${subName} failed:`, err);
+          await editDiscordOriginalResponse(interaction.application_id, interaction.token, {
+            embeds: [
+              {
+                title: `Command Failed: /torii ${subName}`,
+                description: "An internal error occurred while executing the command.",
+                color: COLOR_RED,
+                timestamp: new Date().toISOString(),
+              },
+            ],
+          });
+        }
+      })(),
+    );
+    return jsonResponse({ type: 5 });
+  }
+
+  return jsonResponse({ type: 4, data: { content: "Unknown subcommand.", flags: 64 } });
+}
+
+// --- Worker Entrypoint ---
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const route = `${request.method} ${normalizePathname(url.pathname)}`;
+
     try {
+      if (route === "GET /health") {
+        return await handleHealth(env);
+      }
+      if (route === "POST /discord") {
+        return await handleDiscord(request, env, ctx);
+      }
+
+      if (
+        route !== "POST /ping" &&
+        route !== "GET /status" &&
+        route !== "POST /mode" &&
+        route !== "POST /trigger" &&
+        route !== "POST /discord/sync"
+      ) {
+        return jsonResponse({ error: "not_found" }, 404);
+      }
+
+      const expectedToken =
+        route === "POST /ping" ? env.HEARTBEAT_TOKEN : (env.ADMIN_TOKEN || env.HEARTBEAT_TOKEN);
+      if (!(await isAuthorized(request, expectedToken))) {
+        return jsonResponse({ error: "unauthorized" }, 401);
+      }
+
       switch (route) {
         case "POST /ping":
-          return await handlePing(request, env);
+          return await handlePing(request, env, ctx);
         case "GET /status":
           return await handleStatus(env);
         case "POST /mode":
           return await handleMode(request, env);
         case "POST /trigger":
           return await handleTrigger(url, env);
+        case "POST /discord/sync":
+          return await handleDiscordSync(request, env);
         default:
           return jsonResponse({ error: "not_found" }, 404);
       }
@@ -440,6 +1289,15 @@ export default {
   },
 
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(evaluateFailover(env, { dryRun: env.AUTO_ENABLED !== "true" }));
+    ctx.waitUntil(
+      evaluateFailover(env, { dryRun: env.AUTO_ENABLED !== "true" }).catch(async (err) => {
+        console.error("Scheduled failover evaluation failed:", err);
+        await notifyDiscord(env, {
+          title: "Failover Cron Error",
+          description: err instanceof Error ? err.message : String(err),
+          color: COLOR_RED,
+        });
+      }),
+    );
   },
 };
