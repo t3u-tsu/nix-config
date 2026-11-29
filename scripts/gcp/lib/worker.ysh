@@ -11,15 +11,16 @@ if source-guard worker.ysh {
 
   func worker_url() {
     var url = get(ENV, 'GCP_FAILOVER_WORKER_URL', '').trim()
-    if (url === '') { return ('https://hb.099102.xyz') }
+    if (url === '') { return ('https://099102.xyz/torii-chan') }
     return (url)
   }
 
-  func worker_parse_heartbeat_token(plaintext) {
+  func worker_parse_env_var(plaintext, key) {
+    var prefix = $"${key}="
     for line in (plaintext.split(u'\n')) {
       var trimmed = line.trim()
-      if (trimmed.startsWith('HEARTBEAT_TOKEN=')) {
-        var val = trimmed[len('HEARTBEAT_TOKEN='):].trim()
+      if (trimmed.startsWith(prefix)) {
+        var val = trimmed[len(prefix):].trim()
         if (len(val) >= 2 and (
           (val.startsWith('"') and val.endsWith('"')) or
           (val.startsWith("'") and val.endsWith("'"))
@@ -33,10 +34,20 @@ if source-guard worker.ysh {
   }
 
   func worker_try_token(repo_root; allow_unlock=true) {
-    var env_token = get(ENV, 'HEARTBEAT_TOKEN', '').trim()
-    if (env_token !== '') { return (env_token) }
+    var admin_env = get(ENV, 'ADMIN_TOKEN', '').trim()
+    if (admin_env !== '') { return (admin_env) }
 
-    var secret_path = $"${repo_root}/secrets/master/services/heartbeat/token.env.age"
+    var admin_secret_path = $"${repo_root}/secrets/master/services/heartbeat/admin_token.env.age"
+    var secret_path = admin_secret_path
+    var key_name = 'ADMIN_TOKEN'
+    # Fall back to the legacy shared heartbeat token until admin_token.env.age is provisioned.
+    if (not file_exists(admin_secret_path)) {
+      var hb_env = get(ENV, 'HEARTBEAT_TOKEN', '').trim()
+      if (hb_env !== '') { return (hb_env) }
+      setvar secret_path = $"${repo_root}/secrets/master/services/heartbeat/token.env.age"
+      setvar key_name = 'HEARTBEAT_TOKEN'
+    }
+
     var agent_path = $"${repo_root}/scripts/secrets/lib/agent.pl"
     if (not file_exists(secret_path) or not command_exists('bw') or not command_exists('age')) {
       return ('')
@@ -100,7 +111,7 @@ if source-guard worker.ysh {
     try { rm -f -- $tmp_key }
     setglobal _worker_tmp_key = ''
     if (not decrypt_ok or plaintext === '') { return ('') }
-    return (worker_parse_heartbeat_token(plaintext))
+    return (worker_parse_env_var(plaintext, key_name))
   }
 
   func worker_get_status(token) {
@@ -115,6 +126,79 @@ if source-guard worker.ysh {
     try { setvar data = fromJson(raw) }
     if (_error.code !== 0 or type(data) !== 'Dict') { return (null) }
     return (data)
+  }
+
+  func worker_fmt_val(v) {
+    if (type(v) === 'Null' or (type(v) === 'Str' and v === '')) { return ('(none)') }
+    return ($"${v}")
+  }
+
+  func worker_fmt_uptime(sec) {
+    if (type(sec) === 'Null') { return ('n/a') }
+    var total = int(sec)
+    var days = total // 86400
+    var rem = total % 86400
+    var hours = rem // 3600
+    var mins = (rem % 3600) // 60
+    if (days > 0) { return ($"${days}d ${hours}h ${mins}m") }
+    if (hours > 0) { return ($"${hours}h ${mins}m") }
+    return ($"${mins}m")
+  }
+
+  proc worker_print_status(; st) {
+    echo $"Worker URL     : $[worker_url()]"
+    echo $"Mode           : $[worker_fmt_val(get(st, 'mode', null))]"
+    echo $"Auto Enabled   : $[worker_fmt_val(get(st, 'autoEnabled', null))]"
+    echo $"Paused         : $[worker_fmt_val(get(st, 'paused', null))]"
+    echo $"Last Ping      : $[worker_fmt_val(get(st, 'lastPingIso', null))]"
+    echo $"Ping Age (s)   : $[worker_fmt_val(get(st, 'ageSec', null))]"
+    echo $"SBC IP         : $[worker_fmt_val(get(st, 'sbcIp', null))]"
+    var sbc_synced = get(st, 'sbcSyncedIp', null)
+    if (type(sbc_synced) === 'Str' and sbc_synced !== '') {
+      echo $"SBC Synced IP  : ${sbc_synced}"
+    }
+    var prod_synced = get(st, 'prodSyncedIp', null)
+    if (type(prod_synced) === 'Str' and prod_synced !== '') {
+      echo $"Prod Synced IP : ${prod_synced}"
+    }
+    echo $"GCE Status     : $[worker_fmt_val(get(st, 'gceStatus', null))]"
+    echo $"GCE IP         : $[worker_fmt_val(get(st, 'gceIp', null))]"
+
+    var metrics = get(st, 'metrics', null)
+    if (type(metrics) === 'Dict') {
+      var temp = get(metrics, 'cpuTempC', null)
+      var temp_str = 'n/a'
+      if (type(temp) !== 'Null') { setvar temp_str = $"${temp}C" }
+
+      var load = get(metrics, 'load', null)
+      var load_str = 'n/a'
+      if (type(load) === 'List' and len(load) >= 3) {
+        setvar load_str = $"$[load[0]]/$[load[1]]/$[load[2]]"
+      }
+
+      var mem_avail = get(metrics, 'memAvailMb', null)
+      var mem_total = get(metrics, 'memTotalMb', null)
+      var ram_str = 'n/a'
+      if (type(mem_avail) !== 'Null' and type(mem_total) !== 'Null') {
+        setvar ram_str = $"${mem_avail}/${mem_total} MiB avail"
+      }
+
+      var disk = get(metrics, 'diskUsedPct', null)
+      var disk_str = 'n/a'
+      if (type(disk) !== 'Null') { setvar disk_str = $"${disk}%" }
+
+      var uptime_str = worker_fmt_uptime(get(metrics, 'uptimeSec', null))
+      echo $"Metrics        : CPU Temp ${temp_str} | Load ${load_str} | RAM ${ram_str} | Disk ${disk_str} | Uptime ${uptime_str}"
+
+      var svcs = get(metrics, 'services', null)
+      if (type(svcs) === 'Dict' and len(svcs) > 0) {
+        var pairs = []
+        for k, v in (svcs) {
+          call pairs->append($"${k}=${v}")
+        }
+        echo $"Services       : $[join(pairs, ', ')]"
+      }
+    }
   }
 
   func worker_post_mode(token, payload_dict) {
