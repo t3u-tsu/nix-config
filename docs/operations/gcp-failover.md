@@ -115,34 +115,33 @@ just gcp down --ip <SBC_WAN_IP>
 just gcp deploy-image
 ```
 
-### Step 9: 自動フェイルオーバー Worker の状態確認と一時停止・再開
+### Step 9: 自動フェイルオーバー Worker の状態確認と有効化・無効化
 
 Cloudflare Worker (`torii-chan-failover`) の自動フェイルオーバーおよび DDNS 更新の主要パラメータは次のとおりである (構成図と状態遷移は [ネットワークアーキテクチャ](../architecture/network-topology.md) を参照)．
 
 | 項目 | 設定値・挙動 |
 | :--- | :--- |
 | ハートビート送信 | 物理 SBC 上の `torii-chan-heartbeat.timer` が 30 秒間隔で軽量な SBC システムメトリクスを同梱した `POST https://099102.xyz/torii-chan/ping` を送信 (`my.services.gateway.heartbeat.interval = "30s"`) |
-| 状態永続化 | Durable Objects (`FailoverState`, SQLite) にモード，一時停止フラグ，最終受信時刻，同期済み IP (`sbcSyncedIp`, `prodSyncedIp`) を保存 |
+| 状態永続化 | Durable Objects (`FailoverState`, SQLite) にモード，`autoFailover` スイッチ，安全用自動復帰時刻，最終受信時刻，同期済み IP (`sbcSyncedIp`, `prodSyncedIp`) を保存 |
 | Worker 監視周期 | Cron トリガー `* * * * *` (1 分間隔) で死活状態と復旧条件を評価 |
 | 障害判定 (`FAILOVER_AFTER_SEC`) | `180` 秒 (3 分) ハートビート途絶で `FAILOVER` へ移行し，GCE VM を起動して本番 A レコードを切替 |
 | 復旧判定 (`FAILBACK_STABLE_SEC`) | `FAILOVER` 中に `300` 秒 (5 分) 継続してハートビートを受信したら，GCE VM を停止 (STONITH) した後に本番 A レコードを SBC の IP へ復元して `NORMAL` へ復帰 |
-| 自動実行スイッチ (`AUTO_ENABLED`) | 既定は `"false"` (ドライラン評価のみ)．[workers/gcp-failover/wrangler.toml](../../workers/gcp-failover/wrangler.toml) で `"true"` へ変更した場合は `workers/gcp-failover/` 配下で `wrangler deploy` を実行して反映 |
-| 一時停止の自動解除 (`MAX_PAUSE_SEC`) | `paused: true` 設定から `3600` 秒 (60 分) 経過すると自動解除 (`paused: false`) |
+| 自動実行スイッチ (`autoFailover`) | Durable Objects 内で `true` / `false` を管理する (既定 `true`，`false` の間はドライラン評価のみ)．`just gcp auto on\|off` または Discord の `/torii auto <enabled>` で `wrangler deploy` なしに即時切替できる．`autoResumeSec` (例: `just gcp deploy-image` 時の `3600` 秒) を指定すると期限経過後に自動で `true` へ復帰する |
 | Worker DDNS | `POST /torii-chan/ping` 受信時に `CF-Connecting-IP` の IPv4 変化を検知すると，`torii-chan-sbc.t3u.uk` を常時更新し，`mode` が `NORMAL` の場合のみ本番ドメイン (`torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk`) も更新 (IP 未変化かつ同期済み時は Cloudflare DNS API を呼ばず，一時的な DNS API エラー時は `sbcSyncedIp` / `prodSyncedIp` の差分により次回 ping で自動再試行) |
 | 外部監視 (UptimeFlare) | `GET https://099102.xyz/torii-chan/health` が状態に応じて HTTP `200` / `503` を返却 |
-| Discord Bot (`torii-chan`) | `POST https://099102.xyz/torii-chan/discord` でスラッシュコマンドを受付．コマンド定義の登録・更新は `workers/gcp-failover/register-commands.ysh` を実行 |
+| Discord Bot (`torii-chan`) | `POST https://099102.xyz/torii-chan/discord` でスラッシュコマンドを受付．コマンド定義の登録・更新は管理ルート `POST https://099102.xyz/torii-chan/discord/sync` を実行 |
 
-`POST /torii-chan/ping` は `HEARTBEAT_TOKEN` による Bearer 認証 (`Authorization: Bearer <token>`) を検証し，管理ルート (`GET /torii-chan/status`, `POST /torii-chan/mode`, `POST /torii-chan/trigger`) は Worker に `ADMIN_TOKEN` が設定されている場合は `ADMIN_TOKEN` を，未設定の場合は `HEARTBEAT_TOKEN` を検証する．`GET /torii-chan/health` は UptimeFlare 等の外部監視エンドポイントとして動作し，`POST /torii-chan/discord` は Discord の署名検証を行う．
+`POST /torii-chan/ping` は `HEARTBEAT_TOKEN` による Bearer 認証 (`Authorization: Bearer <token>`) を検証し，管理ルート (`GET /torii-chan/status`, `POST /torii-chan/mode`, `POST /torii-chan/trigger`, `POST /torii-chan/discord/sync`) は `ADMIN_TOKEN` による Bearer 認証を厳密に検証する (`HEARTBEAT_TOKEN` へのフォールバックはない)．`GET /torii-chan/health` は UptimeFlare 等の外部監視エンドポイントとして動作し，`POST /torii-chan/discord` は Discord の署名検証を行う．
 
-`just gcp auto` / `up` / `down` / `deploy-image` は環境変数 `ADMIN_TOKEN` または `secrets/master/services/heartbeat/admin_token.env.age` を優先して読み込み，未設定の場合は `HEARTBEAT_TOKEN` (環境変数または `secrets/master/services/heartbeat/token.env.age`) へフォールバックする．対話端末上で Bitwarden がロックされている場合はその場でロック解除プロンプトを表示するため，事前に `just secret unlock` を実行する必要はない (非対話環境では `ADMIN_TOKEN`, `HEARTBEAT_TOKEN` または `BW_SESSION` を指定する)．なお，CLI からの管理リクエストが HTTP 401 になるのを防ぐため，`secrets/master/services/heartbeat/admin_token.env.age` を追加する前に Worker 側へ `wrangler secret put ADMIN_TOKEN` を設定しておくこと．
+`just gcp auto` / `up` / `down` / `deploy-image` は環境変数 `ADMIN_TOKEN` または `secrets/master/services/heartbeat/admin_token.env.age` から管理トークンを読み込む．対話端末上で Bitwarden がロックされている場合はその場でロック解除プロンプトを表示するため，事前に `just secret unlock` を実行する必要はない (非対話環境では `ADMIN_TOKEN` または `BW_SESSION` を指定する)．Worker 側にも `wrangler secret put ADMIN_TOKEN` で同一のトークンを設定しておく．
 
 ```bash
 just gcp auto status
-just gcp auto pause
-just gcp auto resume
+just gcp auto off
+just gcp auto on
 
 # Discord Bot (torii-chan) のスラッシュコマンドを登録・更新
-ysh workers/gcp-failover/register-commands.ysh
+curl -fsS -X POST -H "Authorization: Bearer ${ADMIN_TOKEN}" https://099102.xyz/torii-chan/discord/sync
 ```
 
 手動操作およびイメージ更新では Worker の状態が自動で同期される．
@@ -150,7 +149,7 @@ ysh workers/gcp-failover/register-commands.ysh
 | コマンド | Worker への自動同期動作 |
 | :--- | :--- |
 | `just gcp up` / `just gcp down` (`--skip-dns` 未指定時) | DNS 更新後に Worker の `mode` を `FAILOVER` / `NORMAL` へ同期する．トークン未取得時は警告のみを標準エラーへ出力し，フェイルオーバー処理自体は継続する． |
-| `just gcp deploy-image` | `tofu apply` 実行前に Worker を自動で一時停止 (`paused: true`) し，処理終了時のクリーンアップで自動再開 (`paused: false`) する． |
+| `just gcp deploy-image` | `tofu apply` 実行前に `autoFailover` が有効であれば `autoFailover: false` (3600 秒の安全用自動復帰 TTL 付き) を設定し，処理終了時のクリーンアップで `autoFailover: true` へ戻す． |
 
 ---
 

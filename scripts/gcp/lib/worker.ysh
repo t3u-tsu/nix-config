@@ -37,17 +37,7 @@ if source-guard worker.ysh {
     var admin_env = get(ENV, 'ADMIN_TOKEN', '').trim()
     if (admin_env !== '') { return (admin_env) }
 
-    var admin_secret_path = $"${repo_root}/secrets/master/services/heartbeat/admin_token.env.age"
-    var secret_path = admin_secret_path
-    var key_name = 'ADMIN_TOKEN'
-    # Fall back to the legacy shared heartbeat token until admin_token.env.age is provisioned.
-    if (not file_exists(admin_secret_path)) {
-      var hb_env = get(ENV, 'HEARTBEAT_TOKEN', '').trim()
-      if (hb_env !== '') { return (hb_env) }
-      setvar secret_path = $"${repo_root}/secrets/master/services/heartbeat/token.env.age"
-      setvar key_name = 'HEARTBEAT_TOKEN'
-    }
-
+    var secret_path = $"${repo_root}/secrets/master/services/heartbeat/admin_token.env.age"
     var agent_path = $"${repo_root}/scripts/secrets/lib/agent.pl"
     if (not file_exists(secret_path) or not command_exists('bw') or not command_exists('age')) {
       return ('')
@@ -111,7 +101,7 @@ if source-guard worker.ysh {
     try { rm -f -- $tmp_key }
     setglobal _worker_tmp_key = ''
     if (not decrypt_ok or plaintext === '') { return ('') }
-    return (worker_parse_env_var(plaintext, key_name))
+    return (worker_parse_env_var(plaintext, 'ADMIN_TOKEN'))
   }
 
   func worker_get_status(token) {
@@ -148,8 +138,11 @@ if source-guard worker.ysh {
   proc worker_print_status(; st) {
     echo $"Worker URL     : $[worker_url()]"
     echo $"Mode           : $[worker_fmt_val(get(st, 'mode', null))]"
-    echo $"Auto Enabled   : $[worker_fmt_val(get(st, 'autoEnabled', null))]"
-    echo $"Paused         : $[worker_fmt_val(get(st, 'paused', null))]"
+    echo $"Auto Failover  : $[worker_fmt_val(get(st, 'autoFailover', null))]"
+    var auto_resume = get(st, 'autoResumeAtIso', null)
+    if (type(auto_resume) === 'Str' and auto_resume !== '') {
+      echo $"Auto Resume    : ${auto_resume}"
+    }
     echo $"Last Ping      : $[worker_fmt_val(get(st, 'lastPingIso', null))]"
     echo $"Ping Age (s)   : $[worker_fmt_val(get(st, 'ageSec', null))]"
     echo $"SBC IP         : $[worker_fmt_val(get(st, 'sbcIp', null))]"
@@ -213,5 +206,13 @@ if source-guard worker.ysh {
         $"${url}/mode" >/dev/null 2>&1
     }
     return (_error.code === 0)
+  }
+
+  func worker_set_auto(token, enabled; auto_resume_sec=null) {
+    var payload = {'autoFailover': enabled}
+    if (type(auto_resume_sec) !== 'Null') {
+      setvar payload['autoResumeSec'] = auto_resume_sec
+    }
+    return (worker_post_mode(token, payload))
   }
 }

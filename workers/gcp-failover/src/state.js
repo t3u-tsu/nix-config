@@ -9,8 +9,8 @@ const MAX_EVENTS = 20;
 export const DEFAULT_STATE = Object.freeze({
   mode: "NORMAL",
   transition: null,
-  paused: false,
-  pausedAtMs: null,
+  autoFailover: true,
+  autoResumeAtMs: null,
   lastPingMs: null,
   recoveredSinceMs: null,
   sbcIp: null,
@@ -112,14 +112,18 @@ export class FailoverState extends DurableObject {
    */
   async getState() {
     const stored = await this.ctx.storage.get(STATE_KEY);
-    return { ...DEFAULT_STATE, ...(stored ?? {}) };
+    const merged = { ...DEFAULT_STATE, ...(stored ?? {}) };
+    if (stored && stored.autoFailover === undefined && stored.paused === true) {
+      merged.autoFailover = false;
+    }
+    return merged;
   }
 
   /**
    * Atomically merges `patch` into the persisted state and returns the new state.
    *
    * @example
-   * const next = await stub.patchState({ paused: true, pausedAtMs: Date.now() });
+   * const next = await stub.patchState({ autoFailover: false, autoResumeAtMs: null });
    */
   async patchState(patch) {
     const prev = await this.getState();

@@ -4,19 +4,19 @@ Zero-dependency Cloudflare Worker (`torii-chan-failover`) backed by a SQLite Dur
 
 ## Routing and Endpoints
 
-The Worker is bound to `099102.xyz` (canonical `/torii-chan/*` prefix) and temporarily also `hb.099102.xyz` for zero-downtime SBC migration. Incoming paths strip an optional leading `/torii-chan` prefix; `/` returns `404`.
+The Worker is bound to `099102.xyz` (canonical `/torii-chan/*` prefix). Incoming paths strip an optional leading `/torii-chan` prefix; `/` returns `404`.
 
 | Route | Auth | Purpose |
 | :--- | :--- | :--- |
-| `GET /torii-chan/health` | None | UptimeFlare probe. Returns `200` when `mode === "NORMAL"` and the last heartbeat is within `FAILOVER_AFTER_SEC`, else `503`. Emits `{ ok, mode, paused, pingAgeSec }` only (no IPs or secrets). |
-| `POST /torii-chan/ping` | `HEARTBEAT_TOKEN` | Atomically records heartbeat timestamp, `CF-Connecting-IP`, and optional JSON metrics (max 8 KiB) in `FailoverState`. Syncs `SBC_DNS_HOST` and (in `NORMAL` mode) `PROD_DOMAINS`; leaves sync checkpoints unchanged on Cloudflare API error so the next 2-minute ping retries automatically. |
-| `GET /torii-chan/status` | `ADMIN_TOKEN` (fallback: `HEARTBEAT_TOKEN`) | Returns Durable Object state (`mode`, `paused`, `sbcSyncedIp`, `prodSyncedIp`, `metrics`, `events`, heartbeat metadata) and live GCE instance status/IP. |
-| `POST /torii-chan/mode` | `ADMIN_TOKEN` (fallback: `HEARTBEAT_TOKEN`) | Updates `mode` (`"NORMAL"` / `"FAILOVER"`) and/or `paused` (`boolean`) for CLI sync and maintenance. |
-| `POST /torii-chan/trigger` | `ADMIN_TOKEN` (fallback: `HEARTBEAT_TOKEN`) | Runs failover/failback evaluation immediately (supports `?dry_run=1`). |
+| `GET /torii-chan/health` | None | UptimeFlare probe. Returns `200` when `transition === null`, `mode === "NORMAL"`, and the last heartbeat is within `FAILOVER_AFTER_SEC`, else `503`. Emits `{ status, active_host, uptime, last_heartbeat_ago, auto_failover }` only (no IPs or secrets). |
+| `POST /torii-chan/ping` | `HEARTBEAT_TOKEN` | Atomically records heartbeat timestamp, `CF-Connecting-IP`, and optional JSON metrics (max 8 KiB) in `FailoverState`. Syncs `SBC_DNS_HOST` and (in `NORMAL` mode) `PROD_DOMAINS`; leaves sync checkpoints unchanged on Cloudflare API error so the next 30-second ping retries automatically. |
+| `GET /torii-chan/status` | `ADMIN_TOKEN` | Returns Durable Object state (`mode`, `autoFailover`, `autoResumeAtIso`, `sbcSyncedIp`, `prodSyncedIp`, `metrics`, `events`, heartbeat metadata) and live GCE instance status/IP. |
+| `POST /torii-chan/mode` | `ADMIN_TOKEN` | Updates `mode` (`"NORMAL"` / `"FAILOVER"`), `autoFailover` (`boolean`), and optional `autoResumeSec` (`number \| null`) for CLI sync and maintenance. |
+| `POST /torii-chan/trigger` | `ADMIN_TOKEN` | Runs failover/failback evaluation immediately (supports `?dry_run=1`). |
 | `POST /torii-chan/discord` | Discord Ed25519 signature | Handles Discord Interactions (`PING`, `/torii` slash subcommands, and confirmation button components) restricted to `DISCORD_ALLOWED_USER_IDS`. |
-| `POST /torii-chan/discord/sync` | `ADMIN_TOKEN` (fallback: `HEARTBEAT_TOKEN`) | Registers or updates the `/torii` slash command via the Discord API using `DISCORD_BOT_TOKEN`. Accepts `{ applicationId, guildId? }`. |
+| `POST /torii-chan/discord/sync` | `ADMIN_TOKEN` | Registers or updates the `/torii` slash command via the Discord API using `DISCORD_BOT_TOKEN`. Accepts `{ applicationId, guildId? }`. |
 
-A cron trigger (`* * * * *`) runs failover evaluation automatically, respecting `AUTO_ENABLED` and `paused` (auto-clearing `paused` after `MAX_PAUSE_SEC` seconds).
+A cron trigger (`* * * * *`) runs failover evaluation automatically when `autoFailover` is `true` in `FailoverState` (or after an optional `autoResumeAtMs` TTL expires).
 
 ## Source Layout
 
@@ -36,22 +36,24 @@ A cron trigger (`* * * * *`) runs failover evaluation automatically, respecting 
 Supported subcommands:
 
 - `/torii help`: Displays an ephemeral usage summary for all `/torii` subcommands.
-- `/torii status`: Failover mode, auto-failover state, GCE status/IP, last ping age, synced SBC IP, and latest metrics summary.
+- `/torii status`: Active host, auto-failover state, last ping age, SBC status/IP, and live GCE status/IP.
 - `/torii sys`: Fetches live system metrics from `${AGENT_URL}/sys` (`Authorization: Bearer ${AGENT_TOKEN}`, 2.5s timeout) when configured, falling back to the latest heartbeat metrics snapshot stored in `FailoverState`.
-- `/torii log`: Displays an ephemeral list of the 20 most recent failover, failback, DDNS, mode/pause, and error events stored in `FailoverState`.
-- `/torii pause` / `/torii resume`: Pauses or resumes automatic failover/failback (requires ephemeral button confirmation).
+- `/torii log`: Displays an ephemeral list of the 20 most recent failover, failback, DDNS, mode/auto, and error events stored in `FailoverState`.
+- `/torii auto <enabled>`: Enables or disables automatic failover and failback (requires ephemeral button confirmation).
 - `/torii failover [dry_run]`: Runs `evaluateFailover` (`dry_run` defaults to `true` and runs immediately; pass `false` to require button confirmation before modifying GCE or DNS).
 
 Event notifications (failover, failback, DDNS sync failure, and uncaught cron errors) are posted as embeds to `DISCORD_NOTIFY_CHANNEL_ID` when `DISCORD_BOT_TOKEN` is configured.
 
-Register the `/torii` slash command either via `POST /torii-chan/discord/sync` (JSON `{ "applicationId": "...", "guildId": "..." }`, omitting `guildId` for global registration) or via the local script:
+Register or update the `/torii` slash command via `POST /torii-chan/discord/sync` (`Authorization: Bearer ${ADMIN_TOKEN}`):
 
 ```sh
-DISCORD_APPLICATION_ID=... DISCORD_BOT_TOKEN=... DISCORD_GUILD_ID=... \
-  ./register-commands.ysh
+curl -fsS -X POST https://099102.xyz/torii-chan/discord/sync \
+  -H "Authorization: Bearer ${ADMIN_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"applicationId":"<APP_ID>","guildId":"<GUILD_ID>"}'
 ```
 
-Set the Discord Application's **Interactions Endpoint URL** to `https://099102.xyz/torii-chan/discord`.
+Omit `guildId` for global registration. Set the Discord Application's **Interactions Endpoint URL** to `https://099102.xyz/torii-chan/discord`.
 
 ## Secrets and State
 
@@ -62,8 +64,8 @@ State is stored in the SQLite-backed Durable Object binding `FAILOVER_DO` (`clas
 | `GCP_PROJECT_ID` | Yes | Google Cloud project ID hosting `torii-chan-gcp` |
 | `GCP_SA_KEY` | Yes | JSON key for `torii-chan-watcher` (created out-of-band via `gcloud`) |
 | `CF_API_TOKEN` | Yes | Cloudflare API token with `Zone:Read` and `DNS:Edit` on `t3u.uk` |
-| `HEARTBEAT_TOKEN` | Yes | Bearer token for `POST /torii-chan/ping` (and management fallback when `ADMIN_TOKEN` is unset) |
-| `ADMIN_TOKEN` | No | Dedicated Bearer token for `/status`, `/mode`, `/trigger`, `/discord/sync` |
+| `HEARTBEAT_TOKEN` | Yes | Bearer token for `POST /torii-chan/ping` |
+| `ADMIN_TOKEN` | Yes | Bearer token for management routes (`/status`, `/mode`, `/trigger`, `/discord/sync`) |
 | `DISCORD_PUBLIC_KEY` | No | Hex-encoded Ed25519 public key for verifying `POST /torii-chan/discord` |
 | `DISCORD_BOT_TOKEN` | No | Discord Bot token for event notifications to `DISCORD_NOTIFY_CHANNEL_ID` and `POST /torii-chan/discord/sync` |
 | `DISCORD_NOTIFY_CHANNEL_ID` | No | Target Discord channel ID for failover/failback/error notifications |
@@ -78,8 +80,8 @@ wrangler secret put GCP_PROJECT_ID
 wrangler secret put GCP_SA_KEY
 wrangler secret put CF_API_TOKEN
 wrangler secret put HEARTBEAT_TOKEN
+wrangler secret put ADMIN_TOKEN
 # Optional secrets:
-# wrangler secret put ADMIN_TOKEN
 # wrangler secret put DISCORD_PUBLIC_KEY
 # wrangler secret put DISCORD_BOT_TOKEN
 # wrangler secret put DISCORD_NOTIFY_CHANNEL_ID

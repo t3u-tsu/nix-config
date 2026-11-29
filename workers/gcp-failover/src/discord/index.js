@@ -179,8 +179,12 @@ export async function handleDiscord(request, env, ctx) {
     });
   }
 
-  if (subName === "pause" || subName === "resume") {
-    return buildConfirmResponse(subName);
+  if (subName === "auto") {
+    const enabledOpt = subOptions.find((o) => o.name === "enabled");
+    if (enabledOpt === undefined || typeof enabledOpt.value !== "boolean") {
+      return jsonResponse({ type: 4, data: { content: "Missing `enabled` option.", flags: 64 } });
+    }
+    return buildConfirmResponse(enabledOpt.value ? "auto_on" : "auto_off");
   }
 
   if (subName === "status" || subName === "sys" || subName === "failover") {

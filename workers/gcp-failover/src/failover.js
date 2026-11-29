@@ -108,12 +108,12 @@ export async function evaluateFailover(env, { dryRun }) {
   const stub = getFailoverStub(env);
   let state = await stub.getState();
   const now = Date.now();
-  if (state.paused === true) {
-    const maxPauseMs = Number(env.MAX_PAUSE_SEC || 3600) * 1000;
-    if (state.pausedAtMs !== null && now - state.pausedAtMs >= maxPauseMs) {
-      state = await stub.patchState({ paused: false, pausedAtMs: null });
+  if (!state.autoFailover) {
+    if (state.autoResumeAtMs !== null && now >= state.autoResumeAtMs) {
+      state = await stub.patchState({ autoFailover: true, autoResumeAtMs: null });
+      await stub.appendEvent("auto", "Resumed (TTL expired)").catch(() => {});
     } else {
-      return { action: "noop", reason: "paused", mode: state.mode, paused: true, dryRun };
+      return { action: "noop", reason: "auto_failover_disabled", mode: state.mode, autoFailover: false, dryRun };
     }
   }
   if (state.lastPingMs === null) {
@@ -121,17 +121,31 @@ export async function evaluateFailover(env, { dryRun }) {
   }
 
   const pingAgeMs = now - state.lastPingMs;
-  const failoverAfterMs = Number(env.FAILOVER_AFTER_SEC) * 1000;
-  const failbackStableMs = Number(env.FAILBACK_STABLE_SEC) * 1000;
+  const failoverAfterMs = Number(env.FAILOVER_AFTER_SEC || 180) * 1000;
+  const failbackStableMs = Number(env.FAILBACK_STABLE_SEC || 300) * 1000;
 
-  if (state.mode === "NORMAL" && pingAgeMs >= failoverAfterMs) {
-    return performFailover(env, stub, pingAgeMs, { dryRun });
+  if (state.mode === "NORMAL") {
+    if (pingAgeMs >= failoverAfterMs) {
+      return performFailover(env, stub, pingAgeMs, { dryRun });
+    }
+    if (state.transition === "failing_over") {
+      if (!dryRun) {
+        const token = await getGcpAccessToken(env);
+        const gce = await getGceInstance(env, token);
+        if (gce.status !== "TERMINATED" && gce.status !== "STOPPING") {
+          await postGceAction(env, token, "stop");
+        }
+        await stub.patchState({ transition: null });
+        await stub.appendEvent("abort_failover", "SBC recovered before GCE ready; stopped GCE").catch(() => {});
+      }
+      return { action: "abort_failover", dryRun, pingAgeSec: Math.floor(pingAgeMs / 1000) };
+    }
   }
 
   if (state.mode === "FAILOVER") {
     if (pingAgeMs >= failoverAfterMs) {
-      if (state.recoveredSinceMs !== null) {
-        await stub.patchState({ recoveredSinceMs: null });
+      if (state.transition === "failing_back" || state.recoveredSinceMs !== null) {
+        await stub.patchState({ transition: null, recoveredSinceMs: null });
       }
       return { action: "noop", reason: "sbc_still_down", mode: state.mode, dryRun };
     }

@@ -57,7 +57,7 @@ async function handleHealth(env) {
     active_host: activeHost,
     uptime,
     last_heartbeat_ago: pingAgeSec !== null ? formatDuration(pingAgeSec) : null,
-    auto_failover_paused: Boolean(state.paused),
+    auto_failover: Boolean(state.autoFailover),
   };
   return new Response(`${JSON.stringify(body, null, 2)}\n`, {
     status: healthy ? 200 : 503,
@@ -140,9 +140,8 @@ async function handleStatus(env) {
   const ageSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
   return jsonResponse({
     mode: state.mode,
-    autoEnabled: env.AUTO_ENABLED === "true",
-    paused: Boolean(state.paused),
-    pausedAtIso: state.pausedAtMs !== null ? new Date(state.pausedAtMs).toISOString() : null,
+    autoFailover: Boolean(state.autoFailover),
+    autoResumeAtIso: state.autoResumeAtMs !== null ? new Date(state.autoResumeAtMs).toISOString() : null,
     lastPingIso: state.lastPingMs !== null ? new Date(state.lastPingMs).toISOString() : null,
     ageSec,
     sbcIp: state.sbcIp,
@@ -170,29 +169,56 @@ async function handleMode(request, env) {
   if (body.mode !== undefined && body.mode !== "NORMAL" && body.mode !== "FAILOVER") {
     return jsonResponse({ error: "invalid_mode" }, 400);
   }
+  if (body.autoFailover !== undefined && typeof body.autoFailover !== "boolean") {
+    return jsonResponse({ error: "invalid_auto_failover" }, 400);
+  }
   if (body.paused !== undefined && typeof body.paused !== "boolean") {
     return jsonResponse({ error: "invalid_paused" }, 400);
+  }
+  if (
+    body.autoResumeSec !== undefined &&
+    body.autoResumeSec !== null &&
+    (typeof body.autoResumeSec !== "number" || !Number.isFinite(body.autoResumeSec) || body.autoResumeSec <= 0)
+  ) {
+    return jsonResponse({ error: "invalid_auto_resume_sec" }, 400);
   }
 
   const stub = getFailoverStub(env);
   const state = await stub.getState();
   const mode = body.mode ?? state.mode;
-  const paused = body.paused ?? Boolean(state.paused);
-  let pausedAtMs = state.pausedAtMs;
-  if (paused && (!state.paused || state.pausedAtMs === null)) {
-    pausedAtMs = Date.now();
-  } else if (!paused) {
-    pausedAtMs = null;
+  const requestedAutoFailover =
+    body.autoFailover !== undefined
+      ? body.autoFailover
+      : body.paused !== undefined
+        ? !body.paused
+        : undefined;
+  const autoFailover = requestedAutoFailover ?? Boolean(state.autoFailover);
+
+  let autoResumeAtMs = state.autoResumeAtMs;
+  if (autoFailover) {
+    autoResumeAtMs = null;
+  } else if (requestedAutoFailover !== undefined || body.autoResumeSec !== undefined) {
+    autoResumeAtMs = body.autoResumeSec ? Date.now() + body.autoResumeSec * 1000 : null;
   }
+
+  const modeChanged = body.mode !== undefined && body.mode !== state.mode;
   const recoveredSinceMs = mode === "NORMAL" ? null : state.recoveredSinceMs;
-  const next = await stub.patchState({ mode, transition: null, paused, pausedAtMs, recoveredSinceMs });
-  if (body.mode !== undefined && body.mode !== state.mode) {
+  const patch = {
+    mode,
+    transition: null,
+    autoFailover,
+    autoResumeAtMs,
+    recoveredSinceMs,
+    ...(modeChanged ? { prodSyncedIp: null } : {}),
+  };
+  const next = await stub.patchState(patch);
+  if (modeChanged) {
     await stub.appendEvent("mode", `${state.mode} -> ${mode}`).catch(() => {});
   }
-  if (body.paused !== undefined && body.paused !== Boolean(state.paused)) {
-    await stub.appendEvent(paused ? "pause" : "resume", "CLI/API").catch(() => {});
+  if (requestedAutoFailover !== undefined && autoFailover !== Boolean(state.autoFailover)) {
+    await stub.appendEvent("auto", `${autoFailover ? "Enabled" : "Disabled"} (API)`).catch(() => {});
   }
-  return jsonResponse({ ok: true, mode: next.mode, paused: next.paused });
+  return jsonResponse({ ok: true, mode: next.mode, autoFailover: Boolean(next.autoFailover) });
 }
 
 async function handleTrigger(url, env) {
@@ -223,8 +249,7 @@ export default {
         return jsonResponse({ error: "not_found" }, 404);
       }
 
-      const expectedToken =
-        route === "POST /ping" ? env.HEARTBEAT_TOKEN : (env.ADMIN_TOKEN || env.HEARTBEAT_TOKEN);
+      const expectedToken = route === "POST /ping" ? env.HEARTBEAT_TOKEN : env.ADMIN_TOKEN;
       if (!(await isAuthorized(request, expectedToken))) {
         return jsonResponse({ error: "unauthorized" }, 401);
       }
@@ -251,7 +276,7 @@ export default {
 
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(
-      evaluateFailover(env, { dryRun: env.AUTO_ENABLED !== "true" }).catch(async (err) => {
+      evaluateFailover(env, { dryRun: false }).catch(async (err) => {
         console.error("Scheduled failover evaluation failed:", err);
         const message = err instanceof Error ? err.message : String(err);
         await getFailoverStub(env).appendEvent("cron_error", message).catch(() => {});
