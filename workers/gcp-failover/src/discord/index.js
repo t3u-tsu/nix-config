@@ -190,6 +190,7 @@ export async function handleDiscord(request, env, ctx) {
   if (subName === "status" || subName === "sys" || subName === "failover") {
     const dryRunOpt = subOptions.find((o) => o.name === "dry_run");
     const dryRun = dryRunOpt !== undefined ? Boolean(dryRunOpt.value) : true;
+    const requestedHost = subOptions.find((o) => o.name === "host")?.value ?? null;
 
     if (subName === "failover" && !dryRun) {
       return buildConfirmResponse("failover");
@@ -203,7 +204,7 @@ export async function handleDiscord(request, env, ctx) {
             subName === "status"
               ? await buildStatusEmbed(env)
               : subName === "sys"
-                ? await buildSysEmbed(env)
+                ? await buildSysEmbed(env, requestedHost)
                 : await buildFailoverEmbed(env, dryRun);
           await editDiscordOriginalResponse(interaction.application_id, interaction.token, { embeds: [embed] });
         } catch (err) {

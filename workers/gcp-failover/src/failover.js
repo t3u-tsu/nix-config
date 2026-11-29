@@ -26,6 +26,7 @@ export async function performFailover(env, stub, pingAgeMs, { dryRun }) {
     await updateDnsRecords(env, prodDomains(env), gce.externalIp);
     await stub.patchState({
       mode: "FAILOVER",
+      modeChangedAtMs: Date.now(),
       transition: null,
       gceIp: gce.externalIp,
       prodSyncedIp: null,
@@ -79,8 +80,10 @@ export async function performFailback(env, stub, state, now, { dryRun }) {
     await updateDnsRecords(env, prodDomains(env), state.sbcIp);
     await stub.patchState({
       mode: "NORMAL",
+      modeChangedAtMs: Date.now(),
       transition: null,
       gceIp: null,
+      gcpMetrics: null,
       prodSyncedIp: state.sbcIp,
       recoveredSinceMs: null,
       lastAction: "failback",
@@ -135,7 +138,7 @@ export async function evaluateFailover(env, { dryRun }) {
         if (gce.status !== "TERMINATED" && gce.status !== "STOPPING") {
           await postGceAction(env, token, "stop");
         }
-        await stub.patchState({ transition: null });
+        await stub.patchState({ transition: null, gcpMetrics: null });
         await stub.appendEvent("abort_failover", "SBC recovered before GCE ready; stopped GCE").catch(() => {});
       }
       return { action: "abort_failover", dryRun, pingAgeSec: Math.floor(pingAgeMs / 1000) };

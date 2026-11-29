@@ -122,6 +122,7 @@ Cloudflare Worker (`torii-chan-failover`) の自動フェイルオーバーお�
 | 項目 | 設定値・挙動 |
 | :--- | :--- |
 | ハートビート送信 | 物理 SBC 上の `torii-chan-heartbeat.timer` が 30 秒間隔で軽量な SBC システムメトリクスを同梱した `POST https://099102.xyz/torii-chan/ping` を送信 (`my.services.gateway.heartbeat.interval = "30s"`) |
+| GCP メトリクス送信 | `torii-chan-gcp` 上の `torii-chan-metrics.timer` が稼働中 30 秒間隔で `POST https://099102.xyz/torii-chan/metrics` へシステムメトリクスのみを送信 (`my.services.gateway.metrics.interval = "30s"`．死活判定・DDNS 更新には非関与) |
 | 状態永続化 | Durable Objects (`FailoverState`, SQLite) にモード，`autoFailover` スイッチ，安全用自動復帰時刻，最終受信時刻，同期済み IP (`sbcSyncedIp`, `prodSyncedIp`) を保存 |
 | Worker 監視周期 | Cron トリガー `* * * * *` (1 分間隔) で死活状態と復旧条件を評価 |
 | 障害判定 (`FAILOVER_AFTER_SEC`) | `180` 秒 (3 分) ハートビート途絶で `FAILOVER` へ移行し，GCE VM を起動して本番 A レコードを切替 |
@@ -129,9 +130,9 @@ Cloudflare Worker (`torii-chan-failover`) の自動フェイルオーバーお�
 | 自動実行スイッチ (`autoFailover`) | Durable Objects 内で `true` / `false` を管理する (既定 `true`，`false` の間はドライラン評価のみ)．`just gcp auto on\|off` または Discord の `/torii auto <enabled>` で `wrangler deploy` なしに即時切替できる．`autoResumeSec` (例: `just gcp deploy-image` 時の `3600` 秒) を指定すると期限経過後に自動で `true` へ復帰する |
 | Worker DDNS | `POST /torii-chan/ping` 受信時に `CF-Connecting-IP` の IPv4 変化を検知すると，`torii-chan-sbc.t3u.uk` を常時更新し，`mode` が `NORMAL` の場合のみ本番ドメイン (`torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk`) も更新 (IP 未変化かつ同期済み時は Cloudflare DNS API を呼ばず，一時的な DNS API エラー時は `sbcSyncedIp` / `prodSyncedIp` の差分により次回 ping で自動再試行) |
 | 外部監視 (UptimeFlare) | `GET https://099102.xyz/torii-chan/health` が状態に応じて HTTP `200` / `503` を返却 |
-| Discord Bot (`torii-chan`) | `POST https://099102.xyz/torii-chan/discord` でスラッシュコマンドを受付．コマンド定義の登録・更新は管理ルート `POST https://099102.xyz/torii-chan/discord/sync` を実行 |
+| Discord Bot (`torii-chan`) | `POST https://099102.xyz/torii-chan/discord` でスラッシュコマンド (`/torii sys [host]` による SBC・GCP メトリクス確認を含む) を受付．コマンド定義の登録・更新は管理ルート `POST https://099102.xyz/torii-chan/discord/sync` を実行 |
 
-`POST /torii-chan/ping` は `HEARTBEAT_TOKEN` による Bearer 認証 (`Authorization: Bearer <token>`) を検証し，管理ルート (`GET /torii-chan/status`, `POST /torii-chan/mode`, `POST /torii-chan/trigger`, `POST /torii-chan/discord/sync`) は `ADMIN_TOKEN` による Bearer 認証を厳密に検証する (`HEARTBEAT_TOKEN` へのフォールバックはない)．`GET /torii-chan/health` は UptimeFlare 等の外部監視エンドポイントとして動作し，`POST /torii-chan/discord` は Discord の署名検証を行う．
+`POST /torii-chan/ping` および `POST /torii-chan/metrics` は `HEARTBEAT_TOKEN` による Bearer 認証 (`Authorization: Bearer <token>`) を検証し，管理ルート (`GET /torii-chan/status`, `POST /torii-chan/mode`, `POST /torii-chan/trigger`, `POST /torii-chan/discord/sync`) は `ADMIN_TOKEN` による Bearer 認証を厳密に検証する (`HEARTBEAT_TOKEN` へのフォールバックはない)．`GET /torii-chan/health` は UptimeFlare 等の外部監視エンドポイントとして動作し，`POST /torii-chan/discord` は Discord の署名検証を行う．
 
 `just gcp auto` / `up` / `down` / `deploy-image` は環境変数 `ADMIN_TOKEN` または `secrets/master/services/heartbeat/admin_token.env.age` から管理トークンを読み込む．対話端末上で Bitwarden がロックされている場合はその場でロック解除プロンプトを表示するため，事前に `just secret unlock` を実行する必要はない (非対話環境では `ADMIN_TOKEN` または `BW_SESSION` を指定する)．Worker 側にも `wrangler secret put ADMIN_TOKEN` で同一のトークンを設定しておく．
 

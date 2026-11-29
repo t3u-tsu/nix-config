@@ -75,7 +75,12 @@ in
     localStorageDir = lib.mkForce ../../secrets/rekeyed/hosts/torii-chan-gcp;
   };
 
-  my.services.gateway.wanInterface = "eth0";
+  my.services.gateway = {
+    wanInterface = "eth0";
+    # Keep heartbeat disabled so the GCP standby never refreshes SBC failover liveness.
+    heartbeat.enable = false;
+    metrics.enable = true;
+  };
 
   # Match OpenTofu instance metadata (enable-oslogin = FALSE).
   security.googleOsLogin.enable = lib.mkForce false;

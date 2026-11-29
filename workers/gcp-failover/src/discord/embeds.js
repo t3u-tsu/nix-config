@@ -52,6 +52,7 @@ export async function buildStatusEmbed(env) {
   const state = await getFailoverStub(env).getState();
   const ageSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
   const failoverAfterSec = Number(env.FAILOVER_AFTER_SEC || 180);
+  const failbackStableSec = Number(env.FAILBACK_STABLE_SEC || 300);
 
   let gcpStatus = "Unavailable";
   let gcpIp = null;
@@ -73,7 +74,17 @@ export async function buildStatusEmbed(env) {
           ? "GCP"
           : "SBC";
   const autoText = state.autoFailover ? "Enabled" : "Disabled";
-  const sbcStatus = state.lastPingMs === null ? "Unknown" : ageSec < failoverAfterSec ? "Online" : "Offline";
+  let sbcStatus;
+  if (state.lastPingMs === null) {
+    sbcStatus = "Unknown";
+  } else if (ageSec >= failoverAfterSec) {
+    sbcStatus = "Offline";
+  } else if (state.mode === "FAILOVER" && state.recoveredSinceMs !== null) {
+    const stableSec = Math.max(0, Math.floor((Date.now() - state.recoveredSinceMs) / 1000));
+    sbcStatus = `Recovering — ${formatDuration(stableSec)} / ${formatDuration(failbackStableSec)}`;
+  } else {
+    sbcStatus = "Online";
+  }
   const sbcIp = state.sbcSyncedIp ?? state.sbcIp ?? null;
   const color = state.transition ? COLOR_AMBER : state.mode === "NORMAL" ? COLOR_GREEN : COLOR_RED;
 
@@ -91,35 +102,42 @@ export async function buildStatusEmbed(env) {
   };
 }
 
-export async function buildSysEmbed(env) {
+export async function buildSysEmbed(env, requestedHost = null) {
+  const state = await getFailoverStub(env).getState();
+  const targetHost = requestedHost || (state.mode === "FAILOVER" ? "gcp" : "sbc");
   let metrics = null;
   let source = "Snapshot";
 
-  if (env.AGENT_URL && env.AGENT_TOKEN) {
-    try {
-      const baseUrl = env.AGENT_URL.replace(/\/+$/, "");
-      const res = await fetch(`${baseUrl}/sys`, {
-        headers: { Authorization: `Bearer ${env.AGENT_TOKEN}` },
-        signal: AbortSignal.timeout(AGENT_TIMEOUT_MS),
-      });
-      if (res.ok) {
-        metrics = sanitizeMetrics(await res.json(), Date.now());
-        if (metrics) source = "Live";
+  if (targetHost === "sbc") {
+    if (env.AGENT_URL && env.AGENT_TOKEN) {
+      try {
+        const baseUrl = env.AGENT_URL.replace(/\/+$/, "");
+        const res = await fetch(`${baseUrl}/sys`, {
+          headers: { Authorization: `Bearer ${env.AGENT_TOKEN}` },
+          signal: AbortSignal.timeout(AGENT_TIMEOUT_MS),
+        });
+        if (res.ok) {
+          metrics = sanitizeMetrics(await res.json(), Date.now());
+          if (metrics) source = "Live";
+        }
+      } catch (err) {
+        console.error("Live agent /sys fetch failed, falling back to snapshot:", err);
       }
-    } catch (err) {
-      console.error("Live agent /sys fetch failed, falling back to snapshot:", err);
     }
-  }
-
-  if (!metrics) {
-    const state = await getFailoverStub(env).getState();
-    metrics = state.metrics;
+    if (!metrics) {
+      metrics = state.sbcMetrics;
+    }
+  } else {
+    metrics = state.gcpMetrics;
   }
 
   if (!metrics) {
     return {
       title: "System",
-      description: "No metrics available.",
+      fields: [
+        { name: "Host", value: targetHost.toUpperCase(), inline: true },
+        { name: "Status", value: "No metrics available", inline: true },
+      ],
       color: COLOR_AMBER,
     };
   }
@@ -127,7 +145,7 @@ export async function buildSysEmbed(env) {
   return {
     title: "System",
     fields: [
-      { name: "Host", value: (metrics.host ?? "sbc").toUpperCase(), inline: true },
+      { name: "Host", value: (metrics.host ?? targetHost).toUpperCase(), inline: true },
       { name: "Uptime", value: formatDuration(metrics.uptimeSec), inline: true },
       {
         name: "CPU Temp",
@@ -230,7 +248,7 @@ export function buildHelpEmbed() {
     title: "Commands",
     description: [
       "`/torii status` — Active host, SBC/GCP status, and last ping",
-      "`/torii sys` — Host metrics and service status",
+      "`/torii sys [host]` — Host metrics and service status",
       "`/torii log` — Recent failover and DDNS events",
       "`/torii auto <enabled>` — Enable or disable automatic failover",
       "`/torii failover [dry_run]` — Run failover evaluation",

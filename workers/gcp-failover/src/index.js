@@ -48,8 +48,8 @@ async function handleHealth(env) {
           : "sbc";
 
   const uptime =
-    state.mode === "NORMAL" && state.metrics?.uptimeSec != null
-      ? formatDuration(state.metrics.uptimeSec)
+    state.modeChangedAtMs !== null
+      ? formatDuration(Math.max(0, Math.floor((Date.now() - state.modeChangedAtMs) / 1000)))
       : null;
 
   const body = {
@@ -133,6 +133,14 @@ async function handlePing(request, env, ctx) {
   });
 }
 
+async function handleMetrics(request, env) {
+  const metrics = await parseOptionalPingMetrics(request, Date.now());
+  if (metrics !== null) {
+    await getFailoverStub(env).recordGcpMetrics({ ...metrics, host: "gcp" });
+  }
+  return jsonResponse({ ok: true });
+}
+
 async function handleStatus(env) {
   const state = await getFailoverStub(env).getState();
   const token = await getGcpAccessToken(env);
@@ -149,7 +157,9 @@ async function handleStatus(env) {
     prodSyncedIp: state.prodSyncedIp,
     gceStatus: gce.status,
     gceIp: gce.externalIp,
-    metrics: state.metrics,
+    sbcMetrics: state.sbcMetrics,
+    gcpMetrics: state.gcpMetrics,
+    metrics: state.mode === "FAILOVER" ? state.gcpMetrics : state.sbcMetrics,
     lastAction: state.lastAction,
     lastActionAt: state.lastActionAt,
     events: state.events,
@@ -209,7 +219,7 @@ async function handleMode(request, env) {
     autoFailover,
     autoResumeAtMs,
     recoveredSinceMs,
-    ...(modeChanged ? { prodSyncedIp: null } : {}),
+    ...(modeChanged ? { prodSyncedIp: null, modeChangedAtMs: Date.now() } : {}),
   };
   const next = await stub.patchState(patch);
   if (modeChanged) {
@@ -241,6 +251,7 @@ export default {
 
       if (
         route !== "POST /ping" &&
+        route !== "POST /metrics" &&
         route !== "GET /status" &&
         route !== "POST /mode" &&
         route !== "POST /trigger" &&
@@ -249,7 +260,8 @@ export default {
         return jsonResponse({ error: "not_found" }, 404);
       }
 
-      const expectedToken = route === "POST /ping" ? env.HEARTBEAT_TOKEN : env.ADMIN_TOKEN;
+      const expectedToken =
+        route === "POST /ping" || route === "POST /metrics" ? env.HEARTBEAT_TOKEN : env.ADMIN_TOKEN;
       if (!(await isAuthorized(request, expectedToken))) {
         return jsonResponse({ error: "unauthorized" }, 401);
       }
@@ -257,6 +269,8 @@ export default {
       switch (route) {
         case "POST /ping":
           return await handlePing(request, env, ctx);
+        case "POST /metrics":
+          return await handleMetrics(request, env);
         case "GET /status":
           return await handleStatus(env);
         case "POST /mode":
