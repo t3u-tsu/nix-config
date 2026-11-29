@@ -10,7 +10,7 @@ USB printing via CUPS with the Brother DCP-750CN proprietary driver.
 
 `my.services.printing.deviceUri` sets the CUPS device URI of the queue, e.g. `usb://Brother/DCP-750CN?serial=<serial>`.
 
-The driver package in `pkgs/by-name/cu/cups-brother-dcp750cn/` bundles the i386 LPR filter, the PPD, and the CUPS filter built from Brother's driver debs, with `brcupsconfpt1` compiled from Brother's GPL source. The shell wrappers are GPLv2+, the binaries fall under the Brother driver EULA (which grants redistribution rights), so `meta.license` is `gpl2Plus` + `unfreeRedistributable`.
+The driver package in `pkgs/by-name/cu/cups-brother-dcp750cn/` bundles the i386 LPR filter from Brother's LPR deb and builds the PPD and CUPS filter from the upstream installer script in Brother's GPL source, with `brcupsconfpt1` compiled from the same GPL source. The shell wrappers are GPLv2+, the binaries fall under the Brother driver EULA (which grants redistribution rights), so `meta.license` is `gpl2Plus` + `unfreeRedistributable`. N-up printing works through `psutils` (`psnup`).
 
 ## Limitations
 

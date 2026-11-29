@@ -3,7 +3,7 @@
   stdenv,
   fetchurl,
   dpkg,
-  makeWrapper,
+  makeBinaryWrapper,
   patchelf,
   ghostscript,
   a2ps,
@@ -13,6 +13,7 @@
   gnugrep,
   gawk,
   which,
+  psutils,
   pkgsi686Linux,
 }:
 
@@ -29,13 +30,9 @@ stdenv.mkDerivation (finalAttrs: {
     hash = "sha256-vLQQa7aSUeQQnHQO5VFo8jpxqPx5nlQx0zNcBuWs6Lg=";
   };
 
-  cupsDeb = fetchurl {
-    url = "https://download.brother.com/welcome/dlf100503/${model}cupswrapper-${finalAttrs.version}.i386.deb";
-    hash = "sha256-nxJS0mXyrnpcvj6s1pH3OB0ybmfuowIFDmbjCRHi8mg=";
-  };
-
-  # Same wrapper script as in cupsDeb plus the GPL source of brcupsconfpt1,
-  # built natively here instead of shipping the i386 binary from the deb.
+  # Same wrapper script as the cupswrapper deb plus the GPL source of
+  # brcupsconfpt1, built natively here instead of shipping the i386 binary
+  # from the deb.
   gplSrc = fetchurl {
     url = "https://download.brother.com/welcome/dlf100504/ink3_GPL_src_101-1.tar.gz";
     hash = "sha256-CwNvExglVOMpUu9RWgik2EFczTWvOrQ8b7Mxy4QLjMM=";
@@ -43,10 +40,12 @@ stdenv.mkDerivation (finalAttrs: {
 
   dontUnpack = true;
   strictDeps = true;
+  dontStrip = true;
+  dontPatchELF = true;
 
   nativeBuildInputs = [
     dpkg
-    makeWrapper
+    makeBinaryWrapper
     patchelf
   ];
 
@@ -61,7 +60,11 @@ stdenv.mkDerivation (finalAttrs: {
       --replace-fail "strcpy(media_command,p+strlen(MEDIAEQ2));" "strncpy(media_command,p+strlen(MEDIAEQ2),sizeof(media_command)-1);" \
       --replace-fail "strcpy(output[i],p);" "strncpy(output[i],p,29); output[i][29] = 0;" \
       --replace-fail "option[sizeof(option)] = 0;" "option[sizeof(option)-1] = 0;" \
-      --replace-fail 'sprintf(tmp,"%s  %s",tmp_op,tmp_n );' 'snprintf(tmp,sizeof(tmp),"%s  %s",tmp_op,tmp_n);'
+      --replace-fail 'sprintf(tmp,"%s  %s",tmp_op,tmp_n );' 'snprintf(tmp,sizeof(tmp),"%s  %s",tmp_op,tmp_n);' \
+      --replace-fail 'sprintf(tmp,"%s  %s",PPDdefaultN[i].value,' 'snprintf(tmp,sizeof(tmp),"%s  %s",PPDdefaultN[i].value,' \
+      --replace-fail 'strcpy(command_array[i].value, value);' 'strncpy(command_array[i].value, value, sizeof(command_array[i].value)-1); command_array[i].value[sizeof(command_array[i].value)-1] = 0;' \
+      --replace-fail 'strcpy( command_array[i].option ,option);' 'strncpy(command_array[i].option, option, sizeof(command_array[i].option)-1); command_array[i].option[sizeof(command_array[i].option)-1] = 0;' \
+      --replace-fail 'strcpy( command_array[i].value  ,value);' 'strncpy(command_array[i].value, value, sizeof(command_array[i].value)-1); command_array[i].value[sizeof(command_array[i].value)-1] = 0;'
     cc -o brcupsconfpt1 ink3_GPL_src_101-1/cupswrapper${model}_src/brcupsconfig/brcupsconfig.c
 
     runHook postBuild
@@ -72,7 +75,6 @@ stdenv.mkDerivation (finalAttrs: {
 
     mkdir -p $out/bin $out/lib/cups/filter $out/share/cups/model
     dpkg-deb -x ${finalAttrs.lprDeb} $out
-    dpkg-deb -x ${finalAttrs.cupsDeb} $out
 
     substituteInPlace ${modelDir}/lpd/filter${model} \
       --replace-fail "BR_PRT_PATH=/usr/local/Brother" "BR_PRT_PATH=$out/usr/local/Brother" \
@@ -90,6 +92,7 @@ stdenv.mkDerivation (finalAttrs: {
     # rename@GLIBC_2.0 so libredirect cannot intercept its writes to
     # /usr/local/Brother; remove it and provide a shim targeting BR_JOB_INF.
     rm -f $out/usr/bin/brprintconf_${model}
+    rm -f ${modelDir}/inf/setupPrintcapij
     rmdir --ignore-fail-on-non-empty $out/usr/bin
     cat > $out/bin/brprintconf_${model} <<'EOF'
     #!${stdenv.shell}
@@ -136,13 +139,14 @@ stdenv.mkDerivation (finalAttrs: {
         ]
       }
 
+    mkdir -p ${modelDir}/cupswrapper
     cp brcupsconfpt1 ${modelDir}/cupswrapper/brcupsconfpt1
 
     # The upstream installer script emits the PPD and the CUPS filter; run it
     # with every install destination rewritten into the store output. The
     # heredoc bodies expand with the same prefixes, so the generated filter
     # and PPD land on the substituted paths as well.
-    cp ${modelDir}/cupswrapper/cupswrapper${model} cupswrapper${model}
+    cp ink3_GPL_src_101-1/cupswrapper${model}_src/SCRIPT/cupswrapper${model} cupswrapper${model}
     substituteInPlace cupswrapper${model} \
       --replace-fail /usr/local/Brother $out/usr/local/Brother \
       --replace-fail /usr/share/cups/model $out/share/cups/model \
@@ -155,6 +159,7 @@ stdenv.mkDerivation (finalAttrs: {
     # the RCFILE fallback in the LPR filter.
     substituteInPlace $out/lib/cups/filter/brlpdwrapper${model} \
       --replace-fail 'PPDC=`printenv | grep "PPD="`' 'PPDC=`printenv | grep "^PPD="`' \
+      --replace-fail /usr/bin/psnup ${psutils}/bin/psnup \
       --replace-fail 'INPUT_TEMP_PS=`mktemp /tmp/br_input_ps.XXXXXX`' \
       "INPUT_TEMP_PS=\`mktemp /tmp/br_input_ps.XXXXXX\`
     BR_JOB_INF=\`mktemp -d /tmp/br_inf.XXXXXX\`
@@ -169,6 +174,7 @@ stdenv.mkDerivation (finalAttrs: {
           coreutils
           gnused
           gnugrep
+          psutils
         ]
       }:$out/bin"
 

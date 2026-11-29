@@ -63,24 +63,15 @@ stdenv.mkDerivation (finalAttrs: {
 
     {
       cat <<'RULES'
-    # Brother MFP scanner interfaces, from brother-udev-rule-type1 1.0.0-1
-    # (NN-brother-mfp-type1.rules) with legacy SYSFS keys rewritten to ATTR.
     ACTION!="add", GOTO="brother_mfp_end"
-    SUBSYSTEM=="usb", GOTO="brother_mfp_udev_1"
-    SUBSYSTEM!="usb_device", GOTO="brother_mfp_end"
-    LABEL="brother_mfp_udev_1"
-    ATTRS{idVendor}=="04f9", GOTO="brother_mfp_udev_2"
-    GOTO="brother_mfp_end"
-    LABEL="brother_mfp_udev_2"
-    ATTRS{bInterfaceClass}=="0ff", ATTRS{bInterfaceSubClass}=="0ff", ATTRS{bInterfaceProtocol}=="0ff", ENV{libsane_matched}="yes"
-    # The interface-level match above never fires on the parent usb_device,
-    # where DEVNAME lives; tag every brscan2 model ID so NixOS scanner ACL and
-    # systemd uaccess rules grant access to the /dev/bus/usb node.
+    SUBSYSTEM!="usb", GOTO="brother_mfp_end"
+    ENV{DEVTYPE}!="usb_device", GOTO="brother_mfp_end"
+    ATTRS{idVendor}!="04f9", GOTO="brother_mfp_end"
     RULES
       grep -h -E '^0x[0-9a-fA-F]+,' \
         usr/local/Brother/sane/Brsane2.ini \
         usr/local/Brother/sane/models2/*.ini \
-        | awk -F, '{ printf "ENV{DEVTYPE}==\"usb_device\", ATTRS{idProduct}==\"%04x\", ENV{libsane_matched}=\"yes\"\n", strtonum($1) }' \
+        | awk -F, '{ printf "ATTRS{idProduct}==\"%04x\", ENV{libsane_matched}=\"yes\"\n", strtonum($1) }' \
         | sort -u
       echo 'LABEL="brother_mfp_end"'
     } > $out/etc/udev/rules.d/60-brother-brscan2.rules
@@ -90,6 +81,10 @@ stdenv.mkDerivation (finalAttrs: {
 
   dontStrip = true;
   dontPatchELF = true;
+
+  postInstallCheck = ''
+    grep -q 'ATTRS{idProduct}=="01be"' $out/etc/udev/rules.d/60-brother-brscan2.rules
+  '';
 
   # Brother's SANE EULA mixes GPLv2 and non-GPL modules and requires
   # passing the same sublicense terms on to recipients.
@@ -104,5 +99,6 @@ stdenv.mkDerivation (finalAttrs: {
       unfree
     ];
     platforms = [ "x86_64-linux" ];
+    mainProgram = "brsaneconfig2";
   };
 })

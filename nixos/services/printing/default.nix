@@ -30,7 +30,7 @@ in
       ensurePrinters = [
         {
           name = "DCP-750CN";
-          description = "Brother DCP-750CN inkjet MFC";
+          description = "Brother DCP-750CN inkjet multifunction printer";
           location = "USB";
           inherit deviceUri;
           model = "brdcp750cn.ppd";
