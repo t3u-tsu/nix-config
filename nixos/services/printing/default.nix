@@ -18,6 +18,13 @@ in
       example = "usb://Brother/DCP-750CN?serial=BROA7F466195";
       description = "USB device URI of the printer to ensure; when null, no printer queue is managed.";
     };
+    ppdOptions = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = {
+        PageSize = "A4";
+      };
+      description = "PPD default options applied to the ensured printer queue, e.g. paper size or color mode.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -34,9 +41,7 @@ in
           location = "USB";
           inherit deviceUri;
           model = "brdcp750cn.ppd";
-          ppdOptions = {
-            PageSize = "A4";
-          };
+          inherit (cfg) ppdOptions;
         }
       ];
       ensureDefaultPrinter = "DCP-750CN";

@@ -19,6 +19,7 @@ in
     ./media.nix
     ./niri
     ./noctalia
+    ./printing.nix
     ./ssh-signing.nix
     ./theme.nix
     ./xdg.nix

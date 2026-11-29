@@ -82,6 +82,10 @@
     printing = {
       enable = true;
       deviceUri = "usb://Brother/DCP-750CN?serial=BROA7F466195";
+      ppdOptions = {
+        PageSize = "A4";
+        BRMonoColor = "BrMono";
+      };
     };
     scanning.enable = true;
 
@@ -105,6 +109,7 @@
 
       media.enable = true;
       creative.enable = true;
+      printing.enable = true;
       dev-tools = {
         ai-tools.enable = true;
         hardware.enable = true;

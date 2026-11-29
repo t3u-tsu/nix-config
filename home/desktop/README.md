@@ -28,6 +28,7 @@ Desktop modules provide a baseline configuration and an optional full desktop su
 | [media.nix](media.nix) | Media playback (Spotify via Spicetify, VLC). | `my.home.desktop.media.enable` |
 | [niri/](niri/README.md) | Niri scrollable-tiling Wayland compositor configuration (`config.kdl`). | `my.home.desktop.niri.enable` |
 | [noctalia/](noctalia/README.md) | Noctalia Wayland desktop shell (bar, app launcher, notifications, wallpaper). | `my.home.desktop.noctalia.enable` |
+| [printing.nix](printing.nix) | Printing and scanning GUI tools (Simple Scan, system-config-printer). | `my.home.desktop.printing.enable` |
 | [ssh-signing.nix](ssh-signing.nix) | SSH commit signing setup with an agenix-managed key and allowed signers configuration. | `my.home.desktop.ssh-signing.enable` |
 | [theme.nix](theme.nix) | GTK, Qt, and cursor theming derived from [lib/palette.nix](../../lib/palette.nix). | `my.home.desktop.theme.enable` |
 | [thunar.nix](thunar.nix) | Thunar file manager user preferences. | `my.home.desktop.thunar.enable` |
