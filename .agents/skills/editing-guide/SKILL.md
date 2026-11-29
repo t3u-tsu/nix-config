@@ -14,6 +14,7 @@ description: パッケージ，モジュール，サービス，プロファイ�
 | サービス付随ツール | 各サービスモジュール内 (例: `nixos/services/minecraft/`) | 当該サービスの稼働に必要なツール |
 | デスクトップ専用 (GUI アプリ等) | `home/desktop/<カテゴリ>.nix` の `home.packages` | `nixos/profiles/desktop` 経由で desktop ホストにのみ適用 |
 | ユーザー共通ツール | `home/programs/` (Home Manager の `programs.*.enable`) | シェルや CLI ツールなどのユーザー環境設定 |
+| カスタム派生物 (nixpkgs にない独自パッケージ) | `pkgs/by-name/<接頭辞>/<name>/package.nix` ([flake/overlays.nix](../../../flake/overlays.nix) で `callPackage`，[flake/packages.nix](../../../flake/packages.nix) で Flake 出力に公開) | `pkgs.<name>` として全ホストから参照可能 |
 
 ## モジュール・サービスを追加するとき
 

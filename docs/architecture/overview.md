@@ -7,6 +7,7 @@ Flake 定義，共通モジュール，ホスト固有定義，秘密情報，�
 | レイヤ / ディレクトリ | 役割と責務 |
 | :--- | :--- |
 | `flake/` | flake-parts サブモジュール群 (`hosts`, `overlays`, `packages`, `dev`)．Flake エントリポイントの分割． |
+| [pkgs/](../../pkgs/) | カスタム Nix パッケージ (`pkgs/by-name/<接頭辞>/<name>/package.nix`)． |
 | [lib/](../../lib/) | `mkSystem` ヘルパー関数，共通カラーパレット (`palette.nix`)，agenix マスター識別子 (`agenix.nix`)，および Nebula ノード台帳 (`nebula-fleet.nix`)． |
 | [nixos/](../../nixos/) | 全ホスト共有の NixOS システムモジュール群 (基盤，セキュリティ，ネットワーク，各種サービス)． |
 | [home/](../../home/) | Home Manager モジュール群 (シェル，CLI ツール，GUI アプリケーション，デスクトップ環境)． |

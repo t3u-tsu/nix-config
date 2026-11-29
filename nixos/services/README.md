@@ -14,6 +14,8 @@ Fleet-wide system services and background daemons managed by NixOS modules.
 | [gateway/](gateway/README.md) | Edge gateway routing, Nebula Lighthouse/Relay, SBC liveness heartbeat, and Minecraft port forwarding on `torii-chan`. | `my.services.gateway.enable` |
 | [llama/](llama/README.md) | Local `llama.cpp` inference server (`systemd.services.llama-server`) with per-model INI presets and optional CUDA acceleration on `BrokenPC`. | `my.services.llama.*` |
 | [minecraft/](minecraft/README.md) | Minecraft Paper network (domain-routed proxy, lobby, and survival servers) on `shosoin-tan`. | `my.services.minecraft.*` |
+| [printing/](printing/README.md) | USB printing with the Brother DCP-750CN proprietary driver (`cups-brother-dcp750cn`, CUPS queue) on `x1c7`. | `my.services.printing.*` |
+| [scanning/](scanning/README.md) | USB SANE scanning with the Brother `brscan2` backend (DCP-750CN) on `x1c7`. | `my.services.scanning.enable` |
 
 ## References
 

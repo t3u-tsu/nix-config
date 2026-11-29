@@ -78,14 +78,27 @@
     };
   });
 
-  my.services.desktop = {
-    greetd = {
-      greeterOutput.name = "eDP-1";
-      greeterWallpaper = "${
-        config.users.users.${config.my.user.name}.home
-      }/Pictures/wallpapers/PTITSA/144133008_p0.jpg";
+  my.services = {
+    printing = {
+      enable = true;
+      deviceUri = "usb://Brother/DCP-750CN?serial=BROA7F466195";
+      ppdOptions = {
+        PageSize = "A4";
+        BRMonoColor = "BrMono";
+        Resolution = "Fine";
+      };
     };
-    bluetooth.experimental = true;
+    scanning.enable = true;
+
+    desktop = {
+      greetd = {
+        greeterOutput.name = "eDP-1";
+        greeterWallpaper = "${
+          config.users.users.${config.my.user.name}.home
+        }/Pictures/wallpapers/PTITSA/144133008_p0.jpg";
+      };
+      bluetooth.experimental = true;
+    };
   };
 
   home-manager.users.${config.my.user.name} = {
@@ -97,6 +110,7 @@
 
       media.enable = true;
       creative.enable = true;
+      printing.enable = true;
       dev-tools = {
         ai-tools.enable = true;
         hardware.enable = true;
