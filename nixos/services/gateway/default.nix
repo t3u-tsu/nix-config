@@ -31,7 +31,7 @@
 
       interval = lib.mkOption {
         type = lib.types.str;
-        default = "2min";
+        default = "30s";
         description = "Systemd timer interval between heartbeat pings";
       };
     };

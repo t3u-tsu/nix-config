@@ -121,11 +121,11 @@ Cloudflare Worker (`torii-chan-failover`) の自動フェイルオーバーお�
 
 | 項目 | 設定値・挙動 |
 | :--- | :--- |
-| ハートビート送信 | 物理 SBC 上の `torii-chan-heartbeat.timer` が 2 分間隔で軽量な SBC システムメトリクスを同梱した `POST https://099102.xyz/torii-chan/ping` を送信 (`my.services.gateway.heartbeat.interval = "2min"`) |
+| ハートビート送信 | 物理 SBC 上の `torii-chan-heartbeat.timer` が 30 秒間隔で軽量な SBC システムメトリクスを同梱した `POST https://099102.xyz/torii-chan/ping` を送信 (`my.services.gateway.heartbeat.interval = "30s"`) |
 | 状態永続化 | Durable Objects (`FailoverState`, SQLite) にモード，一時停止フラグ，最終受信時刻，同期済み IP (`sbcSyncedIp`, `prodSyncedIp`) を保存 |
-| Worker 監視周期 | Cron トリガー `*/2 * * * *` (2 分間隔) で死活状態と復旧条件を評価 |
-| 障害判定 (`FAILOVER_AFTER_SEC`) | `360` 秒 (6 分) ハートビート途絶で `FAILOVER` へ移行し，GCE VM を起動して本番 A レコードを切替 |
-| 復旧判定 (`FAILBACK_STABLE_SEC`) | `FAILOVER` 中に `600` 秒 (10 分) 継続してハートビートを受信したら，GCE VM を停止 (STONITH) した後に本番 A レコードを SBC の IP へ復元して `NORMAL` へ復帰 |
+| Worker 監視周期 | Cron トリガー `* * * * *` (1 分間隔) で死活状態と復旧条件を評価 |
+| 障害判定 (`FAILOVER_AFTER_SEC`) | `180` 秒 (3 分) ハートビート途絶で `FAILOVER` へ移行し，GCE VM を起動して本番 A レコードを切替 |
+| 復旧判定 (`FAILBACK_STABLE_SEC`) | `FAILOVER` 中に `300` 秒 (5 分) 継続してハートビートを受信したら，GCE VM を停止 (STONITH) した後に本番 A レコードを SBC の IP へ復元して `NORMAL` へ復帰 |
 | 自動実行スイッチ (`AUTO_ENABLED`) | 既定は `"false"` (ドライラン評価のみ)．[workers/gcp-failover/wrangler.toml](../../workers/gcp-failover/wrangler.toml) で `"true"` へ変更した場合は `workers/gcp-failover/` 配下で `wrangler deploy` を実行して反映 |
 | 一時停止の自動解除 (`MAX_PAUSE_SEC`) | `paused: true` 設定から `3600` 秒 (60 分) 経過すると自動解除 (`paused: false`) |
 | Worker DDNS | `POST /torii-chan/ping` 受信時に `CF-Connecting-IP` の IPv4 変化を検知すると，`torii-chan-sbc.t3u.uk` を常時更新し，`mode` が `NORMAL` の場合のみ本番ドメイン (`torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk`) も更新 (IP 未変化かつ同期済み時は Cloudflare DNS API を呼ばず，一時的な DNS API エラー時は `sbcSyncedIp` / `prodSyncedIp` の差分により次回 ping で自動再試行) |

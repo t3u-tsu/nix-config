@@ -4,7 +4,7 @@ compatibility_date = "2026-01-01"
 routes = [{ pattern = "099102.xyz", custom_domain = true }]
 
 [triggers]
-crons = ["*/2 * * * *"]
+crons = ["* * * * *"]
 
 [[durable_objects.bindings]]
 name = "FAILOVER_DO"
@@ -24,7 +24,7 @@ GCP_INSTANCE = "torii-chan-gcp"
 CF_ZONE_NAME = "t3u.uk"
 SBC_DNS_HOST = "torii-chan-sbc.t3u.uk"
 PROD_DOMAINS = "torii-chan.t3u.uk,mc.t3u.uk,*.mc.t3u.uk"
-FAILOVER_AFTER_SEC = "360"
-FAILBACK_STABLE_SEC = "600"
+FAILOVER_AFTER_SEC = "180"
+FAILBACK_STABLE_SEC = "300"
 MAX_PAUSE_SEC = "3600"
 AUTO_ENABLED = "true"

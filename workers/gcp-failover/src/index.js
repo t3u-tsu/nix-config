@@ -656,7 +656,7 @@ async function parseOptionalPingMetrics(request, now) {
 async function handleHealth(env) {
   const state = await getFailoverStub(env).getState();
   const pingAgeSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
-  const failoverAfterSec = Number(env.FAILOVER_AFTER_SEC || 360);
+  const failoverAfterSec = Number(env.FAILOVER_AFTER_SEC || 180);
   const healthy =
     state.transition === null &&
     state.mode === "NORMAL" &&
