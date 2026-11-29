@@ -1,6 +1,6 @@
 #!/usr/bin/env ysh
 #
-# Shared Cloudflare failover Worker client and non-interactive token loader.
+# Shared Cloudflare failover Worker client and token loader.
 #
 # Sourced, never executed:
 #   source $_this_dir/lib/worker.ysh
@@ -29,7 +29,7 @@ if source-guard worker.ysh {
     return ('')
   }
 
-  func worker_try_token(repo_root) {
+  func worker_try_token(repo_root; allow_unlock=true) {
     var env_token = get(ENV, 'HEARTBEAT_TOKEN', '').trim()
     if (env_token !== '') { return (env_token) }
 
@@ -40,8 +40,20 @@ if source-guard worker.ysh {
     }
 
     var bw_session = get(ENV, 'BW_SESSION', '').trim()
-    if (bw_session === '' and file_exists(agent_path) and command_exists('perl')) {
+    var has_agent = (file_exists(agent_path) and command_exists('perl'))
+    if (bw_session === '' and has_agent) {
       try { setvar bw_session = $(perl $agent_path get 2>/dev/null).trim() }
+    }
+    var unlock_path = $"${repo_root}/scripts/secrets/unlock.ysh"
+    if (bw_session === '' and allow_unlock and has_agent and file_exists(unlock_path)) {
+      try { test -t 0 }
+      if (_error.code === 0) {
+        # Discard stdout so unlock.ysh never emits a raw BW_SESSION when stdout is piped.
+        try { ysh $unlock_path >/dev/null }
+        if (_error.code === 0) {
+          try { setvar bw_session = $(perl $agent_path get 2>/dev/null).trim() }
+        }
+      }
     }
     if (bw_session === '') { return ('') }
 

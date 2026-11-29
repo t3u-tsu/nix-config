@@ -118,7 +118,7 @@ proc cmd_status(; instance, zone, sbc_host) {
 proc sync_worker_mode(; mode) {
   var token = worker_try_token(REPO_ROOT)
   if (token === '') {
-    echo $"WARNING: Worker mode sync skipped (HEARTBEAT_TOKEN unset and Bitwarden locked)" >&2
+    echo 'WARNING: Worker mode sync skipped (HEARTBEAT_TOKEN is unset and Bitwarden could not be unlocked)' >&2
     return
   }
   if (worker_post_mode(token, {'mode': mode})) {
@@ -136,7 +136,7 @@ func fmt_val(v) {
 proc cmd_auto(; action) {
   var token = worker_try_token(REPO_ROOT)
   if (token === '') {
-    die "HEARTBEAT_TOKEN unset and Bitwarden locked; run 'just secret unlock'"
+    die 'HEARTBEAT_TOKEN is unset and Bitwarden could not be unlocked'
   }
   case (action) {
     ('status') {
