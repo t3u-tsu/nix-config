@@ -140,25 +140,23 @@ proc cmd_auto(; action) {
   if (token === '') {
     die 'ADMIN_TOKEN is unset and Bitwarden could not be unlocked'
   }
-  case (action) {
-    ('status') {
-      var st = worker_get_status(token)
-      if (st === null) { die $"failed to fetch Worker status from $[worker_url()]" }
-      worker_print_status (st)
+  if (action === 'status') {
+    var st = worker_get_status(token)
+    if (st === null) { die $"failed to fetch Worker status from $[worker_url()]" }
+    worker_print_status (st)
+  } elif (action === 'on' or action === 'resume') {
+    if (not worker_set_auto(token, true)) {
+      die 'failed to enable Worker auto-failover'
     }
-    ('on' | 'resume') {
-      if (not worker_set_auto(token, true)) {
-        die 'failed to enable Worker auto-failover'
-      }
-      echo 'Worker auto-failover enabled'
+    echo 'Worker auto-failover enabled'
+  } elif (action === 'off' or action === 'pause') {
+    if (not worker_set_auto(token, false)) {
+      die 'failed to disable Worker auto-failover'
     }
-    ('off' | 'pause') {
-      if (not worker_set_auto(token, false)) {
-        die 'failed to disable Worker auto-failover'
-      }
-      echo 'Worker auto-failover disabled'
-    }
-    (else) { usage (to_stderr=true); exit 2 }
+    echo 'Worker auto-failover disabled'
+  } else {
+    usage (to_stderr=true)
+    exit 2
   }
 }
 
