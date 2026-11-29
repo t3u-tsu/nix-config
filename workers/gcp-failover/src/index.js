@@ -352,7 +352,7 @@ function formatServices(services) {
   if (!services) return "n/a";
   return Object.entries(services)
     .map(([name, status]) => `${name}: ${status}`)
-    .join("\n");
+    .join(" / ");
 }
 
 // --- GCP Client ---
@@ -643,13 +643,23 @@ async function handleHealth(env) {
   const state = await getFailoverStub(env).getState();
   const pingAgeSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
   const failoverAfterSec = Number(env.FAILOVER_AFTER_SEC || 360);
-  const ok = state.mode === "NORMAL" && state.lastPingMs !== null && pingAgeSec < failoverAfterSec;
-  const activeNode = state.mode === "FAILOVER" ? "gcp" : "sbc";
-  const uptimeSec = state.mode === "NORMAL" ? (state.metrics?.uptimeSec ?? null) : null;
-  return jsonResponse(
-    { ok, activeNode, mode: state.mode, paused: Boolean(state.paused), pingAgeSec, uptimeSec },
-    ok ? 200 : 503,
-  );
+  const healthy = state.mode === "NORMAL" && state.lastPingMs !== null && pingAgeSec < failoverAfterSec;
+  const status = state.mode === "FAILOVER" ? "failover" : healthy ? "healthy" : "degraded";
+  const activeHost = state.mode === "FAILOVER" ? "gcp" : "sbc";
+  const uptime = state.mode === "NORMAL" && state.metrics?.uptimeSec != null
+    ? formatDuration(state.metrics.uptimeSec)
+    : null;
+  const body = {
+    status,
+    active_host: activeHost,
+    uptime,
+    last_heartbeat_ago: pingAgeSec !== null ? formatDuration(pingAgeSec) : null,
+    auto_failover_paused: Boolean(state.paused),
+  };
+  return new Response(`${JSON.stringify(body, null, 2)}\n`, {
+    status: healthy ? 200 : 503,
+    headers: { "Content-Type": "application/json" },
+  });
 }
 
 async function handlePing(request, env, ctx) {
@@ -782,7 +792,7 @@ async function buildStatusEmbed(env) {
   const state = await getFailoverStub(env).getState();
   const ageSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
 
-  let gceText = "unavailable";
+  let gceText = "取得失敗";
   try {
     const token = await getGcpAccessToken(env);
     const gce = await getGceInstance(env, token);
@@ -791,46 +801,26 @@ async function buildStatusEmbed(env) {
     console.error("Discord /torii status GCE query failed:", err);
   }
 
-  const autoStatus = state.paused
-    ? "paused"
-    : env.AUTO_ENABLED === "true"
-      ? "enabled"
-      : "disabled (dry-run)";
-
-  const fields = [
-    { name: "Mode", value: state.mode, inline: true },
-    { name: "Auto-Failover", value: autoStatus, inline: true },
-    { name: "Last Ping Age", value: ageSec !== null ? formatDuration(ageSec) : "never", inline: true },
-    { name: "GCE", value: gceText, inline: true },
-    { name: "SBC IP (synced)", value: state.sbcSyncedIp ?? state.sbcIp ?? "unknown", inline: true },
-  ];
-
-  if (state.metrics) {
-    const m = state.metrics;
-    const summary = [
-      m.cpuTempC !== null ? `Temp ${m.cpuTempC.toFixed(1)}°C` : null,
-      m.load !== null ? `Load ${formatLoad(m.load)}` : null,
-      m.memTotalMb !== null && m.memAvailMb !== null ? `RAM ${formatRam(m)}` : null,
-      m.diskUsedPct !== null ? `Disk ${m.diskUsedPct}%` : null,
-    ]
-      .filter(Boolean)
-      .join(" | ");
-    if (summary) {
-      fields.push({ name: "Latest Metrics", value: summary, inline: false });
-    }
-  }
+  const activeHost = state.mode === "FAILOVER" ? "GCP (代替)" : "SBC (通常)";
+  const autoText = state.paused ? "一時停止" : env.AUTO_ENABLED === "true" ? "有効" : "無効";
 
   return {
-    title: "torii-chan Status",
+    title: "torii-chan / status",
     color: state.mode === "NORMAL" ? COLOR_GREEN : COLOR_RED,
-    fields,
+    fields: [
+      { name: "稼働先", value: activeHost, inline: true },
+      { name: "自動切替", value: autoText, inline: true },
+      { name: "最終応答", value: ageSec !== null ? `${formatDuration(ageSec)} 前` : "未受信", inline: true },
+      { name: "GCE", value: gceText, inline: true },
+      { name: "SBC IP", value: state.sbcSyncedIp ?? state.sbcIp ?? "不明", inline: true },
+    ],
     timestamp: new Date().toISOString(),
   };
 }
 
 async function buildSysEmbed(env) {
   let metrics = null;
-  let source = "Last Ping Snapshot";
+  let source = "スナップショット";
 
   if (env.AGENT_URL && env.AGENT_TOKEN) {
     try {
@@ -841,7 +831,7 @@ async function buildSysEmbed(env) {
       });
       if (res.ok) {
         metrics = sanitizeMetrics(await res.json(), Date.now());
-        if (metrics) source = "Live";
+        if (metrics) source = "ライブ";
       }
     } catch (err) {
       console.error("Live agent /sys fetch failed, falling back to snapshot:", err);
@@ -855,54 +845,48 @@ async function buildSysEmbed(env) {
 
   if (!metrics) {
     return {
-      title: "torii-chan System Metrics",
-      description: "No metrics available yet (live agent unreachable and no heartbeat snapshot recorded).",
+      title: "torii-chan / sys",
+      description: "メトリクス未取得",
       color: COLOR_AMBER,
-      timestamp: new Date().toISOString(),
     };
   }
 
   return {
-    title: `torii-chan System Metrics (${source})`,
-    color: source === "Live" ? COLOR_GREEN : COLOR_BLUE,
+    title: `torii-chan / sys (${metrics.host ?? "sbc"})`,
+    color: source === "ライブ" ? COLOR_GREEN : COLOR_BLUE,
     fields: [
-      { name: "Host", value: metrics.host ?? "unknown", inline: true },
-      { name: "Uptime", value: formatDuration(metrics.uptimeSec), inline: true },
+      { name: "稼働時間", value: formatDuration(metrics.uptimeSec), inline: true },
       {
-        name: "CPU Temp",
+        name: "CPU 温度",
         value: metrics.cpuTempC !== null ? `${metrics.cpuTempC.toFixed(1)} °C` : "n/a",
         inline: true,
       },
-      { name: "Load Avg", value: formatLoad(metrics.load), inline: true },
-      { name: "RAM", value: formatRam(metrics), inline: true },
+      { name: "負荷", value: formatLoad(metrics.load), inline: true },
+      { name: "メモリ", value: formatRam(metrics), inline: true },
       {
-        name: "Disk",
+        name: "ディスク",
         value: metrics.diskUsedPct !== null ? `${metrics.diskUsedPct}%` : "n/a",
         inline: true,
       },
-      { name: "Services", value: formatServices(metrics.services), inline: false },
+      { name: "サービス", value: formatServices(metrics.services), inline: false },
     ],
-    footer: { text: `Reported at ${metrics.reportedAtIso}` },
-    timestamp: new Date().toISOString(),
+    footer: { text: source },
+    timestamp: metrics.reportedAtIso ?? new Date().toISOString(),
   };
 }
 
 async function buildFailoverEmbed(env, dryRun) {
   const result = await evaluateFailover(env, { dryRun });
-  const fields = [
-    { name: "Action", value: String(result.action), inline: true },
-    { name: "Dry Run", value: String(dryRun), inline: true },
-  ];
-  if (result.reason) fields.push({ name: "Reason", value: String(result.reason), inline: true });
-  if (result.mode) fields.push({ name: "Mode", value: String(result.mode), inline: true });
+  const fields = [{ name: "結果", value: String(result.action), inline: true }];
+  if (result.reason) fields.push({ name: "理由", value: String(result.reason), inline: true });
   if (result.gceIp) fields.push({ name: "GCE IP", value: result.gceIp, inline: true });
   if (result.sbcIp) fields.push({ name: "SBC IP", value: result.sbcIp, inline: true });
-  if (result.gceStatus) fields.push({ name: "GCE Status", value: result.gceStatus, inline: true });
+  if (result.gceStatus) fields.push({ name: "GCE", value: result.gceStatus, inline: true });
   if (result.pingAgeSec !== undefined) {
-    fields.push({ name: "Last Ping Age", value: formatDuration(result.pingAgeSec), inline: true });
+    fields.push({ name: "最終応答", value: `${formatDuration(result.pingAgeSec)} 前`, inline: true });
   }
   if (result.stableSec !== undefined) {
-    fields.push({ name: "Stable Window", value: formatDuration(result.stableSec), inline: true });
+    fields.push({ name: "安定継続", value: formatDuration(result.stableSec), inline: true });
   }
 
   const color =
@@ -913,7 +897,7 @@ async function buildFailoverEmbed(env, dryRun) {
         : COLOR_BLUE;
 
   return {
-    title: dryRun ? "Failover Evaluation (Dry Run)" : "Failover Evaluation",
+    title: dryRun ? "torii-chan / failover (dry-run)" : "torii-chan / failover",
     color,
     fields,
     timestamp: new Date().toISOString(),
@@ -922,49 +906,25 @@ async function buildFailoverEmbed(env, dryRun) {
 
 function buildHelpEmbed() {
   return {
-    title: "/torii コマンド一覧",
-    description: "torii-chan フェイルオーバー制御・監視コマンドの使い方です．",
+    title: "torii-chan / help",
+    description: [
+      "`/torii status` — 稼働先・GCE・最終応答",
+      "`/torii sys` — CPU 温度・負荷・メモリ・ディスク・サービス",
+      "`/torii pause` — 自動切替を一時停止 (要確認)",
+      "`/torii resume` — 自動切替を再開 (要確認)",
+      "`/torii failover [dry_run]` — 切替評価 (既定 dry_run=true / false は要確認)",
+      "`/torii help` — この一覧",
+    ].join("\n"),
     color: COLOR_BLUE,
-    fields: [
-      { name: "/torii help", value: "このヘルプを表示します．", inline: false },
-      {
-        name: "/torii status",
-        value: "フェイルオーバーモード，GCE 状態，最終ハートビート，最新メトリクス概要を表示します．",
-        inline: false,
-      },
-      {
-        name: "/torii sys",
-        value: "SBC のシステムメトリクス (ライブまたはキャッシュ済みスナップショット)を表示します．",
-        inline: false,
-      },
-      {
-        name: "/torii pause",
-        value: "自動フェイルオーバー・フェイルバックを一時停止します (ボタン確認あり)．",
-        inline: false,
-      },
-      {
-        name: "/torii resume",
-        value: "一時停止中の自動フェイルオーバー・フェイルバックを再開します (ボタン確認あり)．",
-        inline: false,
-      },
-      {
-        name: "/torii failover [dry_run]",
-        value:
-          "フェイルオーバー／フェイルバック評価を即時実行します．`dry_run` はデフォルト `true` (読み取り専用で即時実行)，`false` 指定時はボタン確認後に実行します．",
-        inline: false,
-      },
-    ],
-    timestamp: new Date().toISOString(),
   };
 }
 
 function buildConfirmResponse(action) {
   const epochSec = Math.floor(Date.now() / 1000);
   const prompts = {
-    pause: "自動フェイルオーバー・フェイルバックを一時停止しますか？",
-    resume: "自動フェイルオーバー・フェイルバックを再開しますか？",
-    failover:
-      "フェイルオーバー／フェイルバック評価を本番実行 (`dry_run: false`) しますか？ GCE インスタンスや DNS レコードが変更される場合があります．",
+    pause: "自動切替を一時停止しますか？",
+    resume: "自動切替を再開しますか？",
+    failover: "切替評価を本番実行 (`dry_run: false`) しますか？",
   };
   return jsonResponse({
     type: 4,
@@ -1005,7 +965,7 @@ async function handleDiscordComponent(interaction, env, ctx) {
     return jsonResponse({
       type: 7,
       data: {
-        content: "確認の有効期限が切れました．再度コマンドを実行してください．",
+        content: "確認の有効期限が切れました．",
         embeds: [],
         components: [],
       },
@@ -1016,7 +976,7 @@ async function handleDiscordComponent(interaction, env, ctx) {
     return jsonResponse({
       type: 7,
       data: {
-        content: "操作をキャンセルしました．",
+        content: "キャンセルしました．",
         embeds: [],
         components: [],
       },
@@ -1036,8 +996,8 @@ async function handleDiscordComponent(interaction, env, ctx) {
         content: "",
         embeds: [
           {
-            title: "Auto-Failover Paused",
-            description: `Automatic failover/failback is paused (auto-resumes after ${formatDuration(Number(env.MAX_PAUSE_SEC || 3600))}).`,
+            title: "torii-chan / pause",
+            description: `自動切替を一時停止しました (${formatDuration(Number(env.MAX_PAUSE_SEC || 3600))} 後に自動再開)．`,
             color: COLOR_AMBER,
             timestamp: new Date().toISOString(),
           },
@@ -1055,8 +1015,8 @@ async function handleDiscordComponent(interaction, env, ctx) {
         content: "",
         embeds: [
           {
-            title: "Auto-Failover Resumed",
-            description: "Automatic failover/failback is active.",
+            title: "torii-chan / resume",
+            description: "自動切替を再開しました．",
             color: COLOR_GREEN,
             timestamp: new Date().toISOString(),
           },
@@ -1082,8 +1042,8 @@ async function handleDiscordComponent(interaction, env, ctx) {
           content: "",
           embeds: [
             {
-              title: "Command Failed: /torii failover",
-              description: "An internal error occurred while executing the command.",
+              title: "torii-chan / failover",
+              description: "実行中にエラーが発生しました．",
               color: COLOR_RED,
               timestamp: new Date().toISOString(),
             },
