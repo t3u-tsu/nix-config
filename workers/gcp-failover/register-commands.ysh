@@ -40,6 +40,11 @@ proc main {
       },
       {
         type: 1,
+        name: 'log',
+        description: 'Show recent failover, failback, and DDNS history',
+      },
+      {
+        type: 1,
         name: 'pause',
         description: 'Pause automatic failover and failback (confirmation required)',
       },

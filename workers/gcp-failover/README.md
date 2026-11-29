@@ -10,13 +10,26 @@ The Worker is bound to `099102.xyz` (canonical `/torii-chan/*` prefix) and tempo
 | :--- | :--- | :--- |
 | `GET /torii-chan/health` | None | UptimeFlare probe. Returns `200` when `mode === "NORMAL"` and the last heartbeat is within `FAILOVER_AFTER_SEC`, else `503`. Emits `{ ok, mode, paused, pingAgeSec }` only (no IPs or secrets). |
 | `POST /torii-chan/ping` | `HEARTBEAT_TOKEN` | Atomically records heartbeat timestamp, `CF-Connecting-IP`, and optional JSON metrics (max 8 KiB) in `FailoverState`. Syncs `SBC_DNS_HOST` and (in `NORMAL` mode) `PROD_DOMAINS`; leaves sync checkpoints unchanged on Cloudflare API error so the next 2-minute ping retries automatically. |
-| `GET /torii-chan/status` | `ADMIN_TOKEN` (fallback: `HEARTBEAT_TOKEN`) | Returns Durable Object state (`mode`, `paused`, `sbcSyncedIp`, `prodSyncedIp`, `metrics`, heartbeat metadata) and live GCE instance status/IP. |
+| `GET /torii-chan/status` | `ADMIN_TOKEN` (fallback: `HEARTBEAT_TOKEN`) | Returns Durable Object state (`mode`, `paused`, `sbcSyncedIp`, `prodSyncedIp`, `metrics`, `events`, heartbeat metadata) and live GCE instance status/IP. |
 | `POST /torii-chan/mode` | `ADMIN_TOKEN` (fallback: `HEARTBEAT_TOKEN`) | Updates `mode` (`"NORMAL"` / `"FAILOVER"`) and/or `paused` (`boolean`) for CLI sync and maintenance. |
 | `POST /torii-chan/trigger` | `ADMIN_TOKEN` (fallback: `HEARTBEAT_TOKEN`) | Runs failover/failback evaluation immediately (supports `?dry_run=1`). |
 | `POST /torii-chan/discord` | Discord Ed25519 signature | Handles Discord Interactions (`PING`, `/torii` slash subcommands, and confirmation button components) restricted to `DISCORD_ALLOWED_USER_IDS`. |
 | `POST /torii-chan/discord/sync` | `ADMIN_TOKEN` (fallback: `HEARTBEAT_TOKEN`) | Registers or updates the `/torii` slash command via the Discord API using `DISCORD_BOT_TOKEN`. Accepts `{ applicationId, guildId? }`. |
 
-A cron trigger (`*/2 * * * *`) runs failover evaluation automatically, respecting `AUTO_ENABLED` and `paused` (auto-clearing `paused` after `MAX_PAUSE_SEC` seconds).
+A cron trigger (`* * * * *`) runs failover evaluation automatically, respecting `AUTO_ENABLED` and `paused` (auto-clearing `paused` after `MAX_PAUSE_SEC` seconds).
+
+## Source Layout
+
+- `src/index.js`: Worker entrypoint (`fetch` router, `scheduled` cron handler), HTTP route handlers, and `FailoverState` re-export.
+- `src/state.js`: `FailoverState` Durable Object, `DEFAULT_STATE`, stub helper, and ping metrics sanitization.
+- `src/failover.js`: Failover/failback state machine (`performFailover`, `performFailback`, `evaluateFailover`).
+- `src/clients/gcp.js`: GCE OAuth JWT token exchange and instance control/polling.
+- `src/clients/cloudflare.js`: Cloudflare DNS API client and A-record updater.
+- `src/discord/index.js`: Ed25519 signature verification, `/torii` interaction router, and slash-command sync endpoint.
+- `src/discord/commands.js`: `/torii` command schema, confirmation prompts, and button component handlers.
+- `src/discord/embeds.js`: Discord embed builders and channel notification helper.
+- `src/lib/auth.js`: Constant-time Bearer token check and JSON response helper.
+- `src/lib/format.js`: IPv4 validation, duration/metric formatters, and `sleep`.
 
 ## Discord Bot (`/torii`)
 
@@ -25,6 +38,7 @@ Supported subcommands:
 - `/torii help`: Displays an ephemeral usage summary for all `/torii` subcommands.
 - `/torii status`: Failover mode, auto-failover state, GCE status/IP, last ping age, synced SBC IP, and latest metrics summary.
 - `/torii sys`: Fetches live system metrics from `${AGENT_URL}/sys` (`Authorization: Bearer ${AGENT_TOKEN}`, 2.5s timeout) when configured, falling back to the latest heartbeat metrics snapshot stored in `FailoverState`.
+- `/torii log`: Displays an ephemeral list of the 20 most recent failover, failback, DDNS, mode/pause, and error events stored in `FailoverState`.
 - `/torii pause` / `/torii resume`: Pauses or resumes automatic failover/failback (requires ephemeral button confirmation).
 - `/torii failover [dry_run]`: Runs `evaluateFailover` (`dry_run` defaults to `true` and runs immediately; pass `false` to require button confirmation before modifying GCE or DNS).
 

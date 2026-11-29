@@ -44,7 +44,7 @@ flowchart TD
     CF_DNS -->|"通常時 A レコード"| Torii
     CF_DNS -.->|"フェイルオーバー時 A レコード"| ToriiGCP
 
-    Torii -->|"IPv4 POST /torii-chan/ping (2 分間隔)"| CF_Worker
+    Torii -->|"IPv4 POST /torii-chan/ping (30 秒間隔)"| CF_Worker
     CF_Worker -.->|"DNS 更新 (DDNS / 切替)"| CF_DNS
     CF_Worker -.->|"障害時起動 / 復旧時停止 (STONITH)"| ToriiGCP
 
@@ -103,27 +103,27 @@ flowchart TD
 
 ## 4. ゲートウェイ・DDNS・フェイルオーバー
 
-物理 SBC (`torii-chan`) 上の `torii-chan-heartbeat.timer` ([nixos/services/gateway/heartbeat.nix](../../nixos/services/gateway/heartbeat.nix)) が 2 分間隔で `curl -4` による IPv4 限定の `POST /torii-chan/ping` を `099102.xyz` へ送信する．送信ペイロードには軽量な SBC システムメトリクスを同梱する．Cloudflare Worker (`torii-chan-failover`, [workers/gcp-failover/wrangler.toml](../../workers/gcp-failover/wrangler.toml)) は受信ヘッダ `CF-Connecting-IP` の IPv4 変化を検知すると，`torii-chan-sbc.t3u.uk` を常時更新し，`mode == "NORMAL"` の間は本番ドメイン (`torii-chan.t3u.uk, mc.t3u.uk, *.mc.t3u.uk`) も同時に更新する (`ddclient` は使用しない)．DNS 同期済みの IPv4 は Durable Objects (`FailoverState`, SQLite) に `sbcSyncedIp` および `prodSyncedIp` として記録し，Cloudflare DNS API の一時障害で更新に失敗した場合は次回 ping 受信時に自動で再試行する．
+物理 SBC (`torii-chan`) 上の `torii-chan-heartbeat.timer` ([nixos/services/gateway/heartbeat.nix](../../nixos/services/gateway/heartbeat.nix)) が 30 秒間隔で `curl -4` による IPv4 限定の `POST /torii-chan/ping` を `099102.xyz` へ送信する．送信ペイロードには軽量な SBC システムメトリクスを同梱する．Cloudflare Worker (`torii-chan-failover`, [workers/gcp-failover/wrangler.toml](../../workers/gcp-failover/wrangler.toml)) は受信ヘッダ `CF-Connecting-IP` の IPv4 変化を検知すると，`torii-chan-sbc.t3u.uk` を常時更新し，`mode == "NORMAL"` の間は本番ドメイン (`torii-chan.t3u.uk, mc.t3u.uk, *.mc.t3u.uk`) も同時に更新する (`ddclient` は使用しない)．DNS 同期済みの IPv4 は Durable Objects (`FailoverState`, SQLite) に `sbcSyncedIp` および `prodSyncedIp` として記録し，Cloudflare DNS API の一時障害で更新に失敗した場合は次回 ping 受信時に自動で再試行する．
 
-Worker の Cron (`*/2 * * * *`) は Durable Objects (`FailoverState`, SQLite) の最終受信時刻と状態を評価し，`AUTO_ENABLED = "true"` のとき自動切替を実行する (`AUTO_ENABLED = "false"` の間はドライランのみ)．外部監視 (UptimeFlare) 向けに `GET /torii-chan/health` (正常時 `200`，障害・フェイルオーバー時 `503`) を公開し，`POST /torii-chan/discord` で `torii-chan` Discord Bot のインタラクションを受け付ける．
+Worker の Cron (`* * * * *`) は Durable Objects (`FailoverState`, SQLite) の最終受信時刻と状態を評価し，`AUTO_ENABLED = "true"` のとき自動切替を実行する (`AUTO_ENABLED = "false"` の間はドライランのみ)．外部監視向けに `GET /torii-chan/health` (正常時 `200`，障害・フェイルオーバー時 `503`) を公開し，`POST /torii-chan/discord` で `torii-chan` Discord Bot のインタラクションを受け付ける．
 
 ```mermaid
 stateDiagram-v2
     [*] --> NORMAL
-    NORMAL --> NORMAL: POST /torii-chan/ping (2 分間隔) / IPv4 変化・未同期時に SBC・本番 DNS 更新
-    NORMAL --> FAILOVER: 無応答 >= 360 秒 (6 分) / GCP VM 起動後に本番 DNS を GCP へ切替
+    NORMAL --> NORMAL: POST /torii-chan/ping (30 秒間隔) / IPv4 変化・未同期時に SBC・本番 DNS 更新
+    NORMAL --> FAILOVER: 無応答 >= 180 秒 (3 分) / GCP VM 起動後に本番 DNS を GCP へ切替
     FAILOVER --> FAILOVER: 復旧待ち / SBC の ping 到達で torii-chan-sbc.t3u.uk のみ更新
-    FAILOVER --> NORMAL: 安定到達 >= 600 秒 (10 分) / STONITH (GCP VM 停止確認後に本番 DNS を SBC へ復元)
+    FAILOVER --> NORMAL: 安定到達 >= 300 秒 (5 分) / STONITH (GCP VM 停止確認後に本番 DNS を SBC へ復元)
 ```
 
 各パラメータと手動操作の同期仕様は次のとおりである．
 
 | 機構・パラメータ | 設定値 / 挙動 | 定義元 |
 | :--- | :--- | :--- |
-| ハートビート送信 | `torii-chan-heartbeat.timer` が 2 分間隔で軽量な SBC システムメトリクスを同梱した `POST https://099102.xyz/torii-chan/ping` を送信 | [nixos/services/gateway/heartbeat.nix](../../nixos/services/gateway/heartbeat.nix) |
+| ハートビート送信 | `torii-chan-heartbeat.timer` が 30 秒間隔で軽量な SBC システムメトリクスを同梱した `POST https://099102.xyz/torii-chan/ping` を送信 | [nixos/services/gateway/heartbeat.nix](../../nixos/services/gateway/heartbeat.nix) |
 | 状態永続化・DDNS 再試行 | Durable Objects (`FailoverState`, SQLite) に状態と同期済み IP (`sbcSyncedIp`, `prodSyncedIp`) を保存し，一時的な DNS API エラー時は次回 ping で自動再試行 | [workers/gcp-failover/wrangler.toml](../../workers/gcp-failover/wrangler.toml) |
-| 障害判定 (`FAILOVER_AFTER_SEC`) | 最終 ping から 360 秒 (6 分) 以上経過で `torii-chan-gcp` (`asia-northeast2-a`) を起動し，本番 A レコードを切替 | [workers/gcp-failover/wrangler.toml](../../workers/gcp-failover/wrangler.toml) |
-| 復旧判定 (`FAILBACK_STABLE_SEC`) | `FAILOVER` 中に ping が到達し始めてから 600 秒 (10 分) 継続して安定到達したら，先に GCP VM を `TERMINATED` まで停止 (STONITH) し，その後本番 A レコードを SBC IPv4 へ復元 | [workers/gcp-failover/wrangler.toml](../../workers/gcp-failover/wrangler.toml) |
+| 障害判定 (`FAILOVER_AFTER_SEC`) | 最終 ping から 180 秒 (3 分) 以上経過で `torii-chan-gcp` (`asia-northeast2-a`) を起動し，本番 A レコードを切替 | [workers/gcp-failover/wrangler.toml](../../workers/gcp-failover/wrangler.toml) |
+| 復旧判定 (`FAILBACK_STABLE_SEC`) | `FAILOVER` 中に ping が到達し始めてから 300 秒 (5 分) 継続して安定到達したら，先に GCP VM を `TERMINATED` まで停止 (STONITH) し，その後本番 A レコードを SBC IPv4 へ復元 | [workers/gcp-failover/wrangler.toml](../../workers/gcp-failover/wrangler.toml) |
 | 手動操作と一時停止 (`MAX_PAUSE_SEC`) | `just gcp up` / `just gcp down` は DNS 更新後に Worker の `mode` を同期する．`just gcp deploy-image` は作業前に `paused: true` を設定し完了時に解除する (`paused` は 3600 秒経過で自動解除) | [workers/gcp-failover/src/index.js](../../workers/gcp-failover/src/index.js) |
 | 外部監視・Discord Bot | `GET /torii-chan/health` (UptimeFlare 向け `200` / `503`) および `POST /torii-chan/discord` (`torii-chan` Discord Bot) を提供 | [workers/gcp-failover/src/index.js](../../workers/gcp-failover/src/index.js) |
 

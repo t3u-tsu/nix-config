@@ -1,0 +1,230 @@
+import { getGcpAccessToken, getGceInstance } from "../clients/gcp.js";
+import { evaluateFailover } from "../failover.js";
+import { formatDuration, formatLoad, formatRam, formatServices } from "../lib/format.js";
+import { getFailoverStub, sanitizeMetrics } from "../state.js";
+
+const DISCORD_API_BASE = "https://discord.com/api/v10";
+const AGENT_TIMEOUT_MS = 2500;
+
+export const COLOR_GREEN = 0x2ecc71;
+export const COLOR_BLUE = 0x3498db;
+export const COLOR_AMBER = 0xf39c12;
+export const COLOR_RED = 0xe74c3c;
+
+const GCE_STATUS_LABELS = {
+  TERMINATED: "Stopped",
+  RUNNING: "Running",
+  PROVISIONING: "Starting",
+  STAGING: "Starting",
+  STOPPING: "Stopping",
+};
+
+export async function notifyDiscord(env, { title, description, color = COLOR_BLUE, fields = [] }) {
+  if (!env.DISCORD_BOT_TOKEN || !env.DISCORD_NOTIFY_CHANNEL_ID) return;
+  try {
+    const res = await fetch(`${DISCORD_API_BASE}/channels/${env.DISCORD_NOTIFY_CHANNEL_ID}/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        embeds: [{ title, description, color, fields, timestamp: new Date().toISOString() }],
+      }),
+    });
+    if (!res.ok) {
+      console.error(`Discord notification failed (${res.status}): ${await res.text()}`);
+    }
+  } catch (err) {
+    console.error("Discord notification error:", err);
+  }
+}
+
+export async function buildStatusEmbed(env) {
+  const state = await getFailoverStub(env).getState();
+  const ageSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
+  const failoverAfterSec = Number(env.FAILOVER_AFTER_SEC || 180);
+
+  let gcpStatus = "Unavailable";
+  let gcpIp = "—";
+  try {
+    const token = await getGcpAccessToken(env);
+    const gce = await getGceInstance(env, token);
+    gcpStatus = GCE_STATUS_LABELS[gce.status] ?? gce.status;
+    gcpIp = gce.externalIp ?? "—";
+  } catch (err) {
+    console.error("Discord /torii status GCE query failed:", err);
+  }
+
+  const activeHost =
+    state.transition === "failing_over"
+      ? "SBC -> GCP"
+      : state.transition === "failing_back"
+        ? "GCP -> SBC"
+        : state.mode === "FAILOVER"
+          ? "GCP"
+          : "SBC";
+  const autoText = state.paused ? "Paused" : env.AUTO_ENABLED === "true" ? "Enabled" : "Disabled";
+  const sbcStatus = state.lastPingMs === null ? "Unknown" : ageSec < failoverAfterSec ? "Online" : "Offline";
+  const sbcIp = state.sbcSyncedIp ?? state.sbcIp ?? "—";
+  const color = state.transition ? COLOR_AMBER : state.mode === "NORMAL" ? COLOR_GREEN : COLOR_RED;
+
+  return {
+    title: "Status",
+    fields: [
+      { name: "Active", value: activeHost, inline: true },
+      { name: "Auto-Failover", value: autoText, inline: true },
+      { name: "Last Ping", value: ageSec !== null ? `${formatDuration(ageSec)} ago` : "Never", inline: true },
+      { name: "SBC", value: `${sbcStatus} · ${sbcIp}`, inline: true },
+      { name: "GCP", value: `${gcpStatus} · ${gcpIp}`, inline: true },
+    ],
+    color,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+export async function buildSysEmbed(env) {
+  let metrics = null;
+  let source = "Snapshot";
+
+  if (env.AGENT_URL && env.AGENT_TOKEN) {
+    try {
+      const baseUrl = env.AGENT_URL.replace(/\/+$/, "");
+      const res = await fetch(`${baseUrl}/sys`, {
+        headers: { Authorization: `Bearer ${env.AGENT_TOKEN}` },
+        signal: AbortSignal.timeout(AGENT_TIMEOUT_MS),
+      });
+      if (res.ok) {
+        metrics = sanitizeMetrics(await res.json(), Date.now());
+        if (metrics) source = "Live";
+      }
+    } catch (err) {
+      console.error("Live agent /sys fetch failed, falling back to snapshot:", err);
+    }
+  }
+
+  if (!metrics) {
+    const state = await getFailoverStub(env).getState();
+    metrics = state.metrics;
+  }
+
+  if (!metrics) {
+    return {
+      title: "System",
+      description: "No metrics available.",
+      color: COLOR_AMBER,
+    };
+  }
+
+  return {
+    title: "System",
+    fields: [
+      { name: "Host", value: (metrics.host ?? "sbc").toUpperCase(), inline: true },
+      { name: "Uptime", value: formatDuration(metrics.uptimeSec), inline: true },
+      {
+        name: "CPU Temp",
+        value: metrics.cpuTempC !== null ? `${metrics.cpuTempC.toFixed(1)} °C` : "n/a",
+        inline: true,
+      },
+      { name: "Memory", value: formatRam(metrics), inline: true },
+      {
+        name: "Disk",
+        value: metrics.diskUsedPct !== null ? `${metrics.diskUsedPct}%` : "n/a",
+        inline: true,
+      },
+      { name: "Load Avg", value: formatLoad(metrics.load), inline: false },
+      { name: "Services", value: formatServices(metrics.services), inline: false },
+    ],
+    color: source === "Live" ? COLOR_GREEN : COLOR_BLUE,
+    footer: { text: source },
+    timestamp: metrics.reportedAtIso ?? new Date().toISOString(),
+  };
+}
+
+export async function buildFailoverEmbed(env, dryRun) {
+  const result = await evaluateFailover(env, { dryRun });
+  const reasonMap = {
+    healthy: "Healthy",
+    paused: "Auto-failover paused",
+    no_ping_received: "No heartbeat received",
+    sbc_still_down: "SBC still unreachable",
+    awaiting_stable_recovery: "Awaiting stable SBC recovery",
+    missing_sbc_ip: "SBC IP unknown",
+    invalid_sbc_ipv4: "Invalid SBC IPv4",
+  };
+
+  let summaryText;
+  if (result.action === "failover") {
+    summaryText = dryRun
+      ? `Would fail over: SBC -> GCP · last ping ${formatDuration(result.pingAgeSec)} ago`
+      : `Failed over: SBC -> GCP · \`${result.gceIp}\``;
+  } else if (result.action === "failback") {
+    summaryText = dryRun
+      ? `Would fail back: GCP -> SBC · stable for ${formatDuration(result.stableSec)}`
+      : `Failed back: GCP -> SBC · \`${result.sbcIp}\``;
+  } else if (result.action === "failover_pending" || result.action === "failback_pending") {
+    summaryText = `In progress · GCP \`${result.gceStatus}\``;
+  } else {
+    const reasonText = reasonMap[result.reason] ?? String(result.reason ?? "None");
+    const extra = result.pingAgeSec !== undefined ? ` · last ping ${formatDuration(result.pingAgeSec)} ago` : "";
+    summaryText = `No action · ${reasonText}${extra}`;
+  }
+
+  const color =
+    result.action === "failover"
+      ? COLOR_RED
+      : result.action === "failback"
+        ? COLOR_GREEN
+        : COLOR_BLUE;
+
+  return {
+    title: dryRun ? "Failover Preview" : "Failover",
+    fields: [{ name: "Result", value: summaryText, inline: false }],
+    color,
+    timestamp: new Date().toISOString(),
+  };
+}
+
+export async function buildLogEmbed(env) {
+  const state = await getFailoverStub(env).getState();
+  const events = Array.isArray(state.events) ? state.events : [];
+  if (events.length === 0) {
+    return {
+      title: "History",
+      description: "No events recorded.",
+      color: COLOR_BLUE,
+    };
+  }
+
+  const lines = [];
+  let totalLen = 0;
+  for (const e of events) {
+    const line = `<t:${e.ts}:d> <t:${e.ts}:T> \`${e.type}\` ${e.detail}`;
+    const sep = lines.length > 0 ? 1 : 0;
+    if (totalLen + sep + line.length > 3800) break;
+    lines.push(line);
+    totalLen += sep + line.length;
+  }
+
+  return {
+    title: "History",
+    description: lines.join("\n"),
+    color: COLOR_BLUE,
+  };
+}
+
+export function buildHelpEmbed() {
+  return {
+    title: "Commands",
+    description: [
+      "`/torii status` — Active host, SBC/GCP status, and last ping",
+      "`/torii sys` — CPU temp, load, memory, disk, and services",
+      "`/torii log` — Recent failover, DDNS, and error history · last 20",
+      "`/torii pause` — Pause automatic failover · confirmation required",
+      "`/torii resume` — Resume automatic failover · confirmation required",
+      "`/torii failover [dry_run]` — Evaluate failover · default dry_run=true, false requires confirmation",
+      "`/torii help` — Show this list",
+    ].join("\n"),
+    color: COLOR_BLUE,
+  };
+}
