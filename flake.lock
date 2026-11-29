@@ -401,10 +401,10 @@
       },
       "locked": {
         "lastModified": 1795916870,
-        "narHash": "sha256-mWZiDbMuL/3P8ya9jtmH6IIKOTu/NY7RNw7d6PZA4Mo=",
+        "narHash": "sha256-lHPYs/7ANTAHKBesoObcKmfcu3u0Izn0NAFI9ig+dcU=",
         "owner": "t3u-tsu",
         "repo": "minecraft-discord-bridge",
-        "rev": "84ca136cf4502c38bac3741655915b6d14914799",
+        "rev": "4223dee23e6447f4af8630d8f8d1f255baf78d4b",
         "type": "github"
       },
       "original": {
