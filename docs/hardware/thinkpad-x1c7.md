@@ -240,7 +240,7 @@ libinput list-devices | grep -A4 -E "TrackPoint|Touchpad"
 
 NixOS の既定スタックでは `pam_fprintd` (order 11400) が `pam_unix` (11700) より先に評価されるため，指を置かない場合にパスワード入力が最大 30 秒間ブロックされる．本ホストではサービスごとに評価順序とオプションを個別に最適化している ([hosts/x1c7/default.nix](../../hosts/x1c7/default.nix), [greetd.nix](../../nixos/services/desktop/greetd.nix))．
 
-- `sudo` / `polkit-1`: 既定の評価順序 (`pam_fprintd` 11400 → `pam_unix` 11700) を維持したまま `max-tries = 3`, `timeout = 5` に短縮する．5 秒のタイムアウトまたは 3 回の照合失敗で直ちにパスワード入力へフォールバックする．単一 PAM スタックの逐次性に関する詳細は[並行待ち受け調査](../research/parallel-auth-architecture.md) を参照する．
+- `sudo` / `polkit-1`: 既定の評価順序 (`pam_fprintd` 11400 → `pam_unix` 11700) を維持したまま `max-tries = 3`, `timeout = 5` に短縮する．5 秒のタイムアウトまたは 3 回の照合失敗で直ちにパスワード入力へフォールバックする．
 - `greetd`: `pam_fprintd` の評価順を `pam_unix` の直後 (`unix.order + 10`) に配置し，空または不一致のパスワード送信時に指紋認証へ移行する．グリーター側は `auth.allow_empty_password = true` を前提とする．キーリング解錠は [oo7.nix](../../nixos/services/desktop/oo7.nix) の `oo7-daemon` が `systemd-creds` (TPM2) で行うため，PAM による `PAM_AUTHTOK` 連携は不要である．
 - `login`: Noctalia のロック画面は D-Bus 経由で `net.reactivated.Fprint` を直接利用し，成功時は PAM を介さず解錠するため，ロック画面が使用する `login` サービスからは `fprintd` を除外してパスワード入力時の重複要求を防止している (TTY コンソールログインでも指紋は無効化される)．
 
@@ -254,7 +254,7 @@ Noctalia シェルの `shell.polkit_agent` は無効化している (`polkit_age
 
 ### 4.6 USB 電源管理とエラーログの扱い
 
-udev ルールは `ATTR{power/control}="on"` と `ATTR{power/persist}="0"` を明示し，TLP の `USB_DENYLIST = "06cb:00bd"` と併せて autosuspend を二重に防止している．persist を 0 に強制するのは，persist=1 を保持した既存セッションが復帰後もその値を維持する経路を塞ぐためである．libfprint (`fp-device.c` / `fp-context.c` / `fpi-device.c`) は resume 時の reset / replug を unplug として扱い，デバイスを再生成するため，persist を 1 に固定すると古い USB ハンドルが残る ([トリアージ記録 第 2.2 節](../research/fprintd-triage-notes.md))．
+udev ルールは `ATTR{power/control}="on"` と `ATTR{power/persist}="0"` を明示し，TLP の `USB_DENYLIST = "06cb:00bd"` と併せて autosuspend を二重に防止している．persist を 0 に強制するのは，persist=1 を保持した既存セッションが復帰後もその値を維持する経路を塞ぐためである．libfprint (`fp-device.c` / `fp-context.c` / `fpi-device.c`) は resume 時の reset / replug を unplug として扱い，デバイスを再生成するため，persist を 1 に固定すると古い USB ハンドルが残る．
 
 サスペンド直前に画面ロックが走ると，Noctalia がサスペンドをまたいで fprintd の Claim / VerifyStart を保持する．この状態で USB 1-9 が再列挙されると fprintd は `AlreadyInUse` や `No such device [-4]` を返して応答しなくなる．`systemd.services.fprintd-pre-sleep` は `sleep.target` の前に `fprintd.service` を停止するため，Claim / VerifyStart がサスペンドと USB 再列挙をまたがない．復帰後に Noctalia が発行する ClaimDevice は再試行と再取得を行うため，fprintd は D-Bus 経由で自動起動して新しいハンドルで Claim する．`AlreadyInUse` は Noctalia が再試行しないため，停止を先に済ませる構成とする．停止処理は `systemd.services.fprintd.serviceConfig.TimeoutStopSec = "5s"` で 5 秒に制限し，`ExecStartPre` の `udevadm settle --timeout=5` で復帰時の USB 再列挙完了を待ってから D-Bus activation のデバイス探索を始める ([hosts/x1c7/default.nix](../../hosts/x1c7/default.nix))．サスペンド復帰時には `xhci_hcd ... xHC error in resume, USBSTS 0x401` が記録されることがあるが，上記の再取得で実害はない．
 
@@ -379,5 +379,3 @@ BIOS の `Config -> Thunderbolt 3 -> Thunderbolt BIOS Assist Mode` は，Linux �
 - [Niri 入力設定](../../home/desktop/niri/config.kdl) — TrackPoint とタッチパッドの libinput 設定
 - [オーディオパッチ](../../hosts/x1c7/services/audio.nix) — ALSA UCM / PipeWire スピーカー消失対策パッチ
 - [デスクトップログイン設計](../../nixos/services/desktop/greetd.nix) — Noctalia Greeter および PAM 認証スタック設定
-- [並行待ち受けアーキテクチャ調査](../research/parallel-auth-architecture.md) — PAM 逐次性と並行待ち受けの設計調査
-- [fprintd トリアージ記録](../research/fprintd-triage-notes.md) — 指紋認証ドライバの動作検証とログ分析

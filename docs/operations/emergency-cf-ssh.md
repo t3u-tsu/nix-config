@@ -63,10 +63,12 @@ sequenceDiagram
 
 | ホスト名 | 接続ドメイン (FQDN) | マスターシークレット | 役割・配置拠点 |
 | :--- | :--- | :--- | :--- |
-| `torii-chan` | `torii-chan.099102.xyz` | [emergency_ssh_token.age](../../secrets/master/hosts/torii-chan/emergency_ssh_token.age) | エッジゲートウェイ / Lighthouse (拠点T) |
+| `torii-chan` (`torii-chan-gcp`) | `torii-chan.099102.xyz` | [emergency_ssh_token.age](../../secrets/master/hosts/torii-chan/emergency_ssh_token.age) | エッジゲートウェイ / Lighthouse (拠点T．GCP フェイルオーバー時は `torii-chan-gcp` が排他共有) |
 | `sando-kun` | `sando-kun.099102.xyz` | [emergency_ssh_token.age](../../secrets/master/hosts/sando-kun/emergency_ssh_token.age) | 汎用タワーサーバー (拠点A) |
 | `kagutsuchi-sama` | `kagutsuchi-sama.099102.xyz` | [emergency_ssh_token.age](../../secrets/master/hosts/kagutsuchi-sama/emergency_ssh_token.age) | 計算サーバー / バックアップ保管庫 (拠点A) |
 | `shosoin-tan` | `shosoin-tan.099102.xyz` | [emergency_ssh_token.age](../../secrets/master/hosts/shosoin-tan/emergency_ssh_token.age) | アプリケーションサーバー (拠点A) |
+
+GCP フェイルオーバー稼働中 ([GCP フェイルオーバー運用マニュアル](gcp-failover.md)) は，`torii-chan-gcp` が `torii-chan` と同一の Tunnel トークンを排他利用する．フェイルオーバー中は同じ `ssh torii-chan-cf` (または `https://torii-chan.099102.xyz`) で `torii-chan-gcp` へ接続できる．ただし両ノードは別個の SSH ホスト鍵を持つため，切替時は `known_hosts` の不一致警告が発生する (必要に応じて `ssh-keygen -R torii-chan.099102.xyz` で更新する)．
 
 ### 2.3 SSH クライアント設定 (`~/.ssh/config`)
 
@@ -118,7 +120,7 @@ my.services.emergencySsh.enable = true;
 
 ### Step 4: PC CLI からの接続
 
-接続元端末に `cloudflared` が必要となる (`nix develop` や `network-tools` 有効環境には同梱)．未導入環境では一時シェルで実行する．
+接続元端末には `cloudflared` が必要である (`nix develop` や `network-tools` 有効環境には同梱)．未導入環境では一時シェルで実行する．
 
 ```bash
 nix shell nixpkgs#cloudflared
@@ -220,6 +222,7 @@ sudo nixos-rebuild switch --rollback
 
 ## 関連ドキュメント
 - [目次 (設計・運用ドキュメント)](../README.md) — 全体ナビゲーション・目次
+- [GCP フェイルオーバー運用マニュアル](gcp-failover.md) — 待機 VM (`torii-chan-gcp`) の切替・切り戻しと Tunnel 排他共有
 - [シークレット & 鍵ライフサイクル管理](secret-management.md) — agenix-rekey, age, Bitwarden による鍵・暗号化管理方針
 - [ネットワークアーキテクチャ](../architecture/network-topology.md) — Nebula メッシュネットワーク，IP 体系，DNS 設計
 - [ネットワーク障害トラブルシューティング](../troubleshooting/network-recovery.md) — Nebula メッシュ不通，物理 LAN SSH 遮断，NAT loopback 回避

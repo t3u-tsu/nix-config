@@ -6,7 +6,7 @@
 
 ### 1. [アーキテクチャ設計](architecture/)
 - [architecture/overview.md](architecture/overview.md) — リポジトリの層構成とモジュール評価フロー
-- [architecture/network-topology.md](architecture/network-topology.md) — Nebula メッシュネットワーク，IP 体系，ポートフォワード，DNS 設計
+- [architecture/network-topology.md](architecture/network-topology.md) — 3 通信プレーン，Nebula メッシュ，ドメイン・DNS 設計，GCP フェイルオーバー，セキュリティ境界
 - [architecture/flake-and-modules.md](architecture/flake-and-modules.md) — Flake 構成，`mkSystem`, `my.*` オプション設計原則
 
 ### 2. [運用手順書](operations/)
@@ -26,16 +26,11 @@
 ### 4. [トラブルシューティング](troubleshooting/)
 - [troubleshooting/build-and-deploy.md](troubleshooting/build-and-deploy.md) — ビルド・評価・キャッシュ・デプロイ失敗時
 - [troubleshooting/secrets-and-auth.md](troubleshooting/secrets-and-auth.md) — シークレット復号エラー，private input 認証エラー
-- [troubleshooting/network-recovery.md](troubleshooting/network-recovery.md) — Nebula 不通，NAT loopback，SSH 遮断時の復旧
+- [troubleshooting/network-recovery.md](troubleshooting/network-recovery.md) — Nebula 不通，Lighthouse フェイルオーバー，SSH 遮断，NAT loopback，RTC なし SBC の時刻ズレ復旧
 - [troubleshooting/emergency-recovery.md](troubleshooting/emergency-recovery.md) — 世代ロールバック，インストーラ USB レスキュー
 
 ### 5. [調査ノート](research/)
-認証スタックなど，実機調査と upstream ソースコードの読解に基づく調査記録．
-- [research/parallel-auth-architecture.md](research/parallel-auth-architecture.md) — 指紋 + パスワード並行待ち受けの可否と，GDM / Noctalia / greetd / polkit / sudo の実装比較
-- [research/parallel-auth-upstream-history.md](research/parallel-auth-upstream-history.md) — 各 upstream における並行認証の歴史と挫折理由 (Linux-PAM, SDDM, COSMIC, hyprlock 等)
-- [research/greetd-parallel-design.md](research/greetd-parallel-design.md) — greetd 互換並行認証デーモン (greetd-parallel) の設計・自己実装仕様
-- [research/bsd-auth-architecture.md](research/bsd-auth-architecture.md) — FreeBSD / NetBSD (OpenPAM) と OpenBSD (BSD Authentication) の同期性・並行性
-- [research/fprintd-triage-notes.md](research/fprintd-triage-notes.md) — x1c7 実機での fprintd トリアージ記録 (PAM 順序，D-Bus 自動終了，Noctalia の Claim 挙動)
+実機検証に基づく調査記録．
 - [research/local-llm-moe-inference.md](research/local-llm-moe-inference.md) — BrokenPC (4 GiB VRAM / 14 GiB RAM) における `llama.cpp` MoE 推論最適化と実機ベンチマーク
 
 ---
