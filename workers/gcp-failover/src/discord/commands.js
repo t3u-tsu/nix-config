@@ -22,7 +22,19 @@ export const TORII_COMMAND_DEF = {
     {
       type: 1,
       name: "sys",
-      description: "Show live or cached SBC system metrics",
+      description: "Show host metrics and service status",
+      options: [
+        {
+          type: 3,
+          name: "host",
+          description: "Target host (defaults to currently active host)",
+          required: false,
+          choices: [
+            { name: "SBC", value: "sbc" },
+            { name: "GCP", value: "gcp" },
+          ],
+        },
+      ],
     },
     {
       type: 1,

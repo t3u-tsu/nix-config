@@ -8,6 +8,7 @@ const MAX_EVENTS = 20;
 
 export const DEFAULT_STATE = Object.freeze({
   mode: "NORMAL",
+  modeChangedAtMs: null,
   transition: null,
   autoFailover: true,
   autoResumeAtMs: null,
@@ -18,7 +19,8 @@ export const DEFAULT_STATE = Object.freeze({
   prodSyncedIp: null,
   gceIp: null,
   lastDnsErrorNotifyMs: null,
-  metrics: null,
+  sbcMetrics: null,
+  gcpMetrics: null,
   lastAction: null,
   lastActionAt: null,
   events: [],
@@ -116,6 +118,9 @@ export class FailoverState extends DurableObject {
     if (stored && stored.autoFailover === undefined && stored.paused === true) {
       merged.autoFailover = false;
     }
+    if (stored && stored.sbcMetrics === undefined && stored.metrics) {
+      merged.sbcMetrics = stored.metrics;
+    }
     return merged;
   }
 
@@ -148,20 +153,35 @@ export class FailoverState extends DurableObject {
     const hasValidIp = isIpv4(connectingIp);
     const sbcIp = hasValidIp ? connectingIp : prev.sbcIp;
     const recoveredSinceMs = prev.mode === "FAILOVER" ? (prev.recoveredSinceMs ?? now) : null;
-    const nextMetrics = metrics !== null ? metrics : prev.metrics;
+    const nextSbcMetrics = metrics !== null ? metrics : prev.sbcMetrics;
 
     const needSbcSync = Boolean(this.env.SBC_DNS_HOST) && hasValidIp && connectingIp !== prev.sbcSyncedIp;
     const needProdSync = prev.mode === "NORMAL" && hasValidIp && connectingIp !== prev.prodSyncedIp;
 
     const next = {
       ...prev,
+      modeChangedAtMs: prev.modeChangedAtMs ?? now,
       lastPingMs: now,
       sbcIp,
       recoveredSinceMs,
-      metrics: nextMetrics,
+      sbcMetrics: nextSbcMetrics,
     };
     await this.ctx.storage.put(STATE_KEY, next);
     return { state: next, needSbcSync, needProdSync };
+  }
+
+  /**
+   * Atomically updates the persisted GCP metrics snapshot without modifying
+   * heartbeat timestamps, IP state, or failover mode.
+   *
+   * @example
+   * await stub.recordGcpMetrics(metrics);
+   */
+  async recordGcpMetrics(metrics) {
+    const prev = await this.getState();
+    const next = { ...prev, gcpMetrics: metrics };
+    await this.ctx.storage.put(STATE_KEY, next);
+    return next;
   }
 
   /**

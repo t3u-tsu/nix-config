@@ -35,6 +35,22 @@
         description = "Systemd timer interval between heartbeat pings";
       };
     };
+
+    metrics = {
+      enable = lib.mkEnableOption "GCP standby metrics reporter (sends system metrics only; never affects failover liveness)";
+
+      url = lib.mkOption {
+        type = lib.types.str;
+        default = "https://099102.xyz/torii-chan/metrics";
+        description = "Standby metrics Worker endpoint URL";
+      };
+
+      interval = lib.mkOption {
+        type = lib.types.str;
+        default = "30s";
+        description = "Systemd timer interval between metrics reports";
+      };
+    };
   };
 
   imports = [
