@@ -31,16 +31,16 @@ var created_image = ''
 var uploaded_gcs = ''
 var keep_image = false
 var worker_token = ''
-var auto_paused_worker = false
+var auto_disabled_worker = false
 
 proc cleanup_staging {
-  if (auto_paused_worker) {
-    if (worker_post_mode(worker_token, {'paused': false})) {
-      echo 'Resumed Worker auto-failover'
+  if (auto_disabled_worker) {
+    if (worker_set_auto(worker_token, true)) {
+      echo 'Re-enabled Worker auto-failover'
     } else {
-      echo "WARNING: failed to resume Worker auto-failover; run 'just gcp auto resume'" >&2
+      echo "WARNING: failed to re-enable Worker auto-failover; run 'just gcp auto on'" >&2
     }
-    setglobal auto_paused_worker = false
+    setglobal auto_disabled_worker = false
   }
   if (keep_image) { return }
   if (created_image !== '') {
@@ -125,18 +125,18 @@ proc main(; argv) {
 
     var tok = worker_try_token(_this_dir ++ '/../..')
     if (tok === '') {
-      echo 'WARNING: Worker auto-failover pause skipped (HEARTBEAT_TOKEN is unset and Bitwarden could not be unlocked)' >&2
+      echo 'WARNING: Worker auto-failover disable skipped (ADMIN_TOKEN is unset and Bitwarden could not be unlocked)' >&2
     } else {
       var st = worker_get_status(tok)
       if (st === null) {
-        echo 'WARNING: could not fetch Worker status; skipping auto-failover pause before OpenTofu apply' >&2
-      } elif (not get(st, 'paused', false)) {
-        if (worker_post_mode(tok, {'paused': true})) {
+        echo 'WARNING: could not fetch Worker status; skipping auto-failover disable before OpenTofu apply' >&2
+      } elif (get(st, 'autoFailover', false)) {
+        if (worker_set_auto(tok, false, auto_resume_sec=3600)) {
           setglobal worker_token = tok
-          setglobal auto_paused_worker = true
-          echo 'Paused Worker auto-failover during OpenTofu apply'
+          setglobal auto_disabled_worker = true
+          echo 'Disabled Worker auto-failover during OpenTofu apply (safety auto-resume in 3600s)'
         } else {
-          echo 'WARNING: could not pause Worker auto-failover before OpenTofu apply' >&2
+          echo 'WARNING: could not disable Worker auto-failover before OpenTofu apply' >&2
         }
       }
     }

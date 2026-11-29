@@ -29,7 +29,15 @@ export async function notifyDiscord(env, { title, description, color = COLOR_BLU
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        embeds: [{ title, description, color, fields, timestamp: new Date().toISOString() }],
+        embeds: [
+          {
+            title,
+            description: description != null ? String(description).slice(0, 3800) : undefined,
+            color,
+            fields,
+            timestamp: new Date().toISOString(),
+          },
+        ],
       }),
     });
     if (!res.ok) {
@@ -64,7 +72,7 @@ export async function buildStatusEmbed(env) {
         : state.mode === "FAILOVER"
           ? "GCP"
           : "SBC";
-  const autoText = state.paused ? "Paused" : env.AUTO_ENABLED === "true" ? "Enabled" : "Disabled";
+  const autoText = state.autoFailover ? "Enabled" : "Disabled";
   const sbcStatus = state.lastPingMs === null ? "Unknown" : ageSec < failoverAfterSec ? "Online" : "Offline";
   const sbcIp = state.sbcSyncedIp ?? state.sbcIp ?? null;
   const color = state.transition ? COLOR_AMBER : state.mode === "NORMAL" ? COLOR_GREEN : COLOR_RED;
@@ -145,7 +153,7 @@ export async function buildFailoverEmbed(env, dryRun) {
   const result = await evaluateFailover(env, { dryRun });
   const reasonMap = {
     healthy: "Healthy",
-    paused: "Auto-failover paused",
+    auto_failover_disabled: "Auto-failover disabled",
     no_ping_received: "No heartbeat received",
     sbc_still_down: "SBC still unreachable",
     awaiting_stable_recovery: "Awaiting stable SBC recovery",
@@ -162,6 +170,10 @@ export async function buildFailoverEmbed(env, dryRun) {
     summaryText = dryRun
       ? `Would fail back: GCP -> SBC · stable for ${formatDuration(result.stableSec)}`
       : `Failed back: GCP -> SBC · \`${result.sbcIp}\``;
+  } else if (result.action === "abort_failover") {
+    summaryText = dryRun
+      ? `Would abort pending failover · last ping ${formatDuration(result.pingAgeSec)} ago`
+      : "Aborted pending failover · stopped GCP";
   } else if (result.action === "failover_pending" || result.action === "failback_pending") {
     summaryText = `In progress · GCP \`${result.gceStatus}\``;
   } else {
@@ -220,8 +232,7 @@ export function buildHelpEmbed() {
       "`/torii status` — Active host, SBC/GCP status, and last ping",
       "`/torii sys` — Host metrics and service status",
       "`/torii log` — Recent failover and DDNS events",
-      "`/torii pause` — Pause automatic failover",
-      "`/torii resume` — Resume automatic failover",
+      "`/torii auto <enabled>` — Enable or disable automatic failover",
       "`/torii failover [dry_run]` — Run failover evaluation",
       "`/torii help` — Show this list",
     ].join("\n"),

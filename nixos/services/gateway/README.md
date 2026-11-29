@@ -21,6 +21,8 @@ Network routing and gateway services for the `torii-chan` role.
 | **TCP 25565** | WAN (`end0`) | `10.0.0.4:25565` (`shosoin-tan`) | Public Minecraft DNAT forwarding |
 | **TCP 22** | Mesh (`nebula0`) | Localhost (`torii-chan`) | Administrative SSH access (blocked on WAN) |
 
+Default WAN interface is `end0` (Orange Pi Zero 3); `torii-chan-gcp` overrides `my.services.gateway.wanInterface = "eth0"`.
+
 ## References
 
 - Hardware guide (Orange Pi Zero 3): [docs/hardware/orange-pi-zero3.md](../../../docs/hardware/orange-pi-zero3.md)

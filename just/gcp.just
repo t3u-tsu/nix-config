@@ -21,6 +21,6 @@ down *args:
 deploy-image *args:
     @ysh scripts/gcp/deploy-image.ysh "$@"
 
-# Inspect, pause, or resume the Cloudflare Worker auto-failover state.
+# Inspect or toggle the Cloudflare Worker auto-failover state (status | on | off).
 auto *args:
     @ysh scripts/gcp/failover.ysh auto "$@"

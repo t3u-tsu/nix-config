@@ -15,8 +15,8 @@ tag = "v1"
 new_sqlite_classes = ["FailoverState"]
 
 # Personal secrets are configured via `wrangler secret put` and must never be committed here.
-# Required: GCP_PROJECT_ID, GCP_SA_KEY, CF_API_TOKEN, HEARTBEAT_TOKEN
-# Optional: ADMIN_TOKEN, DISCORD_PUBLIC_KEY, DISCORD_BOT_TOKEN,
+# Required: GCP_PROJECT_ID, GCP_SA_KEY, CF_API_TOKEN, HEARTBEAT_TOKEN, ADMIN_TOKEN
+# Optional: DISCORD_PUBLIC_KEY, DISCORD_BOT_TOKEN,
 #           DISCORD_NOTIFY_CHANNEL_ID, DISCORD_ALLOWED_USER_IDS, AGENT_URL, AGENT_TOKEN
 [vars]
 GCP_ZONE = "asia-northeast2-a"
@@ -26,5 +26,3 @@ SBC_DNS_HOST = "torii-chan-sbc.t3u.uk"
 PROD_DOMAINS = "torii-chan.t3u.uk,mc.t3u.uk,*.mc.t3u.uk"
 FAILOVER_AFTER_SEC = "180"
 FAILBACK_STABLE_SEC = "300"
-MAX_PAUSE_SEC = "3600"
-AUTO_ENABLED = "true"

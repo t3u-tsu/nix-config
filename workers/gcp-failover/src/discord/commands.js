@@ -1,5 +1,4 @@
 import { jsonResponse } from "../lib/auth.js";
-import { formatDuration } from "../lib/format.js";
 import { getFailoverStub } from "../state.js";
 import { buildFailoverEmbed, COLOR_AMBER, COLOR_GREEN, COLOR_RED } from "./embeds.js";
 import { editDiscordOriginalResponse } from "./index.js";
@@ -32,13 +31,16 @@ export const TORII_COMMAND_DEF = {
     },
     {
       type: 1,
-      name: "pause",
-      description: "Pause automatic failover and failback",
-    },
-    {
-      type: 1,
-      name: "resume",
-      description: "Resume automatic failover and failback",
+      name: "auto",
+      description: "Enable or disable automatic failover",
+      options: [
+        {
+          type: 5,
+          name: "enabled",
+          description: "Turn automatic failover on or off",
+          required: true,
+        },
+      ],
     },
     {
       type: 1,
@@ -59,8 +61,8 @@ export const TORII_COMMAND_DEF = {
 export function buildConfirmResponse(action) {
   const epochSec = Math.floor(Date.now() / 1000);
   const prompts = {
-    pause: "Pause automatic failover?",
-    resume: "Resume automatic failover?",
+    auto_on: "Enable automatic failover?",
+    auto_off: "Disable automatic failover?",
     failover: "Run live failover evaluation?",
   };
   return jsonResponse({
@@ -95,7 +97,7 @@ export async function handleDiscordComponent(interaction, env, ctx) {
   const customId = typeof interaction.data?.custom_id === "string" ? interaction.data.custom_id : "";
   const nowSec = Math.floor(Date.now() / 1000);
   const cancelMatch = /^cancel:(\d+)$/.exec(customId);
-  const confirmMatch = /^confirm:(pause|resume|failover):(\d+)$/.exec(customId);
+  const confirmMatch = /^confirm:(auto_on|auto_off|failover):(\d+)$/.exec(customId);
 
   const ts = cancelMatch ? Number(cancelMatch[1]) : confirmMatch ? Number(confirmMatch[2]) : NaN;
   if ((!cancelMatch && !confirmMatch) || !Number.isSafeInteger(ts) || Math.abs(nowSec - ts) > CONFIRM_TTL_SEC) {
@@ -122,49 +124,20 @@ export async function handleDiscordComponent(interaction, env, ctx) {
 
   const action = confirmMatch[1];
 
-  if (action === "pause") {
+  if (action === "auto_on" || action === "auto_off") {
+    const enabled = action === "auto_on";
     const stub = getFailoverStub(env);
-    const state = await stub.getState();
-    const pausedAtMs = state.paused && state.pausedAtMs !== null ? state.pausedAtMs : Date.now();
-    await stub.patchState({ paused: true, pausedAtMs });
-    await stub.appendEvent("pause", "Discord").catch(() => {});
+    await stub.patchState({ autoFailover: enabled, autoResumeAtMs: null });
+    await stub.appendEvent("auto", enabled ? "Enabled (Discord)" : "Disabled (Discord)").catch(() => {});
     return jsonResponse({
       type: 7,
       data: {
         content: "",
         embeds: [
           {
-            title: "Paused",
-            fields: [
-              { name: "Auto-Failover", value: "Paused", inline: true },
-              {
-                name: "Auto-Resume",
-                value: `In ${formatDuration(Number(env.MAX_PAUSE_SEC || 3600))}`,
-                inline: true,
-              },
-            ],
-            color: COLOR_AMBER,
-            timestamp: new Date().toISOString(),
-          },
-        ],
-        components: [],
-      },
-    });
-  }
-
-  if (action === "resume") {
-    const stub = getFailoverStub(env);
-    await stub.patchState({ paused: false, pausedAtMs: null });
-    await stub.appendEvent("resume", "Discord").catch(() => {});
-    return jsonResponse({
-      type: 7,
-      data: {
-        content: "",
-        embeds: [
-          {
-            title: "Resumed",
-            fields: [{ name: "Auto-Failover", value: "Enabled", inline: true }],
-            color: COLOR_GREEN,
+            title: "Auto-Failover",
+            description: enabled ? "Enabled." : "Disabled.",
+            color: enabled ? COLOR_GREEN : COLOR_AMBER,
             timestamp: new Date().toISOString(),
           },
         ],
