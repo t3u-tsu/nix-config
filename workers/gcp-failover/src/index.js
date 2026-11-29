@@ -644,7 +644,12 @@ async function handleHealth(env) {
   const pingAgeSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
   const failoverAfterSec = Number(env.FAILOVER_AFTER_SEC || 360);
   const ok = state.mode === "NORMAL" && state.lastPingMs !== null && pingAgeSec < failoverAfterSec;
-  return jsonResponse({ ok, mode: state.mode, paused: Boolean(state.paused), pingAgeSec }, ok ? 200 : 503);
+  const activeNode = state.mode === "FAILOVER" ? "gcp" : "sbc";
+  const uptimeSec = state.mode === "NORMAL" ? (state.metrics?.uptimeSec ?? null) : null;
+  return jsonResponse(
+    { ok, activeNode, mode: state.mode, paused: Boolean(state.paused), pingAgeSec, uptimeSec },
+    ok ? 200 : 503,
+  );
 }
 
 async function handlePing(request, env, ctx) {
