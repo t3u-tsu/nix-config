@@ -117,7 +117,21 @@ just gcp deploy-image
 
 ### Step 9: 自動フェイルオーバー Worker の状態確認と一時停止・再開
 
-Cloudflare Worker (`torii-chan-failover`) の自動フェイルオーバー状態を確認・操作する．認証には環境変数 `HEARTBEAT_TOKEN` または Bitwarden セッションを使用する．対話端末上で Bitwarden がロックされている場合，`just gcp auto` / `up` / `down` / `deploy-image` はその場でロック解除プロンプトを表示してセッションを取得するため，事前に `just secret unlock` を実行する必要はない (非対話環境では `HEARTBEAT_TOKEN` または `BW_SESSION` を指定する)．
+Cloudflare Worker (`torii-chan-failover`) の自動フェイルオーバーおよび DDNS 更新の主要パラメータは次のとおりである (構成図と状態遷移は [ネットワークアーキテクチャ](../architecture/network-topology.md) を参照)．
+
+| 項目 | 設定値・挙動 |
+| :--- | :--- |
+| ハートビート送信 | 物理 SBC 上の `torii-chan-heartbeat.timer` が 2 分間隔で `POST https://hb.099102.xyz/ping` を送信 (`my.services.gateway.heartbeat.interval = "2min"`) |
+| Worker 監視周期 | Cron トリガー `*/2 * * * *` (2 分間隔) で死活状態と復旧条件を評価 |
+| 障害判定 (`FAILOVER_AFTER_SEC`) | `360` 秒 (6 分) ハートビート途絶で `FAILOVER` へ移行し，GCE VM を起動して本番 A レコードを切替 |
+| 復旧判定 (`FAILBACK_STABLE_SEC`) | `FAILOVER` 中に `600` 秒 (10 分) 継続してハートビートを受信したら，GCE VM を停止 (STONITH) した後に本番 A レコードを SBC の IP へ復元して `NORMAL` へ復帰 |
+| 自動実行スイッチ (`AUTO_ENABLED`) | 既定は `"false"` (ドライラン評価のみ)．[workers/gcp-failover/wrangler.toml](../../workers/gcp-failover/wrangler.toml) で `"true"` へ変更した場合は `workers/gcp-failover/` 配下で `wrangler deploy` を実行して反映 |
+| 一時停止の自動解除 (`MAX_PAUSE_SEC`) | `paused: true` 設定から `3600` 秒 (60 分) 経過すると自動解除 (`paused: false`) |
+| Worker DDNS | `POST /ping` 受信時に `CF-Connecting-IP` の IPv4 変化を検知すると，`torii-chan-sbc.t3u.uk` を常時更新し，`mode` が `NORMAL` の場合のみ本番ドメイン (`torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk`) も更新 (IP 未変化時は Cloudflare DNS API を呼ばない) |
+
+Worker の全 HTTP ルートは Bearer トークン認証 (`Authorization: Bearer <token>`) を要求する．`POST /ping` は `HEARTBEAT_TOKEN` のみを検証し，管理ルート (`GET /status`, `POST /mode`, `POST /trigger`) は Worker に `ADMIN_TOKEN` が設定されている場合は `ADMIN_TOKEN` を，未設定の場合は `HEARTBEAT_TOKEN` を検証する．
+
+`just gcp auto` / `up` / `down` / `deploy-image` は環境変数 `HEARTBEAT_TOKEN` または Bitwarden セッションからトークンを取得する．対話端末上で Bitwarden がロックされている場合はその場でロック解除プロンプトを表示するため，事前に `just secret unlock` を実行する必要はない (非対話環境では `HEARTBEAT_TOKEN` または `BW_SESSION` を指定する．Worker で `ADMIN_TOKEN` を分離設定している場合は，環境変数 `HEARTBEAT_TOKEN` に管理用トークンを渡す)．
 
 ```bash
 just gcp auto status
@@ -127,8 +141,10 @@ just gcp auto resume
 
 手動操作およびイメージ更新では Worker の状態が自動で同期される．
 
-- `just gcp up` / `just gcp down` (`--skip-dns` 未指定時): DNS 更新後に Worker の `mode` を `FAILOVER` / `NORMAL` へ同期する．トークン未取得時は警告のみを標準エラーへ出力し，フェイルオーバー処理自体は継続する．
-- `just gcp deploy-image`: `tofu apply` 実行前に Worker を自動で一時停止 (`paused: true`) し，処理終了時のクリーンアップで自動再開 (`paused: false`) する．
+| コマンド | Worker への自動同期動作 |
+| :--- | :--- |
+| `just gcp up` / `just gcp down` (`--skip-dns` 未指定時) | DNS 更新後に Worker の `mode` を `FAILOVER` / `NORMAL` へ同期する．トークン未取得時は警告のみを標準エラーへ出力し，フェイルオーバー処理自体は継続する． |
+| `just gcp deploy-image` | `tofu apply` 実行前に Worker を自動で一時停止 (`paused: true`) し，処理終了時のクリーンアップで自動再開 (`paused: false`) する． |
 
 ---
 

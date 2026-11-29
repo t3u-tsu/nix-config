@@ -40,4 +40,3 @@ The user-level Noctalia shell works in tandem with the system-level greeter:
 - Desktop profile specifications: [nixos/profiles/desktop/](../../../nixos/profiles/desktop/README.md)
 - Palette definitions: [lib/palette.nix](../../../lib/palette.nix)
 - ThinkPad X1C7 hardware guide: [docs/hardware/thinkpad-x1c7.md](../../../docs/hardware/thinkpad-x1c7.md)
-- Fingerprint triage notes: [docs/research/fprintd-triage-notes.md](../../../docs/research/fprintd-triage-notes.md)

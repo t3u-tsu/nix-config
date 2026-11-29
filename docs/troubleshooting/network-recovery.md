@@ -1,12 +1,13 @@
 # ネットワーク障害トラブルシューティング
 
-Nebula メッシュ VPN 不通，物理 LAN からの SSH 遮断，同一ルータ同居時の NAT loopback 障害の切り分けと復旧手順．
+Nebula メッシュ VPN 不通，物理 LAN からの SSH 遮断，同一ルータ同居時の NAT loopback 障害，RTC なし SBC の時刻ズレによる Nebula 起動失敗の切り分けと復旧手順．
 
 | 障害種別 | エラー兆候 | 影響ホスト | 初動対応 |
 | :--- | :--- | :--- | :--- |
-| Nebula メッシュ不通 | `ssh: connect to host 10.0.0.X port 22: Connection timed out`, `Destination Host Unreachable` | 全ホスト | Cloudflare Tunnel 経由の帯域外アクセス，`nebula@nebula0` の再起動 |
+| Nebula メッシュ不通 | `ssh: connect to host 10.0.0.X port 22: Connection timed out`, `Destination Host Unreachable` | 全ホスト | Cloudflare Tunnel 経由の帯域外アクセス (`ssh <hostname>-cf`)，`nebula@nebula0` 再起動，Lighthouse 停止時は GCP 切替 |
 | 物理 LAN からの SSH 遮断 | `ssh: connect to host 192.168.x.x port 22: Connection refused` | `shosoin-tan`, `kagutsuchi-sama`, `sando-kun`, `torii-chan` | Cloudflare Tunnel 経由の復旧，または物理コンソールでの `iptables -I` 一時開放 |
 | 同一 LAN からの FQDN 接続不通 | `Handshake timed out`，`ping` が WAN IP を返して応答なし | 拠点T の LAN 内クライアント | `my.networking.local-network.enable = true` による LAN IP 直接解決 |
+| RTC なし SBC の時刻ズレによる Nebula 起動失敗 | `nebula certificate for this host is expired` | `torii-chan` | `timedatectl` / `chronyc tracking` で時刻同期を確認し，`nebula@nebula0` を再起動 |
 
 ---
 
@@ -39,7 +40,7 @@ flowchart TD
     CheckCert -- No --> CheckFirewall{"UDP 4242 受信許可?"}
     CheckFirewall -- No --> FixFW["ファイアウォール (iptables) / ルータの UDP 4242 開放"]
     CheckFirewall -- Yes --> CheckLighthouse{"Lighthouse (torii-chan) 稼働?"}
-    CheckLighthouse -- No --> RescueLighthouse["torii-chan 復旧"]
+    CheckLighthouse -- No --> RescueLighthouse["just gcp status / auto status 確認<br>just gcp up で torii-chan-gcp へ切替<br>または物理 SBC 復旧"]
     CheckLighthouse -- Yes --> OtherNet["物理 NIC / ルーティング障害調査"]
 ```
 
@@ -47,9 +48,13 @@ flowchart TD
 
 各サーバーは Cloudflare エッジに対して独立したアウトバウンドトンネルを確立しているため，Nebula メッシュやルータのインバウンドポート開放状態に依存せず到達できる．
 
-1. PC の CLI から接続する．
+1. PC の CLI から接続する．`~/.ssh/config` に `*-cf` エイリアスが設定済みであれば短い形式で接続し，未設定の場合は `ProxyCommand` を直接指定する．
 
    ```bash
+   # Configured SSH alias
+   ssh <hostname>-cf
+
+   # Fallback without ~/.ssh/config alias
    ssh -o ProxyCommand="cloudflared access ssh --hostname <hostname>.099102.xyz" t3u@<hostname>.099102.xyz
    ```
 
@@ -95,7 +100,7 @@ Cloudflare Tunnel 経由の接続も不可能な場合は，実機に物理デ�
    ```
 
 3. ファイアウォールとルータで UDP 4242 の受信許可を確認する．
-4. Lighthouse (`torii-chan`) の稼働を確認し，停止している場合は再起動・復旧する．
+4. Lighthouse (`torii-chan`) の稼働を確認する．物理 SBC が停止している場合は `just gcp status` および `just gcp auto status` で自動フェイルオーバー状態を確認し，必要に応じて `just gcp up` で `torii-chan-gcp` へ切り替える ([GCP フェイルオーバー運用マニュアル](../operations/gcp-failover.md)) か，物理 SBC を復旧する．
 
 #### 対策 3: ノード証明書の再発行
 
@@ -230,10 +235,56 @@ getent hosts torii-chan.t3u.uk
 
 ---
 
+## 4. RTC なし SBC の時刻ズレによる Nebula 起動失敗
+
+### 現象
+
+```text
+$ sudo journalctl -u nebula@nebula0.service -e --no-pager
+level=error msg="Failed to load PKI from config" error="nebula certificate for this host is expired"
+```
+
+### 原因
+
+`torii-chan` (Orange Pi Zero 3) にはハードウェア RTC が搭載されていないため，停電などの異常終了後に再起動すると，システムクロックが過去の時刻へ巻き戻る．`chrony` による NTP 同期が完了する前に `nebula@nebula0.service` が起動すると，ノード証明書の有効期間 (`Not Before` / `Not After`) との不整合により証明書期限切れエラーが発生し，Nebula が起動に失敗する．
+
+[nixos/networking/nebula.nix](../../nixos/networking/nebula.nix) では `after = [ "time-sync.target" ]` と `wants = [ "time-sync.target" ]` を設定して NTP 同期後の起動を待つ．起動時に WAN や NTP サーバーへ到達できない場合や `time-sync.target` の待機がタイムアウトした場合は，時刻ズレのまま起動して本エラーが発生する．
+
+### 切り分け・復旧手順
+
+#### 対策 1: 時刻同期状態と systemd 依存関係の確認
+
+対象ホスト (`torii-chan`) に帯域外 SSH (`ssh torii-chan-cf`) または物理コンソールでログインし，システム時刻・NTP 同期状態・ユニット依存関係を確認する．
+
+```bash
+timedatectl
+chronyc tracking
+systemctl show -p After,Wants nebula@nebula0.service
+```
+
+`timedatectl` の `System clock synchronized` が `no` である場合や，`chronyc tracking` の `Leap status` が `Not synchronised` である場合は，時刻未同期が原因である．`systemctl show` の出力に `time-sync.target` が含まれていることも併せて確認する．
+
+#### 対策 2: NTP 同期の強制と Nebula 再起動
+
+WAN 疎通を確認した後，`chrony` で即時時刻補正を実行し，`nebula@nebula0.service` を再起動する．
+
+```bash
+sudo chronyc makestep
+timedatectl
+sudo systemctl restart nebula@nebula0.service
+sudo systemctl status nebula@nebula0.service
+```
+
+NTP 同期が進行しない場合は `sudo systemctl restart chronyd.service` を実行し，上位ルータの WAN 疎通と UDP 123 (NTP) の到達性を確認する．
+
+---
+
 ## 関連ドキュメント
 - [目次](../README.md) — 全ドキュメントの索引
 - [非常用 SSH アクセス運用マニュアル (Cloudflare Tunnel)](../operations/emergency-cf-ssh.md) — Cloudflare Tunnel を用いた非常用帯域外 SSH アクセス
+- [GCP フェイルオーバー運用マニュアル (torii-chan-gcp)](../operations/gcp-failover.md) — Lighthouse 停止時の GCP オンデマンド切替・自動フェイルオーバー運用
 - [ネットワークアーキテクチャ設計](../architecture/network-topology.md) — Nebula メッシュネットワーク，IP 体系，DNS 設計
+- [Orange Pi Zero 3 運用ガイド](../hardware/orange-pi-zero3.md) — torii-chan のハードウェア諸元と SBC 固有制約
 - [シークレット & 鍵ライフサイクル管理](../operations/secret-management.md) — agenix-rekey, age, Bitwarden による鍵・暗号化管理方針
 - [Nebula モジュール実装](../../nixos/networking/nebula.nix) — 本リポジトリの Nebula メッシュ VPN 定義
 - [ローカルネットワーク最適化モジュール](../../nixos/networking/local-network.nix) — NAT loopback 回避と hosts / gai.conf 最適化
