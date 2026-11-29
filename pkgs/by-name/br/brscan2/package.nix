@@ -69,6 +69,10 @@ stdenv.mkDerivation {
     GOTO="brother_mfp_end"
     LABEL="brother_mfp_udev_2"
     ATTRS{bInterfaceClass}=="0ff", ATTRS{bInterfaceSubClass}=="0ff", ATTRS{bInterfaceProtocol}=="0ff", ENV{libsane_matched}="yes"
+    # The interface-level match above never fires on the parent usb_device,
+    # where DEVNAME lives; tag it too so the NixOS scanner ACL and systemd
+    # uaccess rules grant access to the /dev/bus/usb node.
+    ENV{DEVTYPE}=="usb_device", ATTRS{idVendor}=="04f9", ATTRS{idProduct}=="01be", ENV{libsane_matched}="yes"
     LABEL="brother_mfp_end"
     RULES
 
