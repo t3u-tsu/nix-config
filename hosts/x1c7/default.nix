@@ -85,6 +85,7 @@
       ppdOptions = {
         PageSize = "A4";
         BRMonoColor = "BrMono";
+        Resolution = "Fine";
       };
     };
     scanning.enable = true;
