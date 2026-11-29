@@ -11,6 +11,7 @@ const CONFIRM_TTL_SEC = 300;
 const DISCORD_SNOWFLAKE_RE = /^\d{17,20}$/;
 const DNS_ERROR_NOTIFY_COOLDOWN_MS = 1800_000;
 const AGENT_TIMEOUT_MS = 2500;
+const MAX_EVENTS = 20;
 const DISCORD_API_BASE = "https://discord.com/api/v10";
 
 const TORII_COMMAND_DEF = {
@@ -31,6 +32,11 @@ const TORII_COMMAND_DEF = {
       type: 1,
       name: "sys",
       description: "Show live or cached SBC system metrics",
+    },
+    {
+      type: 1,
+      name: "log",
+      description: "Show recent failover, failback, and DDNS history",
     },
     {
       type: 1,
@@ -78,6 +84,7 @@ const DEFAULT_STATE = Object.freeze({
   metrics: null,
   lastAction: null,
   lastActionAt: null,
+  events: [],
 });
 
 function isIpv4(ip) {
@@ -224,6 +231,25 @@ export class FailoverState extends DurableObject {
     };
     await this.ctx.storage.put(STATE_KEY, next);
     return { state: next, needSbcSync, needProdSync };
+  }
+
+  /**
+   * Atomically prepends a bounded event entry to the persisted history log.
+   *
+   * @example
+   * await stub.appendEvent("failover", "SBC -> GCP (198.51.100.10)");
+   */
+  async appendEvent(type, detail) {
+    const prev = await this.getState();
+    const entry = {
+      ts: Math.floor(Date.now() / 1000),
+      type: String(type),
+      detail: String(detail).slice(0, 140),
+    };
+    const prevEvents = Array.isArray(prev.events) ? prev.events : [];
+    const events = [entry, ...prevEvents].slice(0, MAX_EVENTS);
+    await this.ctx.storage.put(STATE_KEY, { ...prev, events });
+    return events;
   }
 }
 
@@ -530,6 +556,7 @@ async function performFailover(env, stub, pingAgeMs, { dryRun }) {
       lastAction: "failover",
       lastActionAt: new Date().toISOString(),
     });
+    await stub.appendEvent("failover", `SBC -> GCP (${gce.externalIp})`).catch(() => {});
 
     await notifyDiscord(env, {
       title: "torii-chan / failover",
@@ -582,6 +609,7 @@ async function performFailback(env, stub, state, now, { dryRun }) {
       lastAction: "failback",
       lastActionAt: new Date().toISOString(),
     });
+    await stub.appendEvent("failback", `GCP -> SBC (${state.sbcIp})`).catch(() => {});
 
     await notifyDiscord(env, {
       title: "torii-chan / failback",
@@ -731,10 +759,14 @@ async function handlePing(request, env, ctx) {
         if (needSbcSync) syncPatch.sbcSyncedIp = connectingIp;
         if (needProdSync) syncPatch.prodSyncedIp = connectingIp;
         await stub.patchState(syncPatch);
+        if (dnsSynced.length > 0) {
+          await stub.appendEvent("ddns", `${dnsSynced.join(", ")} -> ${connectingIp}`).catch(() => {});
+        }
       }
     } catch (err) {
       // Leave sbcSyncedIp/prodSyncedIp unchanged so the next heartbeat retries DDNS automatically.
       dnsSyncError = err instanceof Error ? err.message : String(err);
+      await stub.appendEvent("dns_error", dnsSyncError).catch(() => {});
       const shouldNotify =
         state.lastDnsErrorNotifyMs === null || now - state.lastDnsErrorNotifyMs >= DNS_ERROR_NOTIFY_COOLDOWN_MS;
       if (shouldNotify) {
@@ -785,6 +817,7 @@ async function handleStatus(env) {
     metrics: state.metrics,
     lastAction: state.lastAction,
     lastActionAt: state.lastActionAt,
+    events: state.events,
   });
 }
 
@@ -817,6 +850,12 @@ async function handleMode(request, env) {
   }
   const recoveredSinceMs = mode === "NORMAL" ? null : state.recoveredSinceMs;
   const next = await stub.patchState({ mode, transition: null, paused, pausedAtMs, recoveredSinceMs });
+  if (body.mode !== undefined && body.mode !== state.mode) {
+    await stub.appendEvent("mode", `${state.mode} -> ${mode}`).catch(() => {});
+  }
+  if (body.paused !== undefined && body.paused !== Boolean(state.paused)) {
+    await stub.appendEvent(paused ? "pause" : "resume", "CLI/API").catch(() => {});
+  }
   return jsonResponse({ ok: true, mode: next.mode, paused: next.paused });
 }
 
@@ -957,11 +996,40 @@ function buildHelpEmbed() {
     description: [
       "`/torii status` — 稼働先・GCE・最終応答",
       "`/torii sys` — CPU 温度・負荷・メモリ・ディスク・サービス",
+      "`/torii log` — 切替・DDNS・エラー履歴 (直近 20 件)",
       "`/torii pause` — 自動切替を一時停止 (要確認)",
       "`/torii resume` — 自動切替を再開 (要確認)",
       "`/torii failover [dry_run]` — 切替評価 (既定 dry_run=true / false は要確認)",
       "`/torii help` — この一覧",
     ].join("\n"),
+    color: COLOR_BLUE,
+  };
+}
+
+async function buildLogEmbed(env) {
+  const state = await getFailoverStub(env).getState();
+  const events = Array.isArray(state.events) ? state.events : [];
+  if (events.length === 0) {
+    return {
+      title: "torii-chan / log",
+      description: "履歴はまだありません．",
+      color: COLOR_BLUE,
+    };
+  }
+
+  const lines = [];
+  let totalLen = 0;
+  for (const e of events) {
+    const line = `<t:${e.ts}:d> <t:${e.ts}:T> \`${e.type}\` ${e.detail}`;
+    const sep = lines.length > 0 ? 1 : 0;
+    if (totalLen + sep + line.length > 3800) break;
+    lines.push(line);
+    totalLen += sep + line.length;
+  }
+
+  return {
+    title: "torii-chan / log",
+    description: lines.join("\n"),
     color: COLOR_BLUE,
   };
 }
@@ -1037,6 +1105,7 @@ async function handleDiscordComponent(interaction, env, ctx) {
     const state = await stub.getState();
     const pausedAtMs = state.paused && state.pausedAtMs !== null ? state.pausedAtMs : Date.now();
     await stub.patchState({ paused: true, pausedAtMs });
+    await stub.appendEvent("pause", "Discord").catch(() => {});
     return jsonResponse({
       type: 7,
       data: {
@@ -1055,7 +1124,9 @@ async function handleDiscordComponent(interaction, env, ctx) {
   }
 
   if (action === "resume") {
-    await getFailoverStub(env).patchState({ paused: false, pausedAtMs: null });
+    const stub = getFailoverStub(env);
+    await stub.patchState({ paused: false, pausedAtMs: null });
+    await stub.appendEvent("resume", "Discord").catch(() => {});
     return jsonResponse({
       type: 7,
       data: {
@@ -1205,6 +1276,16 @@ async function handleDiscord(request, env, ctx) {
     });
   }
 
+  if (subName === "log") {
+    return jsonResponse({
+      type: 4,
+      data: {
+        flags: 64,
+        embeds: [await buildLogEmbed(env)],
+      },
+    });
+  }
+
   if (subName === "pause" || subName === "resume") {
     return buildConfirmResponse(subName);
   }
@@ -1304,9 +1385,11 @@ export default {
     ctx.waitUntil(
       evaluateFailover(env, { dryRun: env.AUTO_ENABLED !== "true" }).catch(async (err) => {
         console.error("Scheduled failover evaluation failed:", err);
+        const message = err instanceof Error ? err.message : String(err);
+        await getFailoverStub(env).appendEvent("cron_error", message).catch(() => {});
         await notifyDiscord(env, {
           title: "Failover Cron Error",
-          description: err instanceof Error ? err.message : String(err),
+          description: message,
           color: COLOR_RED,
         });
       }),
