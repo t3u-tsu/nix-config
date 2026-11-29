@@ -6,6 +6,9 @@
 #   source $_this_dir/lib/worker.ysh
 
 if source-guard worker.ysh {
+  var _worker_tmp_key = ''
+  var _worker_trap_registered = false
+
   func worker_url() {
     var url = get(ENV, 'GCP_FAILOVER_WORKER_URL', '').trim()
     if (url === '') { return ('https://hb.099102.xyz') }
@@ -77,6 +80,16 @@ if source-guard worker.ysh {
     try { setvar tmp_key = $(mktemp /dev/shm/gcp-worker-key.XXXXXX) }
     if (_error.code !== 0 or tmp_key === '') { return ('') }
 
+    setglobal _worker_tmp_key = tmp_key
+    if (not _worker_trap_registered) {
+      trap --add EXIT {
+        if (_worker_tmp_key !== '') {
+          try { rm -f -- $_worker_tmp_key }
+        }
+      }
+      setglobal _worker_trap_registered = true
+    }
+
     var plaintext = ''
     try {
       chmod 600 $tmp_key
@@ -85,6 +98,7 @@ if source-guard worker.ysh {
     }
     var decrypt_ok = (_error.code === 0)
     try { rm -f -- $tmp_key }
+    setglobal _worker_tmp_key = ''
     if (not decrypt_ok or plaintext === '') { return ('') }
     return (worker_parse_heartbeat_token(plaintext))
   }
@@ -94,7 +108,7 @@ if source-guard worker.ysh {
     var url = worker_url()
     var raw = ''
     try {
-      setvar raw = $(curl --max-time 10 -fsS -H $"Authorization: Bearer ${token}" $"${url}/status" 2>/dev/null)
+      setvar raw = $(write -- $"Authorization: Bearer ${token}" | curl --max-time 10 -fsS -H '@-' $"${url}/status" 2>/dev/null)
     }
     if (_error.code !== 0 or raw.trim() === '') { return (null) }
     var data = null
@@ -108,8 +122,8 @@ if source-guard worker.ysh {
     var url = worker_url()
     var body = toJson(payload_dict)
     try {
-      curl --max-time 10 -fsS -X POST \
-        -H $"Authorization: Bearer ${token}" \
+      write -- $"Authorization: Bearer ${token}" | curl --max-time 10 -fsS -X POST \
+        -H '@-' \
         -H 'Content-Type: application/json' \
         --data $body \
         $"${url}/mode" >/dev/null 2>&1

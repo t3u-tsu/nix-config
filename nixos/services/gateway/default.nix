@@ -2,7 +2,7 @@
 
 {
   options.my.services.gateway = {
-    enable = lib.mkEnableOption "torii-chan role: Nebula gateway + DDNS + Minecraft forward";
+    enable = lib.mkEnableOption "torii-chan role: Nebula gateway + Minecraft forward";
 
     wanInterface = lib.mkOption {
       type = lib.types.str;
@@ -18,20 +18,6 @@
         the Nebula mesh. Set to false to open SSH on the WAN during initial
         provisioning; keep true in steady state.
       '';
-    };
-
-    ddns = {
-      enable = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = "Update Cloudflare DNS records via ddclient";
-      };
-
-      extraDomains = lib.mkOption {
-        type = lib.types.listOf lib.types.str;
-        default = [ ];
-        description = "Additional Cloudflare domains to update alongside the shared gateway records";
-      };
     };
 
     heartbeat = {
@@ -56,7 +42,6 @@
     ./hardening.nix
     ./nebula.nix
     ./ssh.nix
-    ./ddns.nix
     ./heartbeat.nix
   ];
 }

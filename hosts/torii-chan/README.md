@@ -15,7 +15,7 @@ Edge gateway deployed at Site T on an Orange Pi Zero 3 SBC (`192.168.0.128`).
 ## Roles & Network Architecture
 
 - Serves as the central discovery lighthouse and mesh traffic relay for Nebula (`10.0.0.1:4242`).
-- Runs Cloudflare DDNS to synchronize `torii-chan.t3u.uk`, `mc.t3u.uk`, and `*.mc.t3u.uk` with the edge dynamic IP.
+- Sends periodic liveness heartbeats to the Cloudflare failover Worker, which updates `torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk`, and `torii-chan-sbc.t3u.uk` from the ping source IP.
 - Forwards public `tcp/25565` traffic (DNAT) to `shosoin-tan` (`10.0.0.4:25565`) across the Nebula overlay.
 - Restricts SSH access (port 22) to `nebula0` while publicly exposing UDP `4242` (Nebula) and TCP `25565` (Minecraft).
 
@@ -26,15 +26,15 @@ Edge gateway deployed at Site T on an Orange Pi Zero 3 SBC (`192.168.0.128`).
 | **Profile** | `gateway` |
 | **Bootloader** | U-Boot SPL on MicroSD, root on USB SATA HDD or MicroSD |
 | **Nebula Mesh** | `10.0.0.1` (lighthouse & relay, groups: `mgmt`) |
-| **Key Services** | Nebula lighthouse & relay, Cloudflare DDNS, `tcp/25565` DNAT forwarding to `shosoin-tan` |
+| **Key Services** | Nebula lighthouse & relay, SBC liveness heartbeat (Worker-driven DDNS), `tcp/25565` DNAT forwarding to `shosoin-tan` |
 
 ## Host Services & Modules
 
 | File | Description | Options / Notes |
 | :--- | :--- | :--- |
 | [default.nix](default.nix) | Shared gateway host definition (host key, emergency SSH); platform wiring comes from the modules selected in [flake/hosts.nix](../../flake/hosts.nix). | Shared by all `torii-chan` variants |
-| [sbc.nix](sbc.nix) | Hardware platform layer for Orange Pi Zero 3 (U-Boot, static LAN IP). | `torii-chan-hdd`, `torii-chan-sd` |
-| [gcp.nix](gcp.nix) | GCP Compute Engine platform layer (`e2-micro`, UEFI, 2 GiB swapfile, `ddns.enable = false`, Secret Manager host-key bootstrap, isolated `age.rekey` key). | `torii-chan-gcp` |
+| [sbc.nix](sbc.nix) | Hardware platform layer for Orange Pi Zero 3 (U-Boot, static LAN IP, liveness heartbeat). | `torii-chan-hdd`, `torii-chan-sd` |
+| [gcp.nix](gcp.nix) | GCP Compute Engine platform layer (`e2-micro`, UEFI, 2 GiB swapfile, Secret Manager host-key bootstrap, isolated `age.rekey` key). | `torii-chan-gcp` |
 | [fs-hdd.nix](fs-hdd.nix) | Filesystem declarations for USB SATA HDD root deployment. | `torii-chan-hdd` |
 | [fs-sd.nix](fs-sd.nix) | Filesystem declarations for MicroSD root deployment. | `torii-chan-sd` |
 | [sd-installer.nix](sd-installer.nix) | Minimal bootstrap installer definition for Orange Pi Zero 3. | `torii-chan-sd-installer` |

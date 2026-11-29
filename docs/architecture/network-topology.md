@@ -17,7 +17,7 @@ flowchart TD
 
     subgraph SiteT["【拠点T】 (LAN: 192.168.0.0/24)"]
         TRouter["拠点Tルータ (192.168.0.1)"]
-        Torii["torii-chan (10.0.0.1 / 192.168.0.128)<br>Orange Pi Zero 3 SBC<br>・プライマリ Lighthouse & Relay<br>・Cloudflare DDNS 自動更新<br>・ポートフォワード (:25565)<br>・非常用 SSH (torii-chan.099102.xyz)"]
+        Torii["torii-chan (10.0.0.1 / 192.168.0.128)<br>Orange Pi Zero 3 SBC<br>・プライマリ Lighthouse & Relay<br>・死活監視ハートビート送信 (Worker DDNS)<br>・ポートフォワード (:25565)<br>・非常用 SSH (torii-chan.099102.xyz)"]
         TRouter --- Torii
     end
 
@@ -79,7 +79,7 @@ flowchart TD
 - 同一 LAN (拠点A 内など) にあるノード間は直接通信し，拠点間など直接到達できない場合は Lighthouse / Relay (`torii-chan`) を経由して接続する．
 
 ### 3.2 外部公開とポートフォワーディング
-- 拠点Tの `torii-chan` 上で稼働する Cloudflare DDNS サービスが，動的グローバル IPv4 アドレスを検知して本番 A レコード (`torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk`) および SBC の WAN IP 追跡用 A レコード (`torii-chan-sbc.t3u.uk`) を自動更新する．
+- 拠点Tの `torii-chan` が Cloudflare Worker (`torii-chan-failover`) へ定期ハートビートを送信し，Worker が送信元の動的グローバル IPv4 アドレスを検知して SBC 追跡用 A レコード (`torii-chan-sbc.t3u.uk`) および通常時の本番 A レコード (`torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk`) を自動更新する．
 - 拠点T 障害時は，Google Cloud 大阪リージョン (`asia-northeast2-a`) のオンデマンド待機 VM (`torii-chan-gcp`) を `just gcp up` で起動し，本番 A レコードを VM の外部 IPv4 へ切り替える．切り戻し時は `just gcp down` が VM を停止したうえで `torii-chan-sbc.t3u.uk` の解決先へ DNS を復元する (手順は [../operations/gcp-failover.md](../operations/gcp-failover.md) 参照)．
 - 外部から届いた Minecraft トラフィック (TCP 25565) は，`torii-chan` の NixOS 標準ファイアウォール (iptables バックエンド，`networking.nat`) により Nebula トンネルを経由して拠点Aの `shosoin-tan` (`10.0.0.4:25565`) へ DNAT 転送する．
 
