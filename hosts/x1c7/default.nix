@@ -78,17 +78,19 @@
     };
   });
 
-  my.services.printing.enable = true;
-  my.services.scanning.enable = true;
+  my.services = {
+    printing.enable = true;
+    scanning.enable = true;
 
-  my.services.desktop = {
-    greetd = {
-      greeterOutput.name = "eDP-1";
-      greeterWallpaper = "${
-        config.users.users.${config.my.user.name}.home
-      }/Pictures/wallpapers/PTITSA/144133008_p0.jpg";
+    desktop = {
+      greetd = {
+        greeterOutput.name = "eDP-1";
+        greeterWallpaper = "${
+          config.users.users.${config.my.user.name}.home
+        }/Pictures/wallpapers/PTITSA/144133008_p0.jpg";
+      };
+      bluetooth.experimental = true;
     };
-    bluetooth.experimental = true;
   };
 
   home-manager.users.${config.my.user.name} = {
