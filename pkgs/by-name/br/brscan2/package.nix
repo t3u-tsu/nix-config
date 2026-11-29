@@ -61,7 +61,8 @@ stdenv.mkDerivation (finalAttrs: {
 
     echo brother2 > $out/etc/sane.d/dll.d/brother2.conf
 
-    cat > $out/etc/udev/rules.d/60-brother-brscan2.rules <<RULES
+    {
+      cat <<'RULES'
     # Brother MFP scanner interfaces, from brother-udev-rule-type1 1.0.0-1
     # (NN-brother-mfp-type1.rules) with legacy SYSFS keys rewritten to ATTR.
     ACTION!="add", GOTO="brother_mfp_end"
@@ -73,11 +74,16 @@ stdenv.mkDerivation (finalAttrs: {
     LABEL="brother_mfp_udev_2"
     ATTRS{bInterfaceClass}=="0ff", ATTRS{bInterfaceSubClass}=="0ff", ATTRS{bInterfaceProtocol}=="0ff", ENV{libsane_matched}="yes"
     # The interface-level match above never fires on the parent usb_device,
-    # where DEVNAME lives; tag it too so the NixOS scanner ACL and systemd
-    # uaccess rules grant access to the /dev/bus/usb node.
-    ENV{DEVTYPE}=="usb_device", ATTRS{idVendor}=="04f9", ATTRS{idProduct}=="01be", ENV{libsane_matched}="yes"
-    LABEL="brother_mfp_end"
+    # where DEVNAME lives; tag every brscan2 model ID so NixOS scanner ACL and
+    # systemd uaccess rules grant access to the /dev/bus/usb node.
     RULES
+      grep -h -E '^0x[0-9a-fA-F]+,' \
+        usr/local/Brother/sane/Brsane2.ini \
+        usr/local/Brother/sane/models2/*.ini \
+        | awk -F, '{ printf "ENV{DEVTYPE}==\"usb_device\", ATTRS{idProduct}==\"%04x\", ENV{libsane_matched}=\"yes\"\n", strtonum($1) }' \
+        | sort -u
+      echo 'LABEL="brother_mfp_end"'
+    } > $out/etc/udev/rules.d/60-brother-brscan2.rules
 
     runHook postInstall
   '';

@@ -60,7 +60,8 @@ stdenv.mkDerivation (finalAttrs: {
       --replace-fail "strcpy(media_command,p+strlen(MEDIAEQ1));" "strncpy(media_command,p+strlen(MEDIAEQ1),sizeof(media_command)-1);" \
       --replace-fail "strcpy(media_command,p+strlen(MEDIAEQ2));" "strncpy(media_command,p+strlen(MEDIAEQ2),sizeof(media_command)-1);" \
       --replace-fail "strcpy(output[i],p);" "strncpy(output[i],p,29); output[i][29] = 0;" \
-      --replace-fail "option[sizeof(option)] = 0;" "option[sizeof(option)-1] = 0;"
+      --replace-fail "option[sizeof(option)] = 0;" "option[sizeof(option)-1] = 0;" \
+      --replace-fail 'sprintf(tmp,"%s  %s",tmp_op,tmp_n );' 'snprintf(tmp,sizeof(tmp),"%s  %s",tmp_op,tmp_n);'
     cc -o brcupsconfpt1 ink3_GPL_src_101-1/cupswrapper${model}_src/brcupsconfig/brcupsconfig.c
 
     runHook postBuild
@@ -87,7 +88,9 @@ stdenv.mkDerivation (finalAttrs: {
 
     # The proprietary i386 brprintconf binary links fopen@GLIBC_2.1 and
     # rename@GLIBC_2.0 so libredirect cannot intercept its writes to
-    # /usr/local/Brother; replace it on PATH with a shim targeting BR_JOB_INF.
+    # /usr/local/Brother; remove it and provide a shim targeting BR_JOB_INF.
+    rm -f $out/usr/bin/brprintconf_${model}
+    rmdir --ignore-fail-on-non-empty $out/usr/bin
     cat > $out/bin/brprintconf_${model} <<'EOF'
     #!${stdenv.shell}
     rc="''${BR_JOB_INF:?}/br${model}rc"
