@@ -362,7 +362,7 @@ function formatDuration(sec) {
 }
 
 function formatLoad(load) {
-  if (Array.isArray(load)) return load.map((n) => n.toFixed(2)).join(", ");
+  if (Array.isArray(load)) return load.map((n) => n.toFixed(2)).join(" / ");
   if (typeof load === "string") return load;
   return "n/a";
 }
@@ -378,7 +378,7 @@ function formatRam(metrics) {
 function formatServices(services) {
   if (!services) return "n/a";
   return Object.entries(services)
-    .map(([name, status]) => `${name}: ${status}`)
+    .map(([name, status]) => `${name} \`${status}\``)
     .join(" / ");
 }
 
@@ -874,32 +874,32 @@ async function buildStatusEmbed(env) {
   try {
     const token = await getGcpAccessToken(env);
     const gce = await getGceInstance(env, token);
-    gceText = gce.externalIp ? `${gce.status} (${gce.externalIp})` : gce.status;
+    gceText = gce.externalIp ? `\`${gce.status}\` (\`${gce.externalIp}\`)` : `\`${gce.status}\``;
   } catch (err) {
     console.error("Discord /torii status GCE query failed:", err);
   }
 
   const activeHost =
     state.transition === "failing_over"
-      ? "切替中 (SBC → GCP)"
+      ? "切替中 (**SBC → GCP**)"
       : state.transition === "failing_back"
-        ? "切戻し中 (GCP → SBC)"
+        ? "切戻し中 (**GCP → SBC**)"
         : state.mode === "FAILOVER"
-          ? "GCP (代替)"
-          : "SBC (通常)";
+          ? "**GCP** (代替)"
+          : "**SBC** (通常)";
   const autoText = state.paused ? "一時停止" : env.AUTO_ENABLED === "true" ? "有効" : "無効";
+  const pingText = ageSec !== null ? `${formatDuration(ageSec)} 前` : "未受信";
+  const sbcIp = state.sbcSyncedIp ?? state.sbcIp;
   const color = state.transition ? COLOR_AMBER : state.mode === "NORMAL" ? COLOR_GREEN : COLOR_RED;
 
   return {
-    title: "torii-chan / status",
+    title: "torii-chan",
+    description: [
+      `稼働先: ${activeHost} / 自動切替: ${autoText}`,
+      `最終応答: ${pingText}${sbcIp ? ` (\`${sbcIp}\`)` : ""}`,
+      `待機 GCE: ${gceText}`,
+    ].join("\n"),
     color,
-    fields: [
-      { name: "稼働先", value: activeHost, inline: true },
-      { name: "自動切替", value: autoText, inline: true },
-      { name: "最終応答", value: ageSec !== null ? `${formatDuration(ageSec)} 前` : "未受信", inline: true },
-      { name: "GCE", value: gceText, inline: true },
-      { name: "SBC IP", value: state.sbcSyncedIp ?? state.sbcIp ?? "不明", inline: true },
-    ],
     timestamp: new Date().toISOString(),
   };
 }
@@ -931,31 +931,26 @@ async function buildSysEmbed(env) {
 
   if (!metrics) {
     return {
-      title: "torii-chan / sys",
+      title: "torii-chan",
       description: "メトリクス未取得",
       color: COLOR_AMBER,
     };
   }
 
+  const tempText = metrics.cpuTempC !== null ? `${metrics.cpuTempC.toFixed(1)} °C` : "n/a";
+  const diskText = metrics.diskUsedPct !== null ? `${metrics.diskUsedPct}%` : "n/a";
+
   return {
-    title: `torii-chan / sys (${metrics.host ?? "sbc"})`,
+    title: `torii-chan (${metrics.host ?? "sbc"})`,
+    description: [
+      `稼働時間: ${formatDuration(metrics.uptimeSec)}`,
+      `CPU 温度: ${tempText}`,
+      `Load Avg (1m / 5m / 15m): ${formatLoad(metrics.load)}`,
+      `メモリ: ${formatRam(metrics)}`,
+      `ディスク (/): ${diskText}`,
+      `サービス: ${formatServices(metrics.services)}`,
+    ].join("\n"),
     color: source === "ライブ" ? COLOR_GREEN : COLOR_BLUE,
-    fields: [
-      { name: "稼働時間", value: formatDuration(metrics.uptimeSec), inline: true },
-      {
-        name: "CPU 温度",
-        value: metrics.cpuTempC !== null ? `${metrics.cpuTempC.toFixed(1)} °C` : "n/a",
-        inline: true,
-      },
-      { name: "負荷", value: formatLoad(metrics.load), inline: true },
-      { name: "メモリ", value: formatRam(metrics), inline: true },
-      {
-        name: "ディスク",
-        value: metrics.diskUsedPct !== null ? `${metrics.diskUsedPct}%` : "n/a",
-        inline: true,
-      },
-      { name: "サービス", value: formatServices(metrics.services), inline: false },
-    ],
     footer: { text: source },
     timestamp: metrics.reportedAtIso ?? new Date().toISOString(),
   };
@@ -963,16 +958,31 @@ async function buildSysEmbed(env) {
 
 async function buildFailoverEmbed(env, dryRun) {
   const result = await evaluateFailover(env, { dryRun });
-  const fields = [{ name: "結果", value: String(result.action), inline: true }];
-  if (result.reason) fields.push({ name: "理由", value: String(result.reason), inline: true });
-  if (result.gceIp) fields.push({ name: "GCE IP", value: result.gceIp, inline: true });
-  if (result.sbcIp) fields.push({ name: "SBC IP", value: result.sbcIp, inline: true });
-  if (result.gceStatus) fields.push({ name: "GCE", value: result.gceStatus, inline: true });
-  if (result.pingAgeSec !== undefined) {
-    fields.push({ name: "最終応答", value: `${formatDuration(result.pingAgeSec)} 前`, inline: true });
-  }
-  if (result.stableSec !== undefined) {
-    fields.push({ name: "安定継続", value: formatDuration(result.stableSec), inline: true });
+  const reasonMap = {
+    healthy: "正常稼働中",
+    paused: "自動切替が一時停止中",
+    no_ping_received: "ハートビート未受信",
+    sbc_still_down: "SBC 応答なし継続中",
+    awaiting_stable_recovery: "SBC 復旧安定待ち",
+    missing_sbc_ip: "SBC IP 不明",
+    invalid_sbc_ipv4: "SBC IPv4 不正",
+  };
+
+  let summary;
+  if (result.action === "failover") {
+    summary = dryRun
+      ? `切替対象: SBC → GCP (最終応答 ${formatDuration(result.pingAgeSec)} 前)`
+      : `切替完了: SBC → GCP (\`${result.gceIp}\`)`;
+  } else if (result.action === "failback") {
+    summary = dryRun
+      ? `切戻し対象: GCP → SBC (安定継続 ${formatDuration(result.stableSec)})`
+      : `切戻し完了: GCP → SBC (\`${result.sbcIp}\`)`;
+  } else if (result.action === "failover_pending" || result.action === "failback_pending") {
+    summary = `処理継続中 (GCE: \`${result.gceStatus}\`)`;
+  } else {
+    const reasonText = reasonMap[result.reason] ?? String(result.reason ?? "なし");
+    const extra = result.pingAgeSec !== undefined ? `・最終応答 ${formatDuration(result.pingAgeSec)} 前` : "";
+    summary = `変更なし (${reasonText}${extra})`;
   }
 
   const color =
@@ -983,9 +993,9 @@ async function buildFailoverEmbed(env, dryRun) {
         : COLOR_BLUE;
 
   return {
-    title: dryRun ? "torii-chan / failover (dry-run)" : "torii-chan / failover",
+    title: dryRun ? "torii-chan (dry-run)" : "torii-chan",
+    description: summary,
     color,
-    fields,
     timestamp: new Date().toISOString(),
   };
 }
