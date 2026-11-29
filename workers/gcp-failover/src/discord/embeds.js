@@ -46,12 +46,12 @@ export async function buildStatusEmbed(env) {
   const failoverAfterSec = Number(env.FAILOVER_AFTER_SEC || 180);
 
   let gcpStatus = "Unavailable";
-  let gcpIp = "—";
+  let gcpIp = null;
   try {
     const token = await getGcpAccessToken(env);
     const gce = await getGceInstance(env, token);
     gcpStatus = GCE_STATUS_LABELS[gce.status] ?? gce.status;
-    gcpIp = gce.externalIp ?? "—";
+    gcpIp = gce.externalIp ?? null;
   } catch (err) {
     console.error("Discord /torii status GCE query failed:", err);
   }
@@ -66,7 +66,7 @@ export async function buildStatusEmbed(env) {
           : "SBC";
   const autoText = state.paused ? "Paused" : env.AUTO_ENABLED === "true" ? "Enabled" : "Disabled";
   const sbcStatus = state.lastPingMs === null ? "Unknown" : ageSec < failoverAfterSec ? "Online" : "Offline";
-  const sbcIp = state.sbcSyncedIp ?? state.sbcIp ?? "—";
+  const sbcIp = state.sbcSyncedIp ?? state.sbcIp ?? null;
   const color = state.transition ? COLOR_AMBER : state.mode === "NORMAL" ? COLOR_GREEN : COLOR_RED;
 
   return {
@@ -75,8 +75,8 @@ export async function buildStatusEmbed(env) {
       { name: "Active", value: activeHost, inline: true },
       { name: "Auto-Failover", value: autoText, inline: true },
       { name: "Last Ping", value: ageSec !== null ? `${formatDuration(ageSec)} ago` : "Never", inline: true },
-      { name: "SBC", value: `${sbcStatus} · ${sbcIp}`, inline: true },
-      { name: "GCP", value: `${gcpStatus} · ${gcpIp}`, inline: true },
+      { name: "SBC", value: sbcIp ? `${sbcStatus}\n\`${sbcIp}\`` : sbcStatus, inline: true },
+      { name: "GCP", value: gcpIp ? `${gcpStatus}\n\`${gcpIp}\`` : gcpStatus, inline: true },
     ],
     color,
     timestamp: new Date().toISOString(),
@@ -218,11 +218,11 @@ export function buildHelpEmbed() {
     title: "Commands",
     description: [
       "`/torii status` — Active host, SBC/GCP status, and last ping",
-      "`/torii sys` — CPU temp, load, memory, disk, and services",
-      "`/torii log` — Recent failover, DDNS, and error history · last 20",
-      "`/torii pause` — Pause automatic failover · confirmation required",
-      "`/torii resume` — Resume automatic failover · confirmation required",
-      "`/torii failover [dry_run]` — Evaluate failover · default dry_run=true, false requires confirmation",
+      "`/torii sys` — Host metrics and service status",
+      "`/torii log` — Recent failover and DDNS events",
+      "`/torii pause` — Pause automatic failover",
+      "`/torii resume` — Resume automatic failover",
+      "`/torii failover [dry_run]` — Run failover evaluation",
       "`/torii help` — Show this list",
     ].join("\n"),
     color: COLOR_BLUE,
