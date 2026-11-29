@@ -25,15 +25,15 @@ my.services.minecraft-discord-bridge = {
     discord.admin_guild_id = "1457...";
     database.path = "/var/lib/minecraft-discord-bridge/bridge.db";
     bridge.socket_path = "/run/minecraft-discord-bridge/bridge.sock";
-    servers.nitac23s = {
+    servers.my-server = {
       network = "tcp";
       address = "127.0.0.1:25575";
-      whitelist_path = "/srv/minecraft/nitac23s/whitelist.json";
+      whitelist_path = "/srv/minecraft/my-server/whitelist.json";
       bedrock_prefix = ".";
     };
   };
   environmentFiles = [ config.age.secrets.bridge_env.path ];
-  environmentSecretFiles.RCON_PASS_nitac23s = config.my.services.minecraft.rconSecretPath;
+  environmentSecretFiles.RCON_PASS_my-server = config.my.services.minecraft.rconSecretPath;
 };
 ```
 
@@ -48,10 +48,10 @@ Communicate with the running daemon over its UNIX domain socket using `nc`. Each
 echo '{"v":1,"op":"status"}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
 
 # Issue a single-use token valid for two weeks
-echo '{"v":1,"op":"invite.create","server":"nitac23s","name":"AdminTeam","ttl_days":14}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
+echo '{"v":1,"op":"invite.create","server":"my-server","name":"AdminTeam","ttl_days":14}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
 
 # Add a Bedrock (Xbox) player
-echo '{"v":1,"op":"whitelist.add","server":"nitac23s","username":"Gamertag","bedrock":true}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
+echo '{"v":1,"op":"whitelist.add","server":"my-server","username":"Gamertag","bedrock":true}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
 ```
 
 ## References
