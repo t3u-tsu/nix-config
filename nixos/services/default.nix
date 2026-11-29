@@ -10,5 +10,6 @@
     ./llama
     ./minecraft
     ./printing
+    ./scanning
   ];
 }

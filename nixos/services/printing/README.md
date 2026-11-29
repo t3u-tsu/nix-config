@@ -13,7 +13,7 @@ The driver package in `pkgs/by-name/br/brother-dcp750cn/` bundles the i386 LPR f
 ## Limitations
 
 - Per-job print options that the proprietary `brprintconf` tool persists (media type, color matching) fall back to the defaults in `brdcp750cnrc` (patched to A4) because `/usr/local/Brother` is not writable on NixOS.
-- The scanner part of the DCP-750CN is not configured yet (`brscan3`).
+- The scanner side of the DCP-750CN is handled by [nixos/services/scanning/](../scanning/README.md).
 
 ## References
 

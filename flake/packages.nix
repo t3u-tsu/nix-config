@@ -22,6 +22,7 @@
             config.allowUnfree = true;
           })
           brother-dcp750cn
+          brscan2
           ;
       };
     };

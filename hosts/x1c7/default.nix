@@ -79,6 +79,7 @@
   });
 
   my.services.printing.enable = true;
+  my.services.scanning.enable = true;
 
   my.services.desktop = {
     greetd = {

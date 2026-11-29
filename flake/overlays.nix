@@ -20,6 +20,7 @@
 
     (final: prev: {
       brother-dcp750cn = final.callPackage ../pkgs/by-name/br/brother-dcp750cn/package.nix { };
+      brscan2 = final.callPackage ../pkgs/by-name/br/brscan2/package.nix { };
 
       unstable = import inputs.nixpkgs-unstable {
         inherit (prev.stdenv.hostPlatform) system;
