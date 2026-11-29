@@ -41,7 +41,7 @@ my.services.minecraft-discord-bridge = {
 
 ## CLI Operations
 
-Communicate with the running daemon over its UNIX domain socket using `nc`. Each line is a v1 JSON request (`{"v":1,"op":...}`); responses are `{"v":1,"ok":true,"data":...,"result":...}` or `{"v":1,"ok":false,"error":"..."}`. Available ops: `status`, `invite.create`, `invite.list`, `invite.revoke`, `links.list`, `links.unlink`, `links.set_join`, `whitelist.list`, `whitelist.add`, `whitelist.remove`. Tokens are single-use by default (`max_uses` 0 = unlimited, `ttl_days` 0 = never expires).
+Communicate with the running daemon over its UNIX domain socket using `nc`. Each line is one v1 JSON request (`{"v":1,"op":...}`); each reply is one JSON response (`data`, `result`, or `error`). Available ops: `status`, `invite.create`, `invite.list`, `invite.revoke`, `links.list`, `links.unlink`, `links.set_join`, `whitelist.list`, `whitelist.add`, `whitelist.remove`. Tokens are single-use by default (`max_uses` 0 = unlimited, `ttl_days` 0 = never expires). Connections are only accepted from the bridge process UID, root, and `settings.bridge.socket_allowed_uids`.
 
 ```bash
 # Query daemon status
@@ -53,8 +53,6 @@ echo '{"v":1,"op":"invite.create","server":"nitac23s","name":"AdminTeam","ttl_da
 # Add a Bedrock (Xbox) player
 echo '{"v":1,"op":"whitelist.add","server":"nitac23s","username":"Gamertag","bedrock":true}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
 ```
-
-A legacy text protocol (`status`, `invite-create <srv> <name> [max_uses] [ttl_days]`, `invite-list`, `invite-revoke <token>`, `links`, `unlink <guild_id>`, `whitelist <srv> <add|remove|list> [user]`) is still accepted on the same socket; in it, Bedrock names are prefixed with `bedrock_prefix`.
 
 ## References
 
