@@ -54,6 +54,13 @@ stdenv.mkDerivation (finalAttrs: {
     runHook preBuild
 
     tar -xzf ${finalAttrs.gplSrc}
+    # Fix stack buffer overflows triggered by _FORTIFY_SOURCE when CUPS passes
+    # long option strings (e.g. job-uuid alongside PageSize/media).
+    substituteInPlace ink3_GPL_src_101-1/cupswrapper${model}_src/brcupsconfig/brcupsconfig.c \
+      --replace-fail "strcpy(media_command,p+strlen(MEDIAEQ1));" "strncpy(media_command,p+strlen(MEDIAEQ1),sizeof(media_command)-1);" \
+      --replace-fail "strcpy(media_command,p+strlen(MEDIAEQ2));" "strncpy(media_command,p+strlen(MEDIAEQ2),sizeof(media_command)-1);" \
+      --replace-fail "strcpy(output[i],p);" "strncpy(output[i],p,29); output[i][29] = 0;" \
+      --replace-fail "option[sizeof(option)] = 0;" "option[sizeof(option)-1] = 0;"
     cc -o brcupsconfpt1 ink3_GPL_src_101-1/cupswrapper${model}_src/brcupsconfig/brcupsconfig.c
 
     runHook postBuild
