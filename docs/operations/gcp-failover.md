@@ -117,7 +117,7 @@ just gcp deploy-image
 
 ### Step 9: 自動フェイルオーバー Worker の状態確認と一時停止・再開
 
-Cloudflare Worker (`torii-chan-failover`) の自動フェイルオーバー状態を確認・操作する．認証には環境変数 `HEARTBEAT_TOKEN` またはロック解除済みの Bitwarden セッション (`just secret unlock`) を使用する．
+Cloudflare Worker (`torii-chan-failover`) の自動フェイルオーバー状態を確認・操作する．認証には環境変数 `HEARTBEAT_TOKEN` または Bitwarden セッションを使用する．対話端末上で Bitwarden がロックされている場合，`just gcp auto` / `up` / `down` / `deploy-image` はその場でロック解除プロンプトを表示してセッションを取得するため，事前に `just secret unlock` を実行する必要はない (非対話環境では `HEARTBEAT_TOKEN` または `BW_SESSION` を指定する)．
 
 ```bash
 just gcp auto status

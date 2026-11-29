@@ -125,7 +125,7 @@ proc main(; argv) {
 
     var tok = worker_try_token(_this_dir ++ '/../..')
     if (tok === '') {
-      echo 'WARNING: Worker auto-failover pause skipped (HEARTBEAT_TOKEN unset and Bitwarden locked)' >&2
+      echo 'WARNING: Worker auto-failover pause skipped (HEARTBEAT_TOKEN is unset and Bitwarden could not be unlocked)' >&2
     } else {
       var st = worker_get_status(tok)
       if (st === null) {
