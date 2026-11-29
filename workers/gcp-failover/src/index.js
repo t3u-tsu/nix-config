@@ -5,6 +5,7 @@ const POLL_MAX_ATTEMPTS = 10;
 const DEFAULT_STATE = Object.freeze({
   mode: "NORMAL",
   paused: false,
+  pausedAtMs: null,
   lastPingMs: null,
   recoveredSinceMs: null,
   sbcIp: null,
@@ -272,15 +273,22 @@ async function performFailback(env, state, now, { dryRun }) {
 }
 
 async function evaluateFailover(env, { dryRun }) {
-  const state = await loadState(env);
+  let state = await loadState(env);
+  const now = Date.now();
   if (state.paused === true) {
-    return { action: "noop", reason: "paused", mode: state.mode, paused: true, dryRun };
+    const maxPauseMs = Number(env.MAX_PAUSE_SEC || 3600) * 1000;
+    if (state.pausedAtMs !== null && now - state.pausedAtMs >= maxPauseMs) {
+      const latest = await loadState(env);
+      state = { ...latest, paused: false, pausedAtMs: null };
+      await saveState(env, state);
+    } else {
+      return { action: "noop", reason: "paused", mode: state.mode, paused: true, dryRun };
+    }
   }
   if (state.lastPingMs === null) {
     return { action: "noop", reason: "no_ping_received", mode: state.mode, dryRun };
   }
 
-  const now = Date.now();
   const pingAgeMs = now - state.lastPingMs;
   const failoverAfterMs = Number(env.FAILOVER_AFTER_SEC) * 1000;
   const failbackStableMs = Number(env.FAILBACK_STABLE_SEC) * 1000;
@@ -354,6 +362,7 @@ async function handleStatus(env) {
     mode: state.mode,
     autoEnabled: env.AUTO_ENABLED === "true",
     paused: Boolean(state.paused),
+    pausedAtIso: state.pausedAtMs !== null ? new Date(state.pausedAtMs).toISOString() : null,
     lastPingIso: state.lastPingMs !== null ? new Date(state.lastPingMs).toISOString() : null,
     ageSec,
     sbcIp: state.sbcIp,
@@ -384,8 +393,14 @@ async function handleMode(request, env) {
   const state = await loadState(env);
   const mode = body.mode ?? state.mode;
   const paused = body.paused ?? Boolean(state.paused);
+  let pausedAtMs = state.pausedAtMs;
+  if (paused && (!state.paused || state.pausedAtMs === null)) {
+    pausedAtMs = Date.now();
+  } else if (!paused) {
+    pausedAtMs = null;
+  }
   const recoveredSinceMs = mode === "NORMAL" ? null : state.recoveredSinceMs;
-  const next = { ...state, mode, paused, recoveredSinceMs };
+  const next = { ...state, mode, paused, pausedAtMs, recoveredSinceMs };
   await saveState(env, next);
   return jsonResponse({ ok: true, mode: next.mode, paused: next.paused });
 }
@@ -397,13 +412,16 @@ async function handleTrigger(url, env) {
 
 export default {
   async fetch(request, env) {
-    if (!(await isAuthorized(request, env.HEARTBEAT_TOKEN))) {
+    const url = new URL(request.url);
+    const route = `${request.method} ${url.pathname}`;
+    const expectedToken =
+      route === "POST /ping" ? env.HEARTBEAT_TOKEN : (env.ADMIN_TOKEN || env.HEARTBEAT_TOKEN);
+    if (!(await isAuthorized(request, expectedToken))) {
       return jsonResponse({ error: "unauthorized" }, 401);
     }
 
-    const url = new URL(request.url);
     try {
-      switch (`${request.method} ${url.pathname}`) {
+      switch (route) {
         case "POST /ping":
           return await handlePing(request, env);
         case "GET /status":
@@ -416,7 +434,8 @@ export default {
           return jsonResponse({ error: "not_found" }, 404);
       }
     } catch (err) {
-      return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 500);
+      console.error(err);
+      return jsonResponse({ error: "internal_error" }, 500);
     }
   },
 

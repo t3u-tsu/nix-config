@@ -12,7 +12,7 @@ let
     name = "torii-chan-heartbeat";
     runtimeInputs = [ pkgs.curl ];
     text = ''
-      exec curl -4 -fsS --max-time 10 -X POST -H "Authorization: Bearer $[ENV.HEARTBEAT_TOKEN]" $[ENV.HEARTBEAT_URL]
+      write -- $"Authorization: Bearer $[ENV.HEARTBEAT_TOKEN]" | curl -4 -fsS --max-time 10 -X POST -H '@-' $[ENV.HEARTBEAT_URL]
     '';
   };
 in
