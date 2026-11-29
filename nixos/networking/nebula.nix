@@ -182,6 +182,13 @@ in
 
     networking.firewall.trustedInterfaces = [ networkName ];
 
+    # Wait for NTP sync so RTC-less hosts (e.g. Orange Pi Zero 3) do not reject
+    # certificates as not-yet-valid on cold boot.
+    systemd.services."nebula@${networkName}" = {
+      after = [ "time-sync.target" ];
+      wants = [ "time-sync.target" ];
+    };
+
     age.secrets.nebula_key = {
       rekeyFile = ../../secrets/master/hosts/${config.networking.hostName}/nebula_key.age;
       group = serviceUser;
