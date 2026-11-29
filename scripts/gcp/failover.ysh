@@ -6,16 +6,19 @@
 #   ysh scripts/gcp/failover.ysh status
 #   ysh scripts/gcp/failover.ysh up [--skip-dns]
 #   ysh scripts/gcp/failover.ysh down [--skip-dns] [--ip <WAN_IP>]
+#   ysh scripts/gcp/failover.ysh auto <status | pause | resume>
 
 source $_this_dir/../lib/common.ysh
+source $_this_dir/lib/worker.ysh
 
 shopt --unset verbose_errexit
 
+const REPO_ROOT = _this_dir ++ '/../..'
 # Keep in sync with nixos/services/gateway/ddns.nix.
 const PROD_DOMAINS = ['torii-chan.t3u.uk', 'mc.t3u.uk', '*.mc.t3u.uk']
 
 proc usage(; ; to_stderr=false) {
-  var msg = u'usage: ysh scripts/gcp/failover.ysh <status | up [--skip-dns] | down [--skip-dns] [--ip <WAN_IP>]>'
+  var msg = u'usage: ysh scripts/gcp/failover.ysh <status | up [--skip-dns] | down [--skip-dns] [--ip <WAN_IP>] | auto <status | pause | resume>>'
   if (to_stderr) { echo $msg >&2 } else { echo $msg }
 }
 
@@ -112,6 +115,59 @@ proc cmd_status(; instance, zone, sbc_host) {
   }
 }
 
+proc sync_worker_mode(; mode) {
+  var token = worker_try_token(REPO_ROOT)
+  if (token === '') {
+    echo $"WARNING: Worker mode sync skipped (HEARTBEAT_TOKEN unset and Bitwarden locked)" >&2
+    return
+  }
+  if (worker_post_mode(token, {'mode': mode})) {
+    echo $"Worker mode synced: ${mode}"
+  } else {
+    echo $"WARNING: failed to sync Worker mode to ${mode}" >&2
+  }
+}
+
+func fmt_val(v) {
+  if (v === null or v === '') { return ('(none)') }
+  return ($"${v}")
+}
+
+proc cmd_auto(; action) {
+  var token = worker_try_token(REPO_ROOT)
+  if (token === '') {
+    die "HEARTBEAT_TOKEN unset and Bitwarden locked; run 'just secret unlock'"
+  }
+  case (action) {
+    ('status') {
+      var st = worker_get_status(token)
+      if (st === null) { die $"failed to fetch Worker status from $[worker_url()]" }
+      echo $"Worker URL   : $[worker_url()]"
+      echo $"Mode         : $[fmt_val(get(st, 'mode', null))]"
+      echo $"Auto Enabled : $[fmt_val(get(st, 'autoEnabled', null))]"
+      echo $"Paused       : $[fmt_val(get(st, 'paused', null))]"
+      echo $"Last Ping    : $[fmt_val(get(st, 'lastPingIso', null))]"
+      echo $"Ping Age (s) : $[fmt_val(get(st, 'ageSec', null))]"
+      echo $"SBC IP       : $[fmt_val(get(st, 'sbcIp', null))]"
+      echo $"GCE Status   : $[fmt_val(get(st, 'gceStatus', null))]"
+      echo $"GCE IP       : $[fmt_val(get(st, 'gceIp', null))]"
+    }
+    ('pause') {
+      if (not worker_post_mode(token, {'paused': true})) {
+        die 'failed to pause Worker auto-failover'
+      }
+      echo 'Worker auto-failover paused'
+    }
+    ('resume') {
+      if (not worker_post_mode(token, {'paused': false})) {
+        die 'failed to resume Worker auto-failover'
+      }
+      echo 'Worker auto-failover resumed'
+    }
+    (else) { usage (to_stderr=true); exit 2 }
+  }
+}
+
 proc cmd_up(; instance, zone, cf_zone, skip_dns) {
   require_cmd 'gcloud'
   if (not skip_dns) { cf_verify_zone $cf_zone }
@@ -119,7 +175,10 @@ proc cmd_up(; instance, zone, cf_zone, skip_dns) {
   var ip = $(gcloud compute instances describe $instance --zone=$zone --format='value(networkInterfaces[0].accessConfigs[0].natIP)').trim()
   if (ip === '') { die $"GCE instance ${instance} has no external IP after start" }
   echo $"GCE instance ${instance} is running at ${ip}"
-  if (not skip_dns) { cf_update_dns (cf_zone, ip) }
+  if (not skip_dns) {
+    cf_update_dns (cf_zone, ip)
+    sync_worker_mode ('FAILOVER')
+  }
 }
 
 proc cmd_down(; instance, zone, cf_zone, sbc_host, skip_dns, target_ip) {
@@ -140,6 +199,7 @@ proc cmd_down(; instance, zone, cf_zone, sbc_host, skip_dns, target_ip) {
   echo $"GCE instance ${instance} stopped"
   if (skip_dns) { return }
   cf_update_dns (cf_zone, ip)
+  sync_worker_mode ('NORMAL')
 }
 
 proc main(; argv) {
@@ -150,6 +210,12 @@ proc main(; argv) {
   var sbc_host = get(ENV, 'SBC_DNS_HOST', 'torii-chan-sbc.t3u.uk')
   var subcmd = argv[0]
   var rest = argv[1:]
+  if (subcmd === 'auto') {
+    if (len(rest) === 1 and (rest[0] === '-h' or rest[0] === '--help')) { usage; exit 0 }
+    if (len(rest) !== 1) { usage (to_stderr=true); exit 2 }
+    cmd_auto (rest[0])
+    return
+  }
   var skip_dns = false
   var target_ip = ''
   var i = 0

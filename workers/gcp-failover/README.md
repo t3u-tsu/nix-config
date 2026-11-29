@@ -9,10 +9,11 @@ All HTTP routes require `Authorization: Bearer <HEARTBEAT_TOKEN>` (verified via 
 | Route | Purpose |
 | :--- | :--- |
 | `POST /ping` | Records SBC heartbeat timestamp and `CF-Connecting-IP` in KV (`FAILOVER_STATE`) |
-| `GET /status` | Returns current KV state alongside live GCE instance status and external IP |
+| `GET /status` | Returns current KV state (`mode`, `paused`, heartbeat metadata) alongside live GCE instance status and external IP |
+| `POST /mode` | Updates KV `mode` (`"NORMAL"` / `"FAILOVER"`) and/or `paused` (`boolean`) for CLI sync and maintenance |
 | `POST /trigger` | Runs failover/failback evaluation immediately (supports `?dry_run=1`) |
 
-A cron trigger (`*/2 * * * *`) runs the same evaluation automatically, respecting `AUTO_ENABLED` (`"false"` runs in dry-run mode).
+A cron trigger (`*/2 * * * *`) runs the same evaluation automatically, respecting `AUTO_ENABLED` (`"false"` runs in dry-run mode) and skipping actions with `reason: "paused"` while `paused` is `true`.
 
 ## Secrets and State
 
@@ -20,7 +21,7 @@ Non-sensitive defaults live in [wrangler.toml](wrangler.toml) (`[vars]`). Config
 
 | Binding / Secret | Description |
 | :--- | :--- |
-| `FAILOVER_STATE` (KV) | Single JSON key `"state"` tracking failover mode, last ping, and SBC IP |
+| `FAILOVER_STATE` (KV) | Single JSON key `"state"` tracking failover mode, `paused` flag, last ping, and SBC IP |
 | `GCP_PROJECT_ID` | Google Cloud project ID hosting `torii-chan-gcp` |
 | `GCP_SA_KEY` | JSON key for `torii-chan-watcher` (created out-of-band via `gcloud`) |
 | `CF_API_TOKEN` | Cloudflare API token with `Zone:Read` and `DNS:Edit` on `t3u.uk` |

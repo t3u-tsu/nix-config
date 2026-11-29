@@ -32,8 +32,9 @@ Operator maintenance scripts for fleet management, credential provisioning, and 
 | **Hardware Quirks** | | |
 | [hardware/restart-touchpad.ysh](hardware/restart-touchpad.ysh) | Recovers and rebinds the AMD I2C controller and Synaptics touchpad on HP Victus 16. | `ysh`, `pkexec` |
 | **GCP Failover** | | |
-| [gcp/failover.ysh](gcp/failover.ysh) | Stateless failover controller (`status`, `up`, `down`) for the `torii-chan-gcp` GCE VM and Cloudflare DNS records (`torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk`). | `ysh`, `gcloud`, `cf` (`cf auth login` or `CLOUDFLARE_API_TOKEN` for DNS updates) |
-| [gcp/deploy-image.ysh](gcp/deploy-image.ysh) | Builds the `torii-chan-gcp` NixOS GCE image, uploads to GCS, creates a temporary GCE image, applies OpenTofu, and removes staging artifacts (`--keep-image` to retain). | `ysh`, `nix`, `gcloud`, `tofu` |
+| [gcp/lib/worker.ysh](gcp/lib/worker.ysh) | Shared Cloudflare failover Worker HTTP client and non-interactive `HEARTBEAT_TOKEN` loader. | Sourced by GCP scripts (`curl`, optional `bw` + `age`) |
+| [gcp/failover.ysh](gcp/failover.ysh) | Failover controller (`status`, `up`, `down`, `auto`) for the `torii-chan-gcp` GCE VM, Cloudflare DNS records (`torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk`), and Worker state sync. | `ysh`, `gcloud`, `cf` (`cf auth login` or `CLOUDFLARE_API_TOKEN` for DNS updates), `curl` |
+| [gcp/deploy-image.ysh](gcp/deploy-image.ysh) | Builds the `torii-chan-gcp` NixOS GCE image, uploads to GCS, creates a temporary GCE image, pauses Worker auto-failover during OpenTofu apply, and removes staging artifacts (`--keep-image` to retain). | `ysh`, `nix`, `gcloud`, `tofu` |
 | **Host Installation & Provisioning** | | |
 | [install/init-host-key.sh](install/init-host-key.sh) | Wrapper that runs [init-host-key.ysh](install/init-host-key.ysh) and installs `oils-for-unix` / `openssh` through `nix-shell` when missing. | `bash`, `nix-shell`, `ssh-keygen` |
 | [install/init-host-key.ysh](install/init-host-key.ysh) | Generates the SSH host key in `<target_root>/etc/ssh` and prints the public key for `age.rekey.hostPubkey`. Reuses an existing key and refuses an unmounted target root. | `ysh`, `ssh-keygen`, `mountpoint` |
@@ -86,6 +87,7 @@ just gcp status
 just gcp up [--skip-dns]
 just gcp down [--skip-dns] [--ip <WAN_IP>]
 just gcp deploy-image [--keep-image]
+just gcp auto status | pause | resume
 ```
 
 ### Environment Variables (`secrets/`)

@@ -20,3 +20,7 @@ down *args:
 # Build, upload, and apply a fresh NixOS GCE image via OpenTofu.
 deploy-image *args:
     @ysh scripts/gcp/deploy-image.ysh "$@"
+
+# Inspect, pause, or resume the Cloudflare Worker auto-failover state.
+auto *args:
+    @ysh scripts/gcp/failover.ysh auto "$@"

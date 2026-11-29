@@ -1,6 +1,6 @@
 # GCP フェイルオーバー運用マニュアル (torii-chan-gcp)
 
-拠点T の物理 SBC (`torii-chan`) 障害時に，Google Cloud 大阪リージョン (`asia-northeast2-a`) のオンデマンド待機 VM (`torii-chan-gcp`) へ手動でフェイルオーバーし，復旧後に切り戻すための運用手順．
+拠点T の物理 SBC (`torii-chan`) 障害時に，Google Cloud 大阪リージョン (`asia-northeast2-a`) のオンデマンド待機 VM (`torii-chan-gcp`) へ手動 (`just gcp`) またはオプションの Cloudflare Worker による自動フェイルオーバーで切り替え，復旧後に切り戻すための運用手順．
 
 ## 1. 概要と前提条件
 
@@ -12,7 +12,7 @@
 | 待機コスト | 約 $0.52/月 (`pd-standard` 10 GiB ブートディスクのみ．静的 IP・カスタムイメージは保持しない) |
 | 稼働コスト | 約 $0.0157/時間 (`network_tier = "STANDARD"` により月 200 GiB まで無料エグレス．Google AI Pro の $10/月クレジット枠内) |
 | 実行権限 | GCP プロジェクト編集権限 (`gcloud` / ADC)，Cloudflare DNS 編集権限 (`cf auth login` または `CLOUDFLARE_API_TOKEN`)，Bitwarden Master 鍵 (`just secret rekey` 時) |
-| 必要ツール | `just`, `ysh`, `tofu` (OpenTofu), `gcloud` (`just gcp` は未導入時に `nix shell` で自動取得), `cf`, `nix` |
+| 必要ツール | `just`, `ysh`, `nix` (`nix develop` / `flake/dev.nix` により `gcloud`, `tofu`, `cf`, `dig`, `wrangler` を提供) |
 | ローカル設定 | `terraform/backend.hcl` (GCS ステートバケット設定)，`terraform/terraform.tfvars` (`gcp_project_id` 定義．いずれも Git 追跡外) |
 
 ### 1.1 作業前チェックリスト
@@ -65,7 +65,7 @@ just gcp deploy-image
 
 ### Step 4: 初回起動と鍵取得・Nebula 起動の検証
 
-DNS を変更せずに VM を起動し，`gcp-fetch-host-key.service` が Secret Manager からホスト鍵を取得して自動再起動し，`agenix.service` と `nebula@main.service` が正常起動することをシリアルコンソールで確認する．
+DNS を変更せずに VM を起動し，`gcp-fetch-host-key.service` が Secret Manager からホスト鍵を取得して自動再起動し，`agenix.service` と `nebula@nebula0.service` が正常起動することをシリアルコンソールで確認する．
 
 ```bash
 just gcp up --skip-dns
@@ -115,6 +115,21 @@ just gcp down --ip <SBC_WAN_IP>
 just gcp deploy-image
 ```
 
+### Step 9: 自動フェイルオーバー Worker の状態確認と一時停止・再開
+
+Cloudflare Worker (`torii-chan-failover`) の自動フェイルオーバー状態を確認・操作する．認証には環境変数 `HEARTBEAT_TOKEN` またはロック解除済みの Bitwarden セッション (`just secret unlock`) を使用する．
+
+```bash
+just gcp auto status
+just gcp auto pause
+just gcp auto resume
+```
+
+手動操作およびイメージ更新では Worker の状態が自動で同期される．
+
+- `just gcp up` / `just gcp down` (`--skip-dns` 未指定時): DNS 更新後に Worker の `mode` を `FAILOVER` / `NORMAL` へ同期する．トークン未取得時は警告のみを標準エラーへ出力し，フェイルオーバー処理自体は継続する．
+- `just gcp deploy-image`: `tofu apply` 実行前に Worker を自動で一時停止 (`paused: true`) し，処理終了時のクリーンアップで自動再開 (`paused: false`) する．
+
 ---
 
 ## 4. 事後検証
@@ -154,4 +169,5 @@ DNS torii-chan-sbc.t3u.uk : <SBC_WAN_IP>
 - [ネットワークアーキテクチャ](../architecture/network-topology.md) — マルチサイト構成と DNS・フェイルオーバー設計
 - [シークレット & 鍵ライフサイクル管理](secret-management.md) — agenix-rekey とホスト鍵の管理方針
 - [terraform/README.md](../../terraform/README.md) — OpenTofu リソース定義とバックエンド構成
+- [workers/gcp-failover/README.md](../../workers/gcp-failover/README.md) — Cloudflare Worker のエンドポイントと KV 状態仕様
 - [hosts/torii-chan/README.md](../../hosts/torii-chan/README.md) — `torii-chan` ホストバリアント一覧
