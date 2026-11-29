@@ -8,6 +8,7 @@
 #   ysh scripts/gcp/deploy-image.ysh [--keep-image]
 
 source $_this_dir/../lib/common.ysh
+source $_this_dir/lib/worker.ysh
 
 shopt --unset verbose_errexit
 
@@ -29,8 +30,18 @@ proc require_cmd(name) {
 var created_image = ''
 var uploaded_gcs = ''
 var keep_image = false
+var worker_token = ''
+var auto_paused_worker = false
 
 proc cleanup_staging {
+  if (auto_paused_worker) {
+    if (worker_post_mode(worker_token, {'paused': false})) {
+      echo 'Resumed Worker auto-failover'
+    } else {
+      echo "WARNING: failed to resume Worker auto-failover; run 'just gcp auto resume'" >&2
+    }
+    setglobal auto_paused_worker = false
+  }
   if (keep_image) { return }
   if (created_image !== '') {
     echo $"Cleaning up temporary GCE image ${created_image}"
@@ -49,8 +60,8 @@ proc check_vm_not_running(; zone) {
   try {
     setvar status = $(gcloud compute instances describe torii-chan-gcp --zone=$zone --format='value(status)' 2>/dev/null).trim()
   }
-  if (_error.code === 0 and status === 'RUNNING') {
-    die 'torii-chan-gcp is currently RUNNING; stop it first (just gcp down) before replacing the boot image'
+  if (_error.code === 0 and (status === 'RUNNING' or status === 'PROVISIONING' or status === 'STAGING' or status === 'STOPPING')) {
+    die $"torii-chan-gcp is currently ${status}; stop it first (just gcp down) before replacing the boot image"
   }
 }
 
@@ -111,6 +122,24 @@ proc main(; argv) {
     setglobal created_image = image_name
 
     check_vm_not_running (zone)
+
+    var tok = worker_try_token(_this_dir ++ '/../..')
+    if (tok === '') {
+      echo 'WARNING: Worker auto-failover pause skipped (HEARTBEAT_TOKEN unset and Bitwarden locked)' >&2
+    } else {
+      var st = worker_get_status(tok)
+      if (st === null) {
+        echo 'WARNING: could not fetch Worker status; skipping auto-failover pause before OpenTofu apply' >&2
+      } elif (not get(st, 'paused', false)) {
+        if (worker_post_mode(tok, {'paused': true})) {
+          setglobal worker_token = tok
+          setglobal auto_paused_worker = true
+          echo 'Paused Worker auto-failover during OpenTofu apply'
+        } else {
+          echo 'WARNING: could not pause Worker auto-failover before OpenTofu apply' >&2
+        }
+      }
+    }
 
     echo $"Applying OpenTofu with boot_image=${image_name}"
     tofu -chdir=terraform apply -var=$"boot_image=${image_name}"

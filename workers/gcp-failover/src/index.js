@@ -4,12 +4,18 @@ const POLL_MAX_ATTEMPTS = 10;
 
 const DEFAULT_STATE = Object.freeze({
   mode: "NORMAL",
+  paused: false,
   lastPingMs: null,
   recoveredSinceMs: null,
   sbcIp: null,
   lastAction: null,
   lastActionAt: null,
 });
+
+function isIpv4(ip) {
+  if (typeof ip !== "string" || !/^(\d{1,3}\.){3}\d{1,3}$/.test(ip)) return false;
+  return ip.split(".").every((octet) => Number(octet) <= 255);
+}
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -179,6 +185,9 @@ async function updateProdDns(env, targetIp) {
 
 async function evaluateFailover(env, { dryRun }) {
   const state = await loadState(env);
+  if (state.paused === true) {
+    return { action: "noop", reason: "paused", mode: state.mode, paused: true, dryRun };
+  }
   if (state.lastPingMs === null) {
     return { action: "noop", reason: "no_ping_received", mode: state.mode, dryRun };
   }
@@ -203,8 +212,9 @@ async function evaluateFailover(env, { dryRun }) {
       return { action: "failover_pending", dryRun: false, gceStatus: gce.status };
     }
     await updateProdDns(env, gce.externalIp);
+    const latest = await loadState(env);
     await saveState(env, {
-      ...state,
+      ...latest,
       mode: "FAILOVER",
       recoveredSinceMs: null,
       lastAction: "failover",
@@ -223,6 +233,9 @@ async function evaluateFailover(env, { dryRun }) {
     if (state.recoveredSinceMs !== null && now - state.recoveredSinceMs >= failbackStableMs) {
       if (!state.sbcIp) {
         return { action: "noop", reason: "missing_sbc_ip", mode: state.mode, dryRun };
+      }
+      if (!isIpv4(state.sbcIp)) {
+        return { action: "noop", reason: "invalid_sbc_ipv4", mode: state.mode, dryRun };
       }
       if (dryRun) {
         return {
@@ -243,8 +256,9 @@ async function evaluateFailover(env, { dryRun }) {
         return { action: "failback_pending", dryRun: false, gceStatus: gce.status };
       }
       await updateProdDns(env, state.sbcIp);
+      const latest = await loadState(env);
       await saveState(env, {
-        ...state,
+        ...latest,
         mode: "NORMAL",
         recoveredSinceMs: null,
         lastAction: "failback",
@@ -269,7 +283,8 @@ export default {
       if (request.method === "POST" && url.pathname === "/ping") {
         const state = await loadState(env);
         const now = Date.now();
-        const sbcIp = request.headers.get("CF-Connecting-IP") || state.sbcIp;
+        const connectingIp = request.headers.get("CF-Connecting-IP");
+        const sbcIp = isIpv4(connectingIp) ? connectingIp : state.sbcIp;
         const recoveredSinceMs = state.mode === "FAILOVER" ? (state.recoveredSinceMs ?? now) : null;
         const next = { ...state, lastPingMs: now, sbcIp, recoveredSinceMs };
         await saveState(env, next);
@@ -284,6 +299,7 @@ export default {
         return jsonResponse({
           mode: state.mode,
           autoEnabled: env.AUTO_ENABLED === "true",
+          paused: Boolean(state.paused),
           lastPingIso: state.lastPingMs !== null ? new Date(state.lastPingMs).toISOString() : null,
           ageSec,
           sbcIp: state.sbcIp,
@@ -292,6 +308,31 @@ export default {
           lastAction: state.lastAction,
           lastActionAt: state.lastActionAt,
         });
+      }
+
+      if (request.method === "POST" && url.pathname === "/mode") {
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ error: "invalid_json" }, 400);
+        }
+        if (body === null || typeof body !== "object" || Array.isArray(body)) {
+          return jsonResponse({ error: "invalid_body" }, 400);
+        }
+        if (body.mode !== undefined && body.mode !== "NORMAL" && body.mode !== "FAILOVER") {
+          return jsonResponse({ error: "invalid_mode" }, 400);
+        }
+        if (body.paused !== undefined && typeof body.paused !== "boolean") {
+          return jsonResponse({ error: "invalid_paused" }, 400);
+        }
+        const state = await loadState(env);
+        const mode = body.mode ?? state.mode;
+        const paused = body.paused ?? Boolean(state.paused);
+        const recoveredSinceMs = mode === "NORMAL" ? null : state.recoveredSinceMs;
+        const next = { ...state, mode, paused, recoveredSinceMs };
+        await saveState(env, next);
+        return jsonResponse({ ok: true, mode: next.mode, paused: next.paused });
       }
 
       if (request.method === "POST" && url.pathname === "/trigger") {

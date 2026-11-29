@@ -10,6 +10,9 @@ Remote state is stored in a GCS bucket configured through a local `backend.hcl`.
 | :--- | :--- |
 | `google_project_service.apis` | Enables Compute Engine, Cloud Storage, and Secret Manager APIs |
 | `google_service_account.failover` | Dedicated identity for the failover VM (`torii-chan-gcp`) |
+| `google_service_account.watcher` | Dedicated identity for the Cloudflare Worker auto-failover watcher (`torii-chan-watcher`, key created out-of-band via `gcloud`) |
+| `google_project_iam_custom_role.vm_power_controller` | Custom IAM role (`toriiChanVmPowerController`) granting `compute.instances.{get,start,stop}` |
+| `google_project_iam_member.watcher_power` | Binds `toriiChanVmPowerController` to the watcher service account |
 | `google_secret_manager_secret.host_key` | Holds the SSH host key (`torii-chan-ssh-host-key`), populated out-of-band via `gcloud` |
 | `google_secret_manager_secret_iam_member.host_key_accessor` | Grants `roles/secretmanager.secretAccessor` exclusively to the failover service account |
 | `google_storage_bucket.images` | Staging bucket for NixOS GCE image tarballs with a 1-day auto-delete lifecycle rule and `soft_delete_policy` disabled (`retention_duration_seconds = 0`) |
@@ -39,3 +42,4 @@ tofu apply
 - GCP failover runbook: [docs/operations/gcp-failover.md](../docs/operations/gcp-failover.md)
 - Network topology: [docs/architecture/network-topology.md](../docs/architecture/network-topology.md)
 - Gateway host configuration: [hosts/torii-chan/README.md](../hosts/torii-chan/README.md)
+- Auto-failover Cloudflare Worker: [workers/gcp-failover/README.md](../workers/gcp-failover/README.md)

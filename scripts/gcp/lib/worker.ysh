@@ -1,0 +1,107 @@
+#!/usr/bin/env ysh
+#
+# Shared Cloudflare failover Worker client and non-interactive token loader.
+#
+# Sourced, never executed:
+#   source $_this_dir/lib/worker.ysh
+
+if source-guard worker.ysh {
+  func worker_url() {
+    var url = get(ENV, 'GCP_FAILOVER_WORKER_URL', '').trim()
+    if (url === '') { return ('https://hb.099102.xyz') }
+    return (url)
+  }
+
+  func worker_parse_heartbeat_token(plaintext) {
+    for line in (plaintext.split(u'\n')) {
+      var trimmed = line.trim()
+      if (trimmed.startsWith('HEARTBEAT_TOKEN=')) {
+        var val = trimmed[len('HEARTBEAT_TOKEN='):].trim()
+        if (len(val) >= 2 and (
+          (val.startsWith('"') and val.endsWith('"')) or
+          (val.startsWith("'") and val.endsWith("'"))
+        )) {
+          setvar val = val[1:len(val) - 1]
+        }
+        return (val)
+      }
+    }
+    return ('')
+  }
+
+  func worker_try_token(repo_root) {
+    var env_token = get(ENV, 'HEARTBEAT_TOKEN', '').trim()
+    if (env_token !== '') { return (env_token) }
+
+    var secret_path = $"${repo_root}/secrets/master/services/heartbeat/token.env.age"
+    var agent_path = $"${repo_root}/scripts/secrets/lib/agent.pl"
+    if (not file_exists(secret_path) or not command_exists('bw') or not command_exists('age')) {
+      return ('')
+    }
+
+    var bw_session = get(ENV, 'BW_SESSION', '').trim()
+    if (bw_session === '' and file_exists(agent_path) and command_exists('perl')) {
+      try { setvar bw_session = $(perl $agent_path get 2>/dev/null).trim() }
+    }
+    if (bw_session === '') { return ('') }
+
+    var item_env = get(ENV, 'BW_MASTER_KEY_ITEM', '').trim()
+    var candidates = ['master-key', 'agenix-master-key']
+    if (item_env !== '') { setvar candidates = [item_env] }
+
+    var master_key = ''
+    for item in (candidates) {
+      var notes = ''
+      # Redirect stdin from /dev/null so `bw` can never block on an interactive password prompt.
+      try { setvar notes = $(BW_SESSION=$bw_session bw get notes $item </dev/null 2>/dev/null) }
+      if (_error.code === 0 and notes.trim() !== '') {
+        setvar master_key = notes.trim()
+        break
+      }
+    }
+    if (master_key === '') { return ('') }
+
+    var tmp_key = ''
+    try { setvar tmp_key = $(mktemp /dev/shm/gcp-worker-key.XXXXXX) }
+    if (_error.code !== 0 or tmp_key === '') { return ('') }
+
+    var plaintext = ''
+    try {
+      chmod 600 $tmp_key
+      write -- $master_key > $tmp_key
+      setvar plaintext = $(age -d -i $tmp_key $secret_path 2>/dev/null)
+    }
+    var decrypt_ok = (_error.code === 0)
+    try { rm -f -- $tmp_key }
+    if (not decrypt_ok or plaintext === '') { return ('') }
+    return (worker_parse_heartbeat_token(plaintext))
+  }
+
+  func worker_get_status(token) {
+    if (token === '' or not command_exists('curl')) { return (null) }
+    var url = worker_url()
+    var raw = ''
+    try {
+      setvar raw = $(curl --max-time 10 -fsS -H $"Authorization: Bearer ${token}" $"${url}/status" 2>/dev/null)
+    }
+    if (_error.code !== 0 or raw.trim() === '') { return (null) }
+    var data = null
+    try { setvar data = fromJson(raw) }
+    if (_error.code !== 0 or type(data) !== 'Dict') { return (null) }
+    return (data)
+  }
+
+  func worker_post_mode(token, payload_dict) {
+    if (token === '' or not command_exists('curl')) { return (false) }
+    var url = worker_url()
+    var body = toJson(payload_dict)
+    try {
+      curl --max-time 10 -fsS -X POST \
+        -H $"Authorization: Bearer ${token}" \
+        -H 'Content-Type: application/json' \
+        --data $body \
+        $"${url}/mode" >/dev/null 2>&1
+    }
+    return (_error.code === 0)
+  }
+}
