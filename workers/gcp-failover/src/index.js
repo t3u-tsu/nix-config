@@ -65,6 +65,7 @@ const COLOR_RED = 0xe74c3c;
 
 const DEFAULT_STATE = Object.freeze({
   mode: "NORMAL",
+  transition: null,
   paused: false,
   pausedAtMs: null,
   lastPingMs: null,
@@ -506,38 +507,44 @@ async function performFailover(env, stub, pingAgeMs, { dryRun }) {
     return { action: "failover", dryRun: true, pingAgeSec };
   }
 
-  const token = await getGcpAccessToken(env);
-  let gce = await getGceInstance(env, token);
-  if (gce.status !== "RUNNING" && gce.status !== "PROVISIONING" && gce.status !== "STAGING") {
-    await postGceAction(env, token, "start");
-  }
-  gce = await waitForGce(env, token, (i) => i.status === "RUNNING" && Boolean(i.externalIp));
-  if (gce.status !== "RUNNING" || !gce.externalIp) {
-    // Leave mode and DNS unchanged so the next 2-minute cron retries idempotently.
-    return { action: "failover_pending", dryRun: false, gceStatus: gce.status };
-  }
+  await stub.patchState({ transition: "failing_over" });
+  try {
+    const token = await getGcpAccessToken(env);
+    let gce = await getGceInstance(env, token);
+    if (gce.status !== "RUNNING" && gce.status !== "PROVISIONING" && gce.status !== "STAGING") {
+      await postGceAction(env, token, "start");
+    }
+    gce = await waitForGce(env, token, (i) => i.status === "RUNNING" && Boolean(i.externalIp));
+    if (gce.status !== "RUNNING" || !gce.externalIp) {
+      // Keep transition="failing_over" so /health and /status reflect in-progress boot until next cron.
+      return { action: "failover_pending", dryRun: false, gceStatus: gce.status };
+    }
 
-  await updateDnsRecords(env, prodDomains(env), gce.externalIp);
-  // Clear prodSyncedIp so a subsequent failback or SBC IP change re-syncs production DNS.
-  await stub.patchState({
-    mode: "FAILOVER",
-    gceIp: gce.externalIp,
-    prodSyncedIp: null,
-    recoveredSinceMs: null,
-    lastAction: "failover",
-    lastActionAt: new Date().toISOString(),
-  });
+    await updateDnsRecords(env, prodDomains(env), gce.externalIp);
+    await stub.patchState({
+      mode: "FAILOVER",
+      transition: null,
+      gceIp: gce.externalIp,
+      prodSyncedIp: null,
+      recoveredSinceMs: null,
+      lastAction: "failover",
+      lastActionAt: new Date().toISOString(),
+    });
 
-  await notifyDiscord(env, {
-    title: "Failover Activated",
-    description: "Primary SBC missed heartbeat window; traffic switched to standby GCE.",
-    color: COLOR_RED,
-    fields: [
-      { name: "GCE IP", value: gce.externalIp, inline: true },
-      { name: "Last Ping Age", value: formatDuration(pingAgeSec), inline: true },
-    ],
-  });
-  return { action: "failover", dryRun: false, gceIp: gce.externalIp };
+    await notifyDiscord(env, {
+      title: "torii-chan / failover",
+      description: "SBC 応答途絶のため GCP へ切り替えました．",
+      color: COLOR_RED,
+      fields: [
+        { name: "GCE IP", value: gce.externalIp, inline: true },
+        { name: "最終応答", value: `${formatDuration(pingAgeSec)} 前`, inline: true },
+      ],
+    });
+    return { action: "failover", dryRun: false, gceIp: gce.externalIp };
+  } catch (err) {
+    await stub.patchState({ transition: null }).catch(() => {});
+    throw err;
+  }
 }
 
 async function performFailback(env, stub, state, now, { dryRun }) {
@@ -552,37 +559,44 @@ async function performFailback(env, stub, state, now, { dryRun }) {
     return { action: "failback", dryRun: true, sbcIp: state.sbcIp, stableSec };
   }
 
-  const token = await getGcpAccessToken(env);
-  let gce = await getGceInstance(env, token);
-  if (gce.status !== "TERMINATED" && gce.status !== "STOPPING") {
-    await postGceAction(env, token, "stop");
-  }
-  // STONITH: confirm GCE is TERMINATED before restoring DNS to the SBC.
-  gce = await waitForGce(env, token, (i) => i.status === "TERMINATED");
-  if (gce.status !== "TERMINATED") {
-    return { action: "failback_pending", dryRun: false, gceStatus: gce.status };
-  }
+  await stub.patchState({ transition: "failing_back" });
+  try {
+    const token = await getGcpAccessToken(env);
+    let gce = await getGceInstance(env, token);
+    if (gce.status !== "TERMINATED" && gce.status !== "STOPPING") {
+      await postGceAction(env, token, "stop");
+    }
+    // STONITH: confirm GCE is TERMINATED before restoring DNS to the SBC.
+    gce = await waitForGce(env, token, (i) => i.status === "TERMINATED");
+    if (gce.status !== "TERMINATED") {
+      return { action: "failback_pending", dryRun: false, gceStatus: gce.status };
+    }
 
-  await updateDnsRecords(env, prodDomains(env), state.sbcIp);
-  await stub.patchState({
-    mode: "NORMAL",
-    gceIp: null,
-    prodSyncedIp: state.sbcIp,
-    recoveredSinceMs: null,
-    lastAction: "failback",
-    lastActionAt: new Date().toISOString(),
-  });
+    await updateDnsRecords(env, prodDomains(env), state.sbcIp);
+    await stub.patchState({
+      mode: "NORMAL",
+      transition: null,
+      gceIp: null,
+      prodSyncedIp: state.sbcIp,
+      recoveredSinceMs: null,
+      lastAction: "failback",
+      lastActionAt: new Date().toISOString(),
+    });
 
-  await notifyDiscord(env, {
-    title: "Failback Completed",
-    description: "GCE stopped and production DNS restored to primary SBC.",
-    color: COLOR_GREEN,
-    fields: [
-      { name: "SBC IP", value: state.sbcIp, inline: true },
-      { name: "Stable Window", value: formatDuration(stableSec), inline: true },
-    ],
-  });
-  return { action: "failback", dryRun: false, sbcIp: state.sbcIp };
+    await notifyDiscord(env, {
+      title: "torii-chan / failback",
+      description: "GCP を停止し SBC へ切り戻しました．",
+      color: COLOR_GREEN,
+      fields: [
+        { name: "SBC IP", value: state.sbcIp, inline: true },
+        { name: "安定継続", value: formatDuration(stableSec), inline: true },
+      ],
+    });
+    return { action: "failback", dryRun: false, sbcIp: state.sbcIp };
+  } catch (err) {
+    await stub.patchState({ transition: null }).catch(() => {});
+    throw err;
+  }
 }
 
 async function evaluateFailover(env, { dryRun }) {
@@ -643,12 +657,37 @@ async function handleHealth(env) {
   const state = await getFailoverStub(env).getState();
   const pingAgeSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
   const failoverAfterSec = Number(env.FAILOVER_AFTER_SEC || 360);
-  const healthy = state.mode === "NORMAL" && state.lastPingMs !== null && pingAgeSec < failoverAfterSec;
-  const status = state.mode === "FAILOVER" ? "failover" : healthy ? "healthy" : "degraded";
-  const activeHost = state.mode === "FAILOVER" ? "gcp" : "sbc";
-  const uptime = state.mode === "NORMAL" && state.metrics?.uptimeSec != null
-    ? formatDuration(state.metrics.uptimeSec)
-    : null;
+  const healthy =
+    state.transition === null &&
+    state.mode === "NORMAL" &&
+    state.lastPingMs !== null &&
+    pingAgeSec < failoverAfterSec;
+
+  const status =
+    state.transition === "failing_over"
+      ? "switching_to_gcp"
+      : state.transition === "failing_back"
+        ? "switching_to_sbc"
+        : state.mode === "FAILOVER"
+          ? "failover"
+          : healthy
+            ? "healthy"
+            : "degraded";
+
+  const activeHost =
+    state.transition === "failing_over"
+      ? "sbc->gcp"
+      : state.transition === "failing_back"
+        ? "gcp->sbc"
+        : state.mode === "FAILOVER"
+          ? "gcp"
+          : "sbc";
+
+  const uptime =
+    state.mode === "NORMAL" && state.metrics?.uptimeSec != null
+      ? formatDuration(state.metrics.uptimeSec)
+      : null;
+
   const body = {
     status,
     active_host: activeHost,
@@ -777,7 +816,7 @@ async function handleMode(request, env) {
     pausedAtMs = null;
   }
   const recoveredSinceMs = mode === "NORMAL" ? null : state.recoveredSinceMs;
-  const next = await stub.patchState({ mode, paused, pausedAtMs, recoveredSinceMs });
+  const next = await stub.patchState({ mode, transition: null, paused, pausedAtMs, recoveredSinceMs });
   return jsonResponse({ ok: true, mode: next.mode, paused: next.paused });
 }
 
@@ -801,12 +840,20 @@ async function buildStatusEmbed(env) {
     console.error("Discord /torii status GCE query failed:", err);
   }
 
-  const activeHost = state.mode === "FAILOVER" ? "GCP (代替)" : "SBC (通常)";
+  const activeHost =
+    state.transition === "failing_over"
+      ? "切替中 (SBC → GCP)"
+      : state.transition === "failing_back"
+        ? "切戻し中 (GCP → SBC)"
+        : state.mode === "FAILOVER"
+          ? "GCP (代替)"
+          : "SBC (通常)";
   const autoText = state.paused ? "一時停止" : env.AUTO_ENABLED === "true" ? "有効" : "無効";
+  const color = state.transition ? COLOR_AMBER : state.mode === "NORMAL" ? COLOR_GREEN : COLOR_RED;
 
   return {
     title: "torii-chan / status",
-    color: state.mode === "NORMAL" ? COLOR_GREEN : COLOR_RED,
+    color,
     fields: [
       { name: "稼働先", value: activeHost, inline: true },
       { name: "自動切替", value: autoText, inline: true },
