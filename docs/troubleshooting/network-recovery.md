@@ -241,7 +241,7 @@ getent hosts torii-chan.t3u.uk
 
 ```text
 $ sudo journalctl -u nebula@nebula0.service -e --no-pager
-level=fatal msg="Failed to load certificate" error="nebula certificate for this host is expired"
+level=error msg="Failed to load PKI from config" error="nebula certificate for this host is expired"
 ```
 
 ### 原因
@@ -284,7 +284,7 @@ NTP 同期が進行しない場合は `sudo systemctl restart chronyd.service` �
 - [非常用 SSH アクセス運用マニュアル (Cloudflare Tunnel)](../operations/emergency-cf-ssh.md) — Cloudflare Tunnel を用いた非常用帯域外 SSH アクセス
 - [GCP フェイルオーバー運用マニュアル (torii-chan-gcp)](../operations/gcp-failover.md) — Lighthouse 停止時の GCP オンデマンド切替・自動フェイルオーバー運用
 - [ネットワークアーキテクチャ設計](../architecture/network-topology.md) — Nebula メッシュネットワーク，IP 体系，DNS 設計
-- [Orange Pi Zero 3 運用ガイド](../hardware/orange-pi-zero3.md) — torii-chan のハードウェア諸元と RTC なし制約
+- [Orange Pi Zero 3 運用ガイド](../hardware/orange-pi-zero3.md) — torii-chan のハードウェア諸元と SBC 固有制約
 - [シークレット & 鍵ライフサイクル管理](../operations/secret-management.md) — agenix-rekey, age, Bitwarden による鍵・暗号化管理方針
 - [Nebula モジュール実装](../../nixos/networking/nebula.nix) — 本リポジトリの Nebula メッシュ VPN 定義
 - [ローカルネットワーク最適化モジュール](../../nixos/networking/local-network.nix) — NAT loopback 回避と hosts / gai.conf 最適化

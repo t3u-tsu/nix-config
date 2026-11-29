@@ -72,7 +72,7 @@ flowchart TD
 | `torii-chan.t3u.uk` | A (TTL 60s) | Nebula Lighthouse / ゲートウェイ入口 | Cloudflare Worker (`torii-chan-failover`) / `just gcp` | 物理 SBC WAN IPv4 | GCP VM 外部 IPv4 |
 | `mc.t3u.uk`, `*.mc.t3u.uk` | A (TTL 60s) | Minecraft サーバー公開 | Cloudflare Worker (`torii-chan-failover`) / `just gcp` | 物理 SBC WAN IPv4 | GCP VM 外部 IPv4 |
 | `torii-chan-sbc.t3u.uk` | A (TTL 60s) | 物理 SBC の現在 WAN IPv4 追跡 (切り戻し先の参照元) | Cloudflare Worker (`torii-chan-failover`) | 物理 SBC WAN IPv4 | 物理 SBC WAN IPv4 (維持) |
-| `hb.099102.xyz` | Worker Route | 死活監視ハートビート (`POST /ping`) と管理 API (`GET /status`, `POST /mode`, `POST /trigger`) | [workers/gcp-failover/wrangler.toml](../../workers/gcp-failover/wrangler.toml) | Cloudflare Worker | Cloudflare Worker |
+| `hb.099102.xyz` | Custom Domain (Worker) | 死活監視ハートビート (`POST /ping`) と管理 API (`GET /status`, `POST /mode`, `POST /trigger`) | [workers/gcp-failover/wrangler.toml](../../workers/gcp-failover/wrangler.toml) | Cloudflare Worker | Cloudflare Worker |
 | `<hostname>.099102.xyz` | CNAME → Tunnel | 非常用 Cloudflare Tunnel SSH (4 サーバー) | Cloudflare Tunnel (`cloudflared`) | 各サーバーの `cloudflared` | 各サーバーの `cloudflared` |
 
 ---
@@ -139,7 +139,7 @@ stateDiagram-v2
 
 | ポート / プロトコル | 対象ホスト | 許可元 | 用途 | 定義ファイル |
 | :--- | :--- | :--- | :--- | :--- |
-| UDP 4242 | `torii-chan`, `torii-chan-gcp` | WAN (`0.0.0.0/0`, `[::]/0`) | Nebula Lighthouse / Relay | [nixos/networking/nebula.nix](../../nixos/networking/nebula.nix)，[terraform/main.tf](../../terraform/main.tf) |
+| UDP 4242 | `torii-chan`, `torii-chan-gcp` | WAN (`0.0.0.0/0`．SBC は `[::]/0` も許可) | Nebula Lighthouse / Relay | [nixos/networking/nebula.nix](../../nixos/networking/nebula.nix)，[terraform/main.tf](../../terraform/main.tf) |
 | TCP 25565 | `torii-chan`, `torii-chan-gcp` → `shosoin-tan` | WAN (`0.0.0.0/0`) | Minecraft 外部公開 (DNAT 転送) | [nixos/services/gateway/firewall.nix](../../nixos/services/gateway/firewall.nix)，[terraform/main.tf](../../terraform/main.tf) |
 | TCP 22 | 全サーバー (`torii-chan`, `sando-kun`, `kagutsuchi-sama`, `shosoin-tan`) | `nebula0` (`mgmt` グループ) のみ (物理 LAN・WAN は遮断) | 管理用 SSH | [nixos/profiles/tower-server/security.nix](../../nixos/profiles/tower-server/security.nix)，[nixos/services/gateway/ssh.nix](../../nixos/services/gateway/ssh.nix) |
 | Outbound HTTPS/QUIC 443 | 全サーバー 4 台 | 各サーバー → Cloudflare エッジ | 非常用帯域外 SSH (`cloudflared`) | [nixos/services/emergency-ssh/default.nix](../../nixos/services/emergency-ssh/default.nix) |
