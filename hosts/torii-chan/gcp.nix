@@ -75,11 +75,7 @@ in
     localStorageDir = lib.mkForce ../../secrets/rekeyed/hosts/torii-chan-gcp;
   };
 
-  my.services.gateway = {
-    wanInterface = "eth0";
-    # Prevent the standby GCP VM from overwriting production DNS during maintenance or split-brain.
-    ddns.enable = false;
-  };
+  my.services.gateway.wanInterface = "eth0";
 
   # Match OpenTofu instance metadata (enable-oslogin = FALSE).
   security.googleOsLogin.enable = lib.mkForce false;

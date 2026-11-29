@@ -11,7 +11,7 @@ Fleet-wide system services and background daemons managed by NixOS modules.
 | [desktop/](desktop/README.md) | System-level desktop services (Niri, Greetd, PipeWire, typography, Bluetooth, gaming) on `BrokenPC` and `x1c7`. | `my.services.desktop.*` |
 | [discord-bridge/](discord-bridge/README.md) | Go-based Minecraft Discord bridge bot (whitelist management, status query UNIX socket) on `shosoin-tan`. | `my.services.minecraft-discord-bridge.*` |
 | [emergency-ssh/](emergency-ssh/README.md) | Out-of-band SSH access via Cloudflare Tunnel on `torii-chan`, `sando-kun`, `kagutsuchi-sama`, and `shosoin-tan`. | `my.services.emergency-ssh.*` |
-| [gateway/](gateway/README.md) | Edge gateway routing, Nebula Lighthouse/Relay, Cloudflare DDNS, and Minecraft port forwarding on `torii-chan`. | `my.services.gateway.enable` |
+| [gateway/](gateway/README.md) | Edge gateway routing, Nebula Lighthouse/Relay, SBC liveness heartbeat, and Minecraft port forwarding on `torii-chan`. | `my.services.gateway.enable` |
 | [llama/](llama/README.md) | Local `llama.cpp` inference server (`systemd.services.llama-server`) with per-model INI presets and optional CUDA acceleration on `BrokenPC`. | `my.services.llama.*` |
 | [minecraft/](minecraft/README.md) | Minecraft Paper network (domain-routed proxy, lobby, and survival servers) on `shosoin-tan`. | `my.services.minecraft.*` |
 

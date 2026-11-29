@@ -28,22 +28,7 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function base64UrlEncode(bytes) {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function pemToDerBytes(pem) {
-  const b64 = pem
-    .replace(/-----BEGIN [^-]+-----/, "")
-    .replace(/-----END [^-]+-----/, "")
-    .replace(/\s+/g, "");
-  const binary = atob(b64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
+// --- Auth ---
 
 async function isAuthorized(request, expectedToken) {
   const header = request.headers.get("Authorization") ?? "";
@@ -62,6 +47,8 @@ async function isAuthorized(request, expectedToken) {
   return diff === 0;
 }
 
+// --- State ---
+
 async function loadState(env) {
   const stored = await env.FAILOVER_STATE.get(STATE_KEY, "json");
   return { ...DEFAULT_STATE, ...(stored ?? {}) };
@@ -69,6 +56,25 @@ async function loadState(env) {
 
 async function saveState(env, state) {
   await env.FAILOVER_STATE.put(STATE_KEY, JSON.stringify(state));
+}
+
+// --- GCP Client ---
+
+function base64UrlEncode(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function pemToDerBytes(pem) {
+  const b64 = pem
+    .replace(/-----BEGIN [^-]+-----/, "")
+    .replace(/-----END [^-]+-----/, "")
+    .replace(/\s+/g, "");
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
 }
 
 async function getGcpAccessToken(env) {
@@ -149,6 +155,15 @@ async function waitForGce(env, token, predicate) {
   return latest;
 }
 
+// --- Cloudflare DNS ---
+
+function prodDomains(env) {
+  return (env.PROD_DOMAINS ?? "")
+    .split(",")
+    .map((d) => d.trim())
+    .filter(Boolean);
+}
+
 async function cfApi(env, path, init = {}) {
   const res = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
     ...init,
@@ -166,13 +181,15 @@ async function cfApi(env, path, init = {}) {
   return data.result;
 }
 
-async function updateProdDns(env, targetIp) {
+async function updateDnsRecords(env, domains, targetIp) {
+  const targets = [...new Set(domains.map((d) => d.trim()).filter(Boolean))];
+  if (targets.length === 0) return [];
+
   const zones = await cfApi(env, `/zones?name=${encodeURIComponent(env.CF_ZONE_NAME)}`);
   if (zones.length === 0) throw new Error(`Cloudflare zone not found: ${env.CF_ZONE_NAME}`);
   const zoneId = zones[0].id;
-  const domains = env.PROD_DOMAINS.split(",").map((d) => d.trim()).filter(Boolean);
 
-  for (const name of domains) {
+  for (const name of targets) {
     const existing = await cfApi(env, `/zones/${zoneId}/dns_records?type=A&name=${encodeURIComponent(name)}`);
     const payload = JSON.stringify({ type: "A", name, content: targetIp, ttl: 60, proxied: false });
     if (existing.length > 0) {
@@ -181,6 +198,77 @@ async function updateProdDns(env, targetIp) {
       await cfApi(env, `/zones/${zoneId}/dns_records`, { method: "POST", body: payload });
     }
   }
+  return targets;
+}
+
+// --- Failover State Machine ---
+
+async function performFailover(env, pingAgeMs, { dryRun }) {
+  if (dryRun) {
+    return { action: "failover", dryRun: true, pingAgeSec: Math.floor(pingAgeMs / 1000) };
+  }
+
+  const token = await getGcpAccessToken(env);
+  let gce = await getGceInstance(env, token);
+  if (gce.status !== "RUNNING" && gce.status !== "PROVISIONING" && gce.status !== "STAGING") {
+    await postGceAction(env, token, "start");
+  }
+  gce = await waitForGce(env, token, (i) => i.status === "RUNNING" && Boolean(i.externalIp));
+  if (gce.status !== "RUNNING" || !gce.externalIp) {
+    // Leave mode and DNS unchanged so the next 2-minute cron retries idempotently.
+    return { action: "failover_pending", dryRun: false, gceStatus: gce.status };
+  }
+
+  await updateDnsRecords(env, prodDomains(env), gce.externalIp);
+  // Reload KV after GCE polling so concurrent /ping updates are not overwritten.
+  const latest = await loadState(env);
+  await saveState(env, {
+    ...latest,
+    mode: "FAILOVER",
+    recoveredSinceMs: null,
+    lastAction: "failover",
+    lastActionAt: new Date().toISOString(),
+  });
+  return { action: "failover", dryRun: false, gceIp: gce.externalIp };
+}
+
+async function performFailback(env, state, now, { dryRun }) {
+  if (!state.sbcIp) {
+    return { action: "noop", reason: "missing_sbc_ip", mode: state.mode, dryRun };
+  }
+  if (!isIpv4(state.sbcIp)) {
+    return { action: "noop", reason: "invalid_sbc_ipv4", mode: state.mode, dryRun };
+  }
+  if (dryRun) {
+    return {
+      action: "failback",
+      dryRun: true,
+      sbcIp: state.sbcIp,
+      stableSec: Math.floor((now - state.recoveredSinceMs) / 1000),
+    };
+  }
+
+  const token = await getGcpAccessToken(env);
+  let gce = await getGceInstance(env, token);
+  if (gce.status !== "TERMINATED" && gce.status !== "STOPPING") {
+    await postGceAction(env, token, "stop");
+  }
+  // STONITH: confirm GCE is TERMINATED before restoring DNS to the SBC.
+  gce = await waitForGce(env, token, (i) => i.status === "TERMINATED");
+  if (gce.status !== "TERMINATED") {
+    return { action: "failback_pending", dryRun: false, gceStatus: gce.status };
+  }
+
+  await updateDnsRecords(env, prodDomains(env), state.sbcIp);
+  const latest = await loadState(env);
+  await saveState(env, {
+    ...latest,
+    mode: "NORMAL",
+    recoveredSinceMs: null,
+    lastAction: "failback",
+    lastActionAt: new Date().toISOString(),
+  });
+  return { action: "failback", dryRun: false, sbcIp: state.sbcIp };
 }
 
 async function evaluateFailover(env, { dryRun }) {
@@ -198,29 +286,7 @@ async function evaluateFailover(env, { dryRun }) {
   const failbackStableMs = Number(env.FAILBACK_STABLE_SEC) * 1000;
 
   if (state.mode === "NORMAL" && pingAgeMs >= failoverAfterMs) {
-    if (dryRun) {
-      return { action: "failover", dryRun: true, pingAgeSec: Math.floor(pingAgeMs / 1000) };
-    }
-    const token = await getGcpAccessToken(env);
-    let gce = await getGceInstance(env, token);
-    if (gce.status !== "RUNNING" && gce.status !== "PROVISIONING" && gce.status !== "STAGING") {
-      await postGceAction(env, token, "start");
-    }
-    gce = await waitForGce(env, token, (i) => i.status === "RUNNING" && Boolean(i.externalIp));
-    if (gce.status !== "RUNNING" || !gce.externalIp) {
-      // Leave mode and DNS unchanged so the next 2-minute cron retries idempotently.
-      return { action: "failover_pending", dryRun: false, gceStatus: gce.status };
-    }
-    await updateProdDns(env, gce.externalIp);
-    const latest = await loadState(env);
-    await saveState(env, {
-      ...latest,
-      mode: "FAILOVER",
-      recoveredSinceMs: null,
-      lastAction: "failover",
-      lastActionAt: new Date().toISOString(),
-    });
-    return { action: "failover", dryRun: false, gceIp: gce.externalIp };
+    return performFailover(env, pingAgeMs, { dryRun });
   }
 
   if (state.mode === "FAILOVER") {
@@ -231,45 +297,102 @@ async function evaluateFailover(env, { dryRun }) {
       return { action: "noop", reason: "sbc_still_down", mode: state.mode, dryRun };
     }
     if (state.recoveredSinceMs !== null && now - state.recoveredSinceMs >= failbackStableMs) {
-      if (!state.sbcIp) {
-        return { action: "noop", reason: "missing_sbc_ip", mode: state.mode, dryRun };
-      }
-      if (!isIpv4(state.sbcIp)) {
-        return { action: "noop", reason: "invalid_sbc_ipv4", mode: state.mode, dryRun };
-      }
-      if (dryRun) {
-        return {
-          action: "failback",
-          dryRun: true,
-          sbcIp: state.sbcIp,
-          stableSec: Math.floor((now - state.recoveredSinceMs) / 1000),
-        };
-      }
-      const token = await getGcpAccessToken(env);
-      let gce = await getGceInstance(env, token);
-      if (gce.status !== "TERMINATED" && gce.status !== "STOPPING") {
-        await postGceAction(env, token, "stop");
-      }
-      // STONITH: confirm GCE is TERMINATED before restoring DNS to the SBC.
-      gce = await waitForGce(env, token, (i) => i.status === "TERMINATED");
-      if (gce.status !== "TERMINATED") {
-        return { action: "failback_pending", dryRun: false, gceStatus: gce.status };
-      }
-      await updateProdDns(env, state.sbcIp);
-      const latest = await loadState(env);
-      await saveState(env, {
-        ...latest,
-        mode: "NORMAL",
-        recoveredSinceMs: null,
-        lastAction: "failback",
-        lastActionAt: new Date().toISOString(),
-      });
-      return { action: "failback", dryRun: false, sbcIp: state.sbcIp };
+      return performFailback(env, state, now, { dryRun });
     }
     return { action: "noop", reason: "awaiting_stable_recovery", mode: state.mode, dryRun };
   }
 
   return { action: "noop", reason: "healthy", mode: state.mode, pingAgeSec: Math.floor(pingAgeMs / 1000), dryRun };
+}
+
+// --- Route Handlers ---
+
+async function handlePing(request, env) {
+  const state = await loadState(env);
+  const now = Date.now();
+  const connectingIp = request.headers.get("CF-Connecting-IP");
+  const hasValidIp = isIpv4(connectingIp);
+  const ipChanged = hasValidIp && connectingIp !== state.sbcIp;
+  const sbcIp = hasValidIp ? connectingIp : state.sbcIp;
+  const recoveredSinceMs = state.mode === "FAILOVER" ? (state.recoveredSinceMs ?? now) : null;
+  const next = { ...state, lastPingMs: now, sbcIp, recoveredSinceMs };
+
+  // Save heartbeat state before DNS sync so a Cloudflare API error cannot drop liveness.
+  await saveState(env, next);
+
+  let dnsSynced = [];
+  let dnsSyncError = null;
+  if (ipChanged) {
+    const domainsToSync = [
+      ...(env.SBC_DNS_HOST ? [env.SBC_DNS_HOST] : []),
+      ...(state.mode === "NORMAL" ? prodDomains(env) : []),
+    ];
+    try {
+      dnsSynced = await updateDnsRecords(env, domainsToSync, connectingIp);
+    } catch (err) {
+      dnsSyncError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  return jsonResponse({
+    ok: true,
+    mode: next.mode,
+    sbcIp: next.sbcIp,
+    lastPingMs: now,
+    recoveredSinceMs,
+    dnsSynced,
+    ...(dnsSyncError ? { dnsSyncError } : {}),
+  });
+}
+
+async function handleStatus(env) {
+  const state = await loadState(env);
+  const token = await getGcpAccessToken(env);
+  const gce = await getGceInstance(env, token);
+  const ageSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
+  return jsonResponse({
+    mode: state.mode,
+    autoEnabled: env.AUTO_ENABLED === "true",
+    paused: Boolean(state.paused),
+    lastPingIso: state.lastPingMs !== null ? new Date(state.lastPingMs).toISOString() : null,
+    ageSec,
+    sbcIp: state.sbcIp,
+    gceStatus: gce.status,
+    gceIp: gce.externalIp,
+    lastAction: state.lastAction,
+    lastActionAt: state.lastActionAt,
+  });
+}
+
+async function handleMode(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "invalid_json" }, 400);
+  }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    return jsonResponse({ error: "invalid_body" }, 400);
+  }
+  if (body.mode !== undefined && body.mode !== "NORMAL" && body.mode !== "FAILOVER") {
+    return jsonResponse({ error: "invalid_mode" }, 400);
+  }
+  if (body.paused !== undefined && typeof body.paused !== "boolean") {
+    return jsonResponse({ error: "invalid_paused" }, 400);
+  }
+
+  const state = await loadState(env);
+  const mode = body.mode ?? state.mode;
+  const paused = body.paused ?? Boolean(state.paused);
+  const recoveredSinceMs = mode === "NORMAL" ? null : state.recoveredSinceMs;
+  const next = { ...state, mode, paused, recoveredSinceMs };
+  await saveState(env, next);
+  return jsonResponse({ ok: true, mode: next.mode, paused: next.paused });
+}
+
+async function handleTrigger(url, env) {
+  const dryRun = url.searchParams.get("dry_run") === "1" || url.searchParams.get("dry_run") === "true";
+  return jsonResponse(await evaluateFailover(env, { dryRun }));
 }
 
 export default {
@@ -280,68 +403,18 @@ export default {
 
     const url = new URL(request.url);
     try {
-      if (request.method === "POST" && url.pathname === "/ping") {
-        const state = await loadState(env);
-        const now = Date.now();
-        const connectingIp = request.headers.get("CF-Connecting-IP");
-        const sbcIp = isIpv4(connectingIp) ? connectingIp : state.sbcIp;
-        const recoveredSinceMs = state.mode === "FAILOVER" ? (state.recoveredSinceMs ?? now) : null;
-        const next = { ...state, lastPingMs: now, sbcIp, recoveredSinceMs };
-        await saveState(env, next);
-        return jsonResponse({ ok: true, mode: next.mode, sbcIp: next.sbcIp, lastPingMs: now, recoveredSinceMs });
+      switch (`${request.method} ${url.pathname}`) {
+        case "POST /ping":
+          return await handlePing(request, env);
+        case "GET /status":
+          return await handleStatus(env);
+        case "POST /mode":
+          return await handleMode(request, env);
+        case "POST /trigger":
+          return await handleTrigger(url, env);
+        default:
+          return jsonResponse({ error: "not_found" }, 404);
       }
-
-      if (request.method === "GET" && url.pathname === "/status") {
-        const state = await loadState(env);
-        const token = await getGcpAccessToken(env);
-        const gce = await getGceInstance(env, token);
-        const ageSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
-        return jsonResponse({
-          mode: state.mode,
-          autoEnabled: env.AUTO_ENABLED === "true",
-          paused: Boolean(state.paused),
-          lastPingIso: state.lastPingMs !== null ? new Date(state.lastPingMs).toISOString() : null,
-          ageSec,
-          sbcIp: state.sbcIp,
-          gceStatus: gce.status,
-          gceIp: gce.externalIp,
-          lastAction: state.lastAction,
-          lastActionAt: state.lastActionAt,
-        });
-      }
-
-      if (request.method === "POST" && url.pathname === "/mode") {
-        let body;
-        try {
-          body = await request.json();
-        } catch {
-          return jsonResponse({ error: "invalid_json" }, 400);
-        }
-        if (body === null || typeof body !== "object" || Array.isArray(body)) {
-          return jsonResponse({ error: "invalid_body" }, 400);
-        }
-        if (body.mode !== undefined && body.mode !== "NORMAL" && body.mode !== "FAILOVER") {
-          return jsonResponse({ error: "invalid_mode" }, 400);
-        }
-        if (body.paused !== undefined && typeof body.paused !== "boolean") {
-          return jsonResponse({ error: "invalid_paused" }, 400);
-        }
-        const state = await loadState(env);
-        const mode = body.mode ?? state.mode;
-        const paused = body.paused ?? Boolean(state.paused);
-        const recoveredSinceMs = mode === "NORMAL" ? null : state.recoveredSinceMs;
-        const next = { ...state, mode, paused, recoveredSinceMs };
-        await saveState(env, next);
-        return jsonResponse({ ok: true, mode: next.mode, paused: next.paused });
-      }
-
-      if (request.method === "POST" && url.pathname === "/trigger") {
-        const dryRun = url.searchParams.get("dry_run") === "1" || url.searchParams.get("dry_run") === "true";
-        const result = await evaluateFailover(env, { dryRun });
-        return jsonResponse(result);
-      }
-
-      return jsonResponse({ error: "not_found" }, 404);
     } catch (err) {
       return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 500);
     }

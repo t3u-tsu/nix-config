@@ -160,7 +160,7 @@ DNS torii-chan-sbc.t3u.uk : <SBC_WAN_IP>
 | 項目 | 内容と対処 |
 | :--- | :--- |
 | `known_hosts` の差異 | 物理 SBC (`torii-chan`) と `torii-chan-gcp` は別個の SSH ホスト鍵を持つため，同一 IP (`10.0.0.1`) や `torii-chan.099102.xyz` へ接続するとホスト鍵不一致警告が発生する．切替時は必要に応じて `ssh-keygen -R` で対象エントリを更新する． |
-| SBC と GCP の同時稼働禁止 | 両ノードは Nebula IP (`10.0.0.1`) および Cloudflare Tunnel トークン (`emergency_ssh_token.age`) を共有する．`gcp.nix` 側では `ddns.enable = false` としているが，同時起動すると SBC 側の `ddclient` による DNS 上書きや Tunnel・Nebula の競合が発生するため，検証時 (`--skip-dns`) を除き両者を同時に稼働させない． |
+| SBC と GCP の同時稼働禁止 | 両ノードは Nebula IP (`10.0.0.1`) および Cloudflare Tunnel トークン (`emergency_ssh_token.age`) を共有する．同時起動すると Tunnel・Nebula の競合や，Worker のモード状態と実稼働ノードの不整合が発生するため，検証時 (`--skip-dns`) を除き両者を同時に稼働させない． |
 
 ---
 

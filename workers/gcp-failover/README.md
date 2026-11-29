@@ -1,6 +1,6 @@
 # GCP Auto-Failover Worker (`workers/gcp-failover/`)
 
-Zero-dependency Cloudflare Worker (`torii-chan-failover`) that monitors heartbeats from the primary SBC gateway (`torii-chan`), starts the standby GCE VM (`torii-chan-gcp`) and switches Cloudflare DNS on outage, and stops GCE before restoring DNS (STONITH) once the SBC remains healthy for the recovery window.
+Zero-dependency Cloudflare Worker (`torii-chan-failover`) that monitors heartbeats from the primary SBC gateway (`torii-chan`), acts as the single DDNS updater for the SBC and production domains (replacing `ddclient`), starts the standby GCE VM (`torii-chan-gcp`) and switches Cloudflare DNS on outage, and stops GCE before restoring DNS (STONITH) once the SBC remains healthy for the recovery window.
 
 ## Endpoints
 
@@ -8,7 +8,7 @@ All HTTP routes require `Authorization: Bearer <HEARTBEAT_TOKEN>` (verified via 
 
 | Route | Purpose |
 | :--- | :--- |
-| `POST /ping` | Records SBC heartbeat timestamp and `CF-Connecting-IP` in KV (`FAILOVER_STATE`) |
+| `POST /ping` | Records SBC heartbeat timestamp and `CF-Connecting-IP` in KV (`FAILOVER_STATE`). When the IPv4 address changes, updates `SBC_DNS_HOST` (`torii-chan-sbc.t3u.uk`) always and `PROD_DOMAINS` while `mode` is `"NORMAL"` (replacing `ddclient` without split-brain). Skips Cloudflare DNS API calls when the IP is unchanged. |
 | `GET /status` | Returns current KV state (`mode`, `paused`, heartbeat metadata) alongside live GCE instance status and external IP |
 | `POST /mode` | Updates KV `mode` (`"NORMAL"` / `"FAILOVER"`) and/or `paused` (`boolean`) for CLI sync and maintenance |
 | `POST /trigger` | Runs failover/failback evaluation immediately (supports `?dry_run=1`) |
@@ -17,7 +17,7 @@ A cron trigger (`*/2 * * * *`) runs the same evaluation automatically, respectin
 
 ## Secrets and State
 
-Non-sensitive defaults live in [wrangler.toml](wrangler.toml) (`[vars]`). Configure the KV namespace ID and Worker secrets before deploying:
+Non-sensitive defaults live in [wrangler.toml](wrangler.toml) (`[vars]`), including `SBC_DNS_HOST` (`torii-chan-sbc.t3u.uk`) and `PROD_DOMAINS`. Configure the KV namespace ID and Worker secrets before deploying:
 
 | Binding / Secret | Description |
 | :--- | :--- |
