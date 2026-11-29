@@ -6,13 +6,15 @@ USB printing via CUPS with the Brother DCP-750CN proprietary driver.
 
 | File | Description | Options / Notes |
 | :--- | :--- | :--- |
-| [default.nix](default.nix) | CUPS server, the `brother-dcp750cn` driver, and a declarative `DCP-750CN` queue. | `my.services.printing.enable` |
+| [default.nix](default.nix) | CUPS server, the `cups-brother-dcp750cn` driver, and a declarative `DCP-750CN` queue. | `my.services.printing.enable`, `my.services.printing.deviceUri` |
 
-The driver package in `pkgs/by-name/br/brother-dcp750cn/` bundles the i386 LPR filter, the PPD, and the CUPS filter built from Brother's driver debs, with `brcupsconfpt1` compiled from Brother's GPL source. The shell wrappers are GPLv2+, the binaries fall under the Brother driver EULA (which grants redistribution rights), so `meta.license` is `gpl2Plus` + `unfreeRedistributable`.
+`my.services.printing.deviceUri` sets the CUPS device URI of the queue, e.g. `usb://Brother/DCP-750CN?serial=<serial>`.
+
+The driver package in `pkgs/by-name/cu/cups-brother-dcp750cn/` bundles the i386 LPR filter, the PPD, and the CUPS filter built from Brother's driver debs, with `brcupsconfpt1` compiled from Brother's GPL source. The shell wrappers are GPLv2+, the binaries fall under the Brother driver EULA (which grants redistribution rights), so `meta.license` is `gpl2Plus` + `unfreeRedistributable`.
 
 ## Limitations
 
-- Per-job print options that the proprietary `brprintconf` tool persists (media type, color matching) fall back to the defaults in `brdcp750cnrc` (patched to A4) because `/usr/local/Brother` is not writable on NixOS.
+- Per-job CUPS options (paper size, media type, color/grayscale, quality) work via a `brprintconf_dcp750cn` shim writing to a per-job temporary copy of `brdcp750cnrc` (`BR_JOB_INF`). Only persistent option defaults remain read-only in the store because `/usr/local/Brother` is not writable on NixOS (the rc file is patched to A4).
 - The scanner side of the DCP-750CN is handled by [nixos/services/scanning/](../scanning/README.md).
 
 ## References

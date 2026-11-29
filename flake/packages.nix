@@ -21,7 +21,7 @@
             overlays = [ config.flake.overlays.default ];
             config.allowUnfree = true;
           })
-          brother-dcp750cn
+          cups-brother-dcp750cn
           brscan2
           ;
       };

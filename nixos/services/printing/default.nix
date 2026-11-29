@@ -7,25 +7,32 @@
 
 let
   cfg = config.my.services.printing;
+  inherit (cfg) deviceUri;
 in
 {
   options.my.services.printing = {
     enable = lib.mkEnableOption "CUPS server with the Brother DCP-750CN driver";
+    deviceUri = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "usb://Brother/DCP-750CN?serial=BROA7F466195";
+      description = "USB device URI of the printer to ensure; when null, no printer queue is managed.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
     services.printing = {
       enable = true;
-      drivers = [ pkgs.brother-dcp750cn ];
+      drivers = [ pkgs.cups-brother-dcp750cn ];
     };
 
-    hardware.printers = {
+    hardware.printers = lib.mkIf (cfg.deviceUri != null) {
       ensurePrinters = [
         {
           name = "DCP-750CN";
           description = "Brother DCP-750CN inkjet MFC";
           location = "USB";
-          deviceUri = "usb://Brother/DCP-750CN?serial=BROA7F466195";
+          inherit deviceUri;
           model = "brdcp750cn.ppd";
           ppdOptions = {
             PageSize = "A4";

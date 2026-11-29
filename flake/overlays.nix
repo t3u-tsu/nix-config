@@ -19,7 +19,7 @@
     })
 
     (final: prev: {
-      brother-dcp750cn = final.callPackage ../pkgs/by-name/br/brother-dcp750cn/package.nix { };
+      cups-brother-dcp750cn = final.callPackage ../pkgs/by-name/cu/cups-brother-dcp750cn/package.nix { };
       brscan2 = final.callPackage ../pkgs/by-name/br/brscan2/package.nix { };
 
       unstable = import inputs.nixpkgs-unstable {

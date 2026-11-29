@@ -79,7 +79,10 @@
   });
 
   my.services = {
-    printing.enable = true;
+    printing = {
+      enable = true;
+      deviceUri = "usb://Brother/DCP-750CN?serial=BROA7F466195";
+    };
     scanning.enable = true;
 
     desktop = {

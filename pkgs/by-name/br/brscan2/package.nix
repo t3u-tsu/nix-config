@@ -3,24 +3,27 @@
   stdenv,
   fetchurl,
   patchelf,
+  udevCheckHook,
   libusb-compat-0_1,
 }:
 
-let
-  version = "0.2.5-1";
-in
-stdenv.mkDerivation {
+stdenv.mkDerivation (finalAttrs: {
   pname = "brscan2";
-  inherit version;
+  version = "0.2.5-1";
 
   src = fetchurl {
-    url = "https://download.brother.com/welcome/dlf006637/brscan2-${version}.amd64.deb";
+    url = "https://download.brother.com/welcome/dlf006637/brscan2-${finalAttrs.version}.amd64.deb";
     hash = "sha256-xjZw9hJhYdGIsO+77ZnRxYS/sPd6txjHqZ6IqMklp34=";
   };
 
-  nativeBuildInputs = [ patchelf ];
+  strictDeps = true;
+  nativeBuildInputs = [
+    patchelf
+    udevCheckHook
+  ];
   buildInputs = [ libusb-compat-0_1 ];
   dontBuild = true;
+  doInstallCheck = true;
 
   unpackPhase = ''
     runHook preUnpack
@@ -38,7 +41,7 @@ stdenv.mkDerivation {
     runHook preInstall
 
     mkdir -p $out/usr/local/Brother $out/lib/sane $out/lib $out/bin \
-      $out/etc/sane.d $out/etc/udev/rules.d
+      $out/etc/sane.d/dll.d $out/etc/udev/rules.d
     cp -r usr/local/Brother/sane $out/usr/local/Brother/
 
     cp usr/lib64/sane/libsane-brother2.so.1.0.7 $out/lib/sane/
@@ -56,7 +59,7 @@ stdenv.mkDerivation {
 
     ln -s $out/usr/local/Brother/sane/brsaneconfig2 $out/bin/brsaneconfig2
 
-    echo brother2 > $out/etc/sane.d/dll.conf
+    echo brother2 > $out/etc/sane.d/dll.d/brother2.conf
 
     cat > $out/etc/udev/rules.d/60-brother-brscan2.rules <<RULES
     # Brother MFP scanner interfaces, from brother-udev-rule-type1 1.0.0-1
@@ -82,17 +85,18 @@ stdenv.mkDerivation {
   dontStrip = true;
   dontPatchELF = true;
 
-  # The SANE driver EULA splits the software into GPLv2 modules and non-GPL
-  # modules; for the non-GPL binaries it grants a royalty-free, non-exclusive
-  # right to copy, redistribute, publicly transmit and modify, provided the
-  # same license terms are passed on to recipients.
+  # Brother's SANE EULA mixes GPLv2 and non-GPL modules and requires
+  # passing the same sublicense terms on to recipients.
   # https://support.brother.co.jp/j/s/support/agreement/agree_sane.html
   meta = {
     homepage = "https://support.brother.co.jp/j/b/producttop.aspx?c=jp&lang=ja&prod=dcp750cn";
     downloadPage = "https://support.brother.co.jp/j/b/downloadlist.aspx?c=jp&lang=ja&prod=dcp750cn&os=128";
     description = "Brother brscan2 SANE backend driver";
     sourceProvenance = with lib.sourceTypes; [ binaryNativeCode ];
-    license = lib.licenses.unfreeRedistributable;
+    license = with lib.licenses; [
+      gpl2Plus
+      unfree
+    ];
     platforms = [ "x86_64-linux" ];
   };
-}
+})
