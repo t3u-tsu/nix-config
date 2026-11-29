@@ -14,6 +14,7 @@ NixOS service module integrating the Go-based [minecraft-discord-bridge](https:/
 - Exposes a local UNIX domain socket at `/run/minecraft-discord-bridge/bridge.sock` for operator queries.
 - Operates under a dedicated unprivileged `minecraft` user and group for privilege separation.
 - Injects Discord bot tokens from an agenix environment file, and reads server RCON passwords from local secret files at start through `environmentSecretFiles`.
+- Restricts management socket connections to the bridge process UID, root, and `settings.bridge.socket_allowed_uids` (SO_PEERCRED).
 
 ## Configuration Example
 
@@ -28,6 +29,7 @@ my.services.minecraft-discord-bridge = {
       network = "tcp";
       address = "127.0.0.1:25575";
       whitelist_path = "/srv/minecraft/my-server/whitelist.json";
+      bedrock_prefix = ".";
     };
   };
   environmentFiles = [ config.age.secrets.bridge_env.path ];
@@ -39,14 +41,17 @@ my.services.minecraft-discord-bridge = {
 
 ## CLI Operations
 
-Communicate with the running daemon over its UNIX domain socket using `nc`:
+Communicate with the running daemon over its UNIX domain socket using `nc`. Each line is one v1 JSON request (`{"v":1,"op":...}`); each reply is one JSON response (`data`, `result`, or `error`). Available ops: `status`, `invite.create`, `invite.list`, `invite.revoke`, `links.list`, `links.unlink`, `links.set_join`, `whitelist.list`, `whitelist.add`, `whitelist.remove`. Tokens are single-use by default (`max_uses` 0 = unlimited, `ttl_days` 0 = never expires). Connections are only accepted from the bridge process UID, root, and `settings.bridge.socket_allowed_uids`.
 
 ```bash
 # Query daemon status
-echo 'status' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
+echo '{"v":1,"op":"status"}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
 
-# Generate an invitation token for a guild
-echo 'invite-create my-server' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
+# Issue a single-use token valid for two weeks
+echo '{"v":1,"op":"invite.create","server":"my-server","name":"AdminTeam","ttl_days":14}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
+
+# Add a Bedrock (Xbox) player
+echo '{"v":1,"op":"whitelist.add","server":"my-server","username":"Gamertag","bedrock":true}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
 ```
 
 ## References

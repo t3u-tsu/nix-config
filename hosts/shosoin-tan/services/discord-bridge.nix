@@ -11,12 +11,12 @@
         network = "tcp";
         address = "127.0.0.1:25575";
         whitelist_path = "/srv/minecraft/nitac23s/whitelist.json";
+        bedrock_prefix = ".";
       };
     };
     environmentFiles = [
       config.age.secrets.bridge_env.path
     ];
-    # The bridge runs as the minecraft user, which owns the secret file.
     environmentSecretFiles.RCON_PASS_nitac23s = config.my.services.minecraft.rconSecretPath;
   };
 
