@@ -18,6 +18,19 @@ The Worker is bound to `099102.xyz` (canonical `/torii-chan/*` prefix) and tempo
 
 A cron trigger (`* * * * *`) runs failover evaluation automatically, respecting `AUTO_ENABLED` and `paused` (auto-clearing `paused` after `MAX_PAUSE_SEC` seconds).
 
+## Source Layout
+
+- `src/index.js`: Worker entrypoint (`fetch` router, `scheduled` cron handler), HTTP route handlers, and `FailoverState` re-export.
+- `src/state.js`: `FailoverState` Durable Object, `DEFAULT_STATE`, stub helper, and ping metrics sanitization.
+- `src/failover.js`: Failover/failback state machine (`performFailover`, `performFailback`, `evaluateFailover`).
+- `src/clients/gcp.js`: GCE OAuth JWT token exchange and instance control/polling.
+- `src/clients/cloudflare.js`: Cloudflare DNS API client and A-record updater.
+- `src/discord/index.js`: Ed25519 signature verification, `/torii` interaction router, and slash-command sync endpoint.
+- `src/discord/commands.js`: `/torii` command schema, confirmation prompts, and button component handlers.
+- `src/discord/embeds.js`: Discord embed builders and channel notification helper.
+- `src/lib/auth.js`: Constant-time Bearer token check and JSON response helper.
+- `src/lib/format.js`: IPv4 validation, duration/metric formatters, and `sleep`.
+
 ## Discord Bot (`/torii`)
 
 Supported subcommands:
