@@ -24,14 +24,14 @@ my.services.minecraft-discord-bridge = {
     discord.admin_guild_id = "1457...";
     database.path = "/var/lib/minecraft-discord-bridge/bridge.db";
     bridge.socket_path = "/run/minecraft-discord-bridge/bridge.sock";
-    servers.nitac23s = {
+    servers.my-server = {
       network = "tcp";
       address = "127.0.0.1:25575";
-      whitelist_path = "/srv/minecraft/nitac23s/whitelist.json";
+      whitelist_path = "/srv/minecraft/my-server/whitelist.json";
     };
   };
   environmentFiles = [ config.age.secrets.bridge_env.path ];
-  environmentSecretFiles.RCON_PASS_nitac23s = config.my.services.minecraft.rconSecretPath;
+  environmentSecretFiles.RCON_PASS_my-server = config.my.services.minecraft.rconSecretPath;
 };
 ```
 
@@ -46,7 +46,7 @@ Communicate with the running daemon over its UNIX domain socket using `nc`:
 echo 'status' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
 
 # Generate an invitation token for a guild
-echo 'invite-create nitac23s' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
+echo 'invite-create my-server' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
 ```
 
 ## References

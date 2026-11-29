@@ -49,7 +49,7 @@ in
         bridge starts, for secrets that are not already in systemd EnvironmentFile format.
       '';
       example = lib.literalExpression ''
-        { RCON_PASS_nitac23s = "/var/lib/minecraft/secrets/nitac23s-rcon.secret"; }
+        { RCON_PASS_my-server = "/var/lib/minecraft/secrets/my-server-rcon.secret"; }
       '';
     };
   };
