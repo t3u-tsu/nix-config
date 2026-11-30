@@ -15,8 +15,8 @@ in
     deviceUri = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      example = "usb://Brother/DCP-750CN?serial=BROA7F466195";
-      description = "USB device URI of the printer to ensure; when null, no printer queue is managed.";
+      example = "socket://192.168.42.60:9100";
+      description = "CUPS device URI of the printer to ensure (USB or network); when null, no printer queue is managed.";
     };
     ppdOptions = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
@@ -38,7 +38,7 @@ in
         {
           name = "DCP-750CN";
           description = "Brother DCP-750CN inkjet multifunction printer";
-          location = "USB";
+          location = if lib.hasPrefix "usb://" deviceUri then "USB" else "Network";
           inherit deviceUri;
           model = "brdcp750cn.ppd";
           inherit (cfg) ppdOptions;

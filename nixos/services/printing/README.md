@@ -1,6 +1,6 @@
 # Printing (`nixos/services/printing/`)
 
-USB printing via CUPS with the Brother DCP-750CN proprietary driver.
+USB and network printing via CUPS with the Brother DCP-750CN proprietary driver.
 
 ## Modules
 
@@ -8,7 +8,7 @@ USB printing via CUPS with the Brother DCP-750CN proprietary driver.
 | :--- | :--- | :--- |
 | [default.nix](default.nix) | CUPS server, the `cups-brother-dcp750cn` driver, and a declarative `DCP-750CN` queue. | `my.services.printing.enable`, `my.services.printing.deviceUri`, `my.services.printing.ppdOptions` |
 
-`my.services.printing.deviceUri` sets the CUPS device URI of the queue, e.g. `usb://Brother/DCP-750CN?serial=<serial>`.
+`my.services.printing.deviceUri` sets the CUPS device URI of the queue, e.g. `socket://<ip>:9100` (AppSocket/JetDirect) or `usb://Brother/DCP-750CN?serial=<serial>`.
 
 `my.services.printing.ppdOptions` sets the PPD default options of the queue (attrs of strings), e.g. `{ PageSize = "A4"; BRMonoColor = "BrMono"; }` for A4 grayscale defaults.
 
