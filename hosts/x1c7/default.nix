@@ -81,14 +81,20 @@
   my.services = {
     printing = {
       enable = true;
-      deviceUri = "usb://Brother/DCP-750CN?serial=BROA7F466195";
+      deviceUri = "socket://192.168.42.60:9100";
       ppdOptions = {
         PageSize = "A4";
         BRMonoColor = "BrMono";
         Resolution = "Fine";
       };
     };
-    scanning.enable = true;
+    scanning = {
+      enable = true;
+      netDevices.DCP750CN = {
+        model = "DCP-750CN";
+        ip = "192.168.42.60";
+      };
+    };
 
     desktop = {
       greetd = {

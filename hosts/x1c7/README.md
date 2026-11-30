@@ -25,7 +25,7 @@ Lenovo ThinkPad X1 Carbon Gen 7 (20QES11500) running NixOS with Niri (Wayland), 
 | **Compositor & Shell** | Niri Wayland compositor, Noctalia desktop shell & greeter |
 | **Power Profile** | ACPI DYTC platform profile: `balanced` on AC, `low-power` on battery |
 | **Pointing** | Niri/libinput: Elan TrackPoint (flat accel, middle-button scroll) and touchpad `dwtp` |
-| **Printing & Scanning** | Brother DCP-750CN USB MFP via `my.services.printing.*` (`cups-brother-dcp750cn` CUPS driver) and `my.services.scanning.enable` (`brscan2` SANE backend) |
+| **Printing & Scanning** | Brother DCP-750CN multifunction printer (LAN) via `my.services.printing.*` (`cups-brother-dcp750cn` CUPS driver) and `my.services.scanning.*` (`brscan2` SANE backend) |
 
 ## Host Services & Modules
 
