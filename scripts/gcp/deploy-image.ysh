@@ -117,7 +117,7 @@ proc main(; argv) {
     }
     var tarball = tarballs[0]
 
-    var image_name = $(date -u $"${instance}-%Y%m%d-%H%M%S")
+    var image_name = $(date -u $"+${instance}-%Y%m%d-%H%M%S")
     var gcs_uri = $"gs://${bucket}/${image_name}.tar.gz"
 
     echo $"Uploading ${tarball} -> ${gcs_uri}"
