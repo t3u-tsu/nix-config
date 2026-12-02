@@ -1,16 +1,20 @@
 import { getGcpAccessToken, getGceInstance, postGceAction, waitForGce } from "./clients/gcp.js";
 import { prodDomains, updateDnsRecords } from "./clients/cloudflare.js";
+import { loadConfig } from "./config.js";
 import { COLOR_GREEN, COLOR_RED, notifyDiscord } from "./discord/embeds.js";
 import { formatDuration, isIpv4 } from "./lib/format.js";
 import { getFailoverStub } from "./state.js";
 
-export async function performFailover(env, stub, pingAgeMs, { dryRun }) {
+export async function performFailover(env, stub, pingAgeMs, { dryRun, failoverAfterMs }) {
   const pingAgeSec = Math.floor(pingAgeMs / 1000);
   if (dryRun) {
     return { action: "failover", dryRun: true, pingAgeSec };
   }
 
-  await stub.patchState({ transition: "failing_over" });
+  const cas = await stub.tryStartTransition("NORMAL", "failing_over");
+  if (!cas.ok) {
+    return { action: "noop", reason: "transition_in_progress", mode: cas.state.mode, dryRun: false };
+  }
   try {
     const token = await getGcpAccessToken(env);
     let gce = await getGceInstance(env, token);
@@ -19,8 +23,32 @@ export async function performFailover(env, stub, pingAgeMs, { dryRun }) {
     }
     gce = await waitForGce(env, token, (i) => i.status === "RUNNING" && Boolean(i.externalIp));
     if (gce.status !== "RUNNING" || !gce.externalIp) {
+      await stub.patchState({ transitionLockUntilMs: null });
       // Keep transition="failing_over" so /health and /status reflect in-progress boot until next cron.
       return { action: "failover_pending", dryRun: false, gceStatus: gce.status };
+    }
+
+    const current = await stub.getState();
+    const currentPingAgeMs = current.lastPingMs !== null ? Date.now() - current.lastPingMs : Infinity;
+    if (currentPingAgeMs < failoverAfterMs) {
+      const gceNow = await getGceInstance(env, token);
+      if (gceNow.status !== "TERMINATED" && gceNow.status !== "STOPPING") {
+        try {
+          await postGceAction(env, token, "stop");
+        } catch (err) {
+          await stub.patchState({ transitionLockUntilMs: null }).catch(() => {});
+          const reason = err instanceof Error ? err.message : String(err);
+          await stub
+            .appendEvent("abort_failover", `SBC recovered; GCE stop failed: ${reason}`)
+            .catch(() => {});
+          return { action: "failover_pending", dryRun: false, gceStatus: gceNow.status };
+        }
+      }
+      await stub.patchState({ transition: null, transitionLockUntilMs: null, gcpMetrics: null });
+      await stub
+        .appendEvent("abort_failover", "SBC recovered before DNS cutover; stopped GCE")
+        .catch(() => {});
+      return { action: "abort_failover", dryRun: false };
     }
 
     await updateDnsRecords(env, prodDomains(env), gce.externalIp);
@@ -28,6 +56,7 @@ export async function performFailover(env, stub, pingAgeMs, { dryRun }) {
       mode: "FAILOVER",
       modeChangedAtMs: Date.now(),
       transition: null,
+      transitionLockUntilMs: null,
       gceIp: gce.externalIp,
       prodSyncedIp: null,
       recoveredSinceMs: null,
@@ -47,7 +76,7 @@ export async function performFailover(env, stub, pingAgeMs, { dryRun }) {
     });
     return { action: "failover", dryRun: false, gceIp: gce.externalIp };
   } catch (err) {
-    await stub.patchState({ transition: null }).catch(() => {});
+    await stub.patchState({ transition: null, transitionLockUntilMs: null }).catch(() => {});
     throw err;
   }
 }
@@ -64,7 +93,10 @@ export async function performFailback(env, stub, state, now, { dryRun }) {
     return { action: "failback", dryRun: true, sbcIp: state.sbcIp, stableSec };
   }
 
-  await stub.patchState({ transition: "failing_back" });
+  const cas = await stub.tryStartTransition("FAILOVER", "failing_back");
+  if (!cas.ok) {
+    return { action: "noop", reason: "transition_in_progress", mode: cas.state.mode, dryRun: false };
+  }
   try {
     const token = await getGcpAccessToken(env);
     let gce = await getGceInstance(env, token);
@@ -74,6 +106,7 @@ export async function performFailback(env, stub, state, now, { dryRun }) {
     // STONITH: confirm GCE is TERMINATED before restoring DNS to the SBC.
     gce = await waitForGce(env, token, (i) => i.status === "TERMINATED");
     if (gce.status !== "TERMINATED") {
+      await stub.patchState({ transitionLockUntilMs: null });
       return { action: "failback_pending", dryRun: false, gceStatus: gce.status };
     }
 
@@ -82,6 +115,7 @@ export async function performFailback(env, stub, state, now, { dryRun }) {
       mode: "NORMAL",
       modeChangedAtMs: Date.now(),
       transition: null,
+      transitionLockUntilMs: null,
       gceIp: null,
       gcpMetrics: null,
       prodSyncedIp: state.sbcIp,
@@ -102,12 +136,15 @@ export async function performFailback(env, stub, state, now, { dryRun }) {
     });
     return { action: "failback", dryRun: false, sbcIp: state.sbcIp };
   } catch (err) {
-    await stub.patchState({ transition: null }).catch(() => {});
+    await stub.patchState({ transition: null, transitionLockUntilMs: null }).catch(() => {});
     throw err;
   }
 }
 
 export async function evaluateFailover(env, { dryRun }) {
+  const { failoverAfterSec, failbackStableSec } = loadConfig(env);
+  const failoverAfterMs = failoverAfterSec * 1000;
+  const failbackStableMs = failbackStableSec * 1000;
   const stub = getFailoverStub(env);
   let state = await stub.getState();
   const now = Date.now();
@@ -124,12 +161,10 @@ export async function evaluateFailover(env, { dryRun }) {
   }
 
   const pingAgeMs = now - state.lastPingMs;
-  const failoverAfterMs = Number(env.FAILOVER_AFTER_SEC || 180) * 1000;
-  const failbackStableMs = Number(env.FAILBACK_STABLE_SEC || 300) * 1000;
 
   if (state.mode === "NORMAL") {
     if (pingAgeMs >= failoverAfterMs) {
-      return performFailover(env, stub, pingAgeMs, { dryRun });
+      return performFailover(env, stub, pingAgeMs, { dryRun, failoverAfterMs });
     }
     if (state.transition === "failing_over") {
       if (!dryRun) {
@@ -138,7 +173,7 @@ export async function evaluateFailover(env, { dryRun }) {
         if (gce.status !== "TERMINATED" && gce.status !== "STOPPING") {
           await postGceAction(env, token, "stop");
         }
-        await stub.patchState({ transition: null, gcpMetrics: null });
+        await stub.patchState({ transition: null, transitionLockUntilMs: null, gcpMetrics: null });
         await stub.appendEvent("abort_failover", "SBC recovered before GCE ready; stopped GCE").catch(() => {});
       }
       return { action: "abort_failover", dryRun, pingAgeSec: Math.floor(pingAgeMs / 1000) };
@@ -148,7 +183,7 @@ export async function evaluateFailover(env, { dryRun }) {
   if (state.mode === "FAILOVER") {
     if (pingAgeMs >= failoverAfterMs) {
       if (state.transition === "failing_back" || state.recoveredSinceMs !== null) {
-        await stub.patchState({ transition: null, recoveredSinceMs: null });
+        await stub.patchState({ transition: null, transitionLockUntilMs: null, recoveredSinceMs: null });
       }
       return { action: "noop", reason: "sbc_still_down", mode: state.mode, dryRun };
     }

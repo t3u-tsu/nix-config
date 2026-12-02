@@ -13,11 +13,13 @@ source $_this_dir/lib/worker.ysh
 shopt --unset verbose_errexit
 
 proc usage(; ; to_stderr=false) {
-  var line = 'usage: ysh scripts/gcp/deploy-image.ysh [--keep-image]'
-  if (to_stderr) {
-    echo $line >&2
-  } else {
-    echo $line
+  var lines = [
+    'usage: ysh scripts/gcp/deploy-image.ysh [--keep-image]',
+    '',
+    'tofu apply runs interactively and requires manual approval of the plan.',
+  ]
+  for line in (lines) {
+    if (to_stderr) { echo $line >&2 } else { echo $line }
   }
 }
 
@@ -55,13 +57,13 @@ proc cleanup_staging {
   }
 }
 
-proc check_vm_not_running(; zone) {
+proc check_vm_not_running(; zone, instance) {
   var status = ''
   try {
-    setvar status = $(gcloud compute instances describe torii-chan-gcp --zone=$zone --format='value(status)' 2>/dev/null).trim()
+    setvar status = $(gcloud compute instances describe $instance --zone=$zone --format='value(status)' 2>/dev/null).trim()
   }
   if (_error.code === 0 and (status === 'RUNNING' or status === 'PROVISIONING' or status === 'STAGING' or status === 'STOPPING')) {
-    die $"torii-chan-gcp is currently ${status}; stop it first (just gcp down) before replacing the boot image"
+    die $"${instance} is currently ${status}; stop it first (just gcp down) before replacing the boot image"
   }
 }
 
@@ -98,7 +100,15 @@ proc main(; argv) {
       }
     }
 
-    check_vm_not_running (zone)
+    var instance = get(ENV, 'GCP_INSTANCE', '')
+    if (instance === '') {
+      try { setvar instance = $(tofu -chdir=terraform output -raw instance_name 2>/dev/null).trim() }
+      if (_error.code !== 0 or instance === '' or instance === 'null') {
+        setvar instance = 'torii-chan-gcp'
+      }
+    }
+
+    check_vm_not_running (zone, instance)
 
     var out_path = $(nix build '.#nixosConfigurations.torii-chan-gcp.config.system.build.googleComputeImage' --no-link --print-out-paths).trim()
     var tarballs = glob($"${out_path}/*.raw.tar.gz")
@@ -107,7 +117,7 @@ proc main(; argv) {
     }
     var tarball = tarballs[0]
 
-    var image_name = $(date -u '+torii-chan-gcp-%Y%m%d-%H%M%S')
+    var image_name = $(date -u $"${instance}-%Y%m%d-%H%M%S")
     var gcs_uri = $"gs://${bucket}/${image_name}.tar.gz"
 
     echo $"Uploading ${tarball} -> ${gcs_uri}"
@@ -118,25 +128,25 @@ proc main(; argv) {
     gcloud compute images create $image_name \
       --source-uri=$gcs_uri \
       --guest-os-features=UEFI_COMPATIBLE \
-      --family=torii-chan-gcp
+      --family=$instance
     setglobal created_image = image_name
 
-    check_vm_not_running (zone)
+    check_vm_not_running (zone, instance)
 
     var tok = worker_try_token(_this_dir ++ '/../..')
     if (tok === '') {
-      echo 'WARNING: Worker auto-failover disable skipped (ADMIN_TOKEN is unset and Bitwarden could not be unlocked)' >&2
+      echo 'WARNING: Worker auto-failover could not be paused (ADMIN_TOKEN is unset and Bitwarden could not be unlocked); proceed with tofu apply only after running just gcp auto off' >&2
     } else {
       var st = worker_get_status(tok)
       if (st === null) {
-        echo 'WARNING: could not fetch Worker status; skipping auto-failover disable before OpenTofu apply' >&2
+        echo 'WARNING: Worker status could not be fetched, so auto-failover is unverified; proceed with tofu apply only after running just gcp auto off' >&2
       } elif (get(st, 'autoFailover', false)) {
         if (worker_set_auto(tok, false, auto_resume_sec=3600)) {
           setglobal worker_token = tok
           setglobal auto_disabled_worker = true
           echo 'Disabled Worker auto-failover during OpenTofu apply (safety auto-resume in 3600s)'
         } else {
-          echo 'WARNING: could not disable Worker auto-failover before OpenTofu apply' >&2
+          echo 'WARNING: Worker auto-failover could not be paused; abort now and run just gcp auto off before retrying, or the Worker may flip traffic to the VM mid-apply' >&2
         }
       }
     }

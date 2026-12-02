@@ -8,6 +8,21 @@
 let
   cfg = config.my.services.gateway;
 
+  hasDedicatedMetricsToken = builtins.pathExists ../../../secrets/master/services/heartbeat/metrics_token.env.age;
+
+  heartbeatToken = {
+    tokenSecret = "heartbeat_token_env";
+    tokenEnvVar = "HEARTBEAT_TOKEN";
+  };
+  metricsToken =
+    if hasDedicatedMetricsToken then
+      {
+        tokenSecret = "metrics_token_env";
+        tokenEnvVar = "METRICS_TOKEN";
+      }
+    else
+      heartbeatToken;
+
   mkReporter =
     {
       name,
@@ -15,6 +30,8 @@ let
       url,
       interval,
       description,
+      tokenSecret,
+      tokenEnvVar,
     }:
     let
       script = pkgs.writeYshApplication {
@@ -118,7 +135,7 @@ let
             },
           })
 
-          write -- $"Authorization: Bearer $[ENV.HEARTBEAT_TOKEN]" | curl -4 -fsS --max-time 10 -X POST \
+          write -- $"Authorization: Bearer $[ENV.${tokenEnvVar}]" | curl -4 -fsS --max-time 10 -X POST \
             -H '@-' \
             -H 'Content-Type: application/json' \
             --data $body \
@@ -134,12 +151,20 @@ let
         environment.HEARTBEAT_URL = url;
         serviceConfig = {
           Type = "oneshot";
-          EnvironmentFile = [ config.age.secrets.heartbeat_token_env.path ];
+          EnvironmentFile = [ config.age.secrets.${tokenSecret}.path ];
           ExecStart = lib.getExe script;
           DynamicUser = true;
           NoNewPrivileges = true;
           ProtectSystem = "strict";
           ProtectHome = true;
+          PrivateTmp = true;
+          ProtectClock = true;
+          # AF_UNIX is required for systemctl is-active.
+          RestrictAddressFamilies = [
+            "AF_INET"
+            "AF_INET6"
+            "AF_UNIX"
+          ];
         };
       };
 
@@ -157,23 +182,36 @@ in
 {
   config = lib.mkIf (cfg.enable && (cfg.heartbeat.enable || cfg.metrics.enable)) (
     lib.mkMerge [
-      {
+      (lib.mkIf (cfg.heartbeat.enable || (cfg.metrics.enable && !hasDedicatedMetricsToken)) {
         age.secrets.heartbeat_token_env.rekeyFile = ../../../secrets/master/services/heartbeat/token.env.age;
-      }
-      (lib.mkIf cfg.heartbeat.enable (mkReporter {
-        name = "torii-chan-heartbeat";
-        hostLabel = "sbc";
-        url = cfg.heartbeat.url;
-        interval = cfg.heartbeat.interval;
-        description = "SBC liveness heartbeat";
-      }))
-      (lib.mkIf cfg.metrics.enable (mkReporter {
-        name = "torii-chan-metrics";
-        hostLabel = "gcp";
-        url = cfg.metrics.url;
-        interval = cfg.metrics.interval;
-        description = "GCP standby metrics";
-      }))
+      })
+      (lib.mkIf (cfg.metrics.enable && hasDedicatedMetricsToken) {
+        age.secrets.metrics_token_env.rekeyFile = ../../../secrets/master/services/heartbeat/metrics_token.env.age;
+      })
+      (lib.mkIf cfg.heartbeat.enable (
+        mkReporter (
+          {
+            name = "torii-chan-heartbeat";
+            hostLabel = "sbc";
+            url = cfg.heartbeat.url;
+            interval = cfg.heartbeat.interval;
+            description = "SBC liveness heartbeat";
+          }
+          // heartbeatToken
+        )
+      ))
+      (lib.mkIf cfg.metrics.enable (
+        mkReporter (
+          {
+            name = "torii-chan-metrics";
+            hostLabel = "gcp";
+            url = cfg.metrics.url;
+            interval = cfg.metrics.interval;
+            description = "GCP standby metrics";
+          }
+          // metricsToken
+        )
+      ))
     ]
   );
 }

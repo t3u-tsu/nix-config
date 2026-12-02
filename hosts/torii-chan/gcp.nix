@@ -27,18 +27,18 @@ let
         if (len(tmp_pub) > 0) { rm -f $tmp_pub }
       }
 
-      var project_id = $(curl -fsSL --retry 5 --retry-delay 2 --retry-connrefused \
+      var project_id = $(curl -fsSL --max-time 15 --retry 5 --retry-delay 2 --retry-connrefused \
         -H 'Metadata-Flavor: Google' "$METADATA_URL/project/project-id")
 
       var token_resp = null
-      curl -fsSL --retry 5 --retry-delay 2 --retry-connrefused \
+      curl -fsSL --max-time 15 --retry 5 --retry-delay 2 --retry-connrefused \
         -H 'Metadata-Flavor: Google' "$METADATA_URL/instance/service-accounts/default/token" \
         | json read (&token_resp)
       var access_token = token_resp.access_token
 
       var secret_url = "https://secretmanager.googleapis.com/v1/projects/$project_id/secrets/$SECRET_NAME/versions/latest:access"
       var secret_resp = null
-      curl -fsSL --retry 5 --retry-delay 2 --retry-connrefused \
+      curl -fsSL --max-time 15 --retry 5 --retry-delay 2 --retry-connrefused \
         -H "Authorization: Bearer $access_token" $secret_url \
         | json read (&secret_resp)
       var encoded_key = secret_resp.payload.data
@@ -71,7 +71,8 @@ in
   # Use a dedicated host key separate from the physical SBC so cloud and LAN
   # credentials remain isolated.
   age.rekey = {
-    hostPubkey = lib.mkForce "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHYebLgNpLSzK7TDGnm0d86wOMFTAynw6biTXMPe4Kt6";
+    hostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHYebLgNpLSzK7TDGnm0d86wOMFTAynw6biTXMPe4Kt6";
+    # Overrides the hostname-based default in nixos/security/agenix.nix.
     localStorageDir = lib.mkForce ../../secrets/rekeyed/hosts/torii-chan-gcp;
   };
 
@@ -117,11 +118,21 @@ in
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
     wantedBy = [ "multi-user.target" ];
-    unitConfig.ConditionPathExists = "!/etc/ssh/ssh_host_ed25519_key";
+    unitConfig = {
+      ConditionPathExists = "!/etc/ssh/ssh_host_ed25519_key";
+      StartLimitBurst = 3;
+      StartLimitIntervalSec = 600;
+    };
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
       ExecStart = lib.getExe gcpFetchHostKey;
+      TimeoutStartSec = "5min";
+      Restart = "on-failure";
+      RestartSec = "10s";
+      ProtectHome = true;
+      PrivateTmp = true;
+      RestrictSUIDSGID = true;
     };
   };
 }

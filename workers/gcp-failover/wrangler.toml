@@ -17,7 +17,9 @@ new_sqlite_classes = ["FailoverState"]
 # Personal secrets are configured via `wrangler secret put` and must never be committed here.
 # Required: GCP_PROJECT_ID, GCP_SA_KEY, CF_API_TOKEN, HEARTBEAT_TOKEN, ADMIN_TOKEN
 # Optional: DISCORD_PUBLIC_KEY, DISCORD_BOT_TOKEN,
-#           DISCORD_NOTIFY_CHANNEL_ID, DISCORD_ALLOWED_USER_IDS, AGENT_URL, AGENT_TOKEN
+#           DISCORD_NOTIFY_CHANNEL_ID, DISCORD_ALLOWED_USER_IDS, AGENT_URL, AGENT_TOKEN,
+#           METRICS_TOKEN (recommended; dedicated token for POST /metrics,
+#           falls back to HEARTBEAT_TOKEN while unset)
 [vars]
 GCP_ZONE = "asia-northeast2-a"
 GCP_INSTANCE = "torii-chan-gcp"

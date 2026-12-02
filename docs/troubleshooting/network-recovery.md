@@ -73,7 +73,7 @@ flowchart TD
    sudo iptables -I INPUT -p tcp --dport 22 -j ACCEPT
    ```
 
-5. 直前の健全な世代へロールバックするか，設定を修正して再適用する．
+5. 直前の健全な世代へロールバックするか，設定を修正して再適用する．`torii-chan` の物理 SBC を復旧する場合は，起動メディアに応じて `.#torii-chan-hdd` または `.#torii-chan-sd` を指定する．
 
    ```bash
    sudo nixos-rebuild switch --rollback
@@ -174,7 +174,7 @@ sudo journalctl -u nebula@nebula0.service -e
 
 #### 対策 4: 恒久設定の再適用
 
-原因を解消した後，設定を switch してファイアウォールを元の状態に戻す．
+原因を解消した後，設定を switch してファイアウォールを元の状態に戻す．`torii-chan` の場合は起動メディアに応じて `.#torii-chan-hdd` または `.#torii-chan-sd` を指定する．
 
 ```bash
 sudo nixos-rebuild switch --flake .#<hostname>
@@ -221,6 +221,9 @@ my.networking.local-network = {
 | :--- | :--- |
 | `/etc/hosts` 上書き | `torii-chan.t3u.uk` を LAN IP (`192.168.0.128`) に紐付け，ルータの外部 WAN IP を経由せず直接通信する |
 | `gai.conf` による IPv4 優先化 | `/etc/gai.conf` に `precedence ::ffff:0:0/96 100` を注入し，glibc の名前解決で IPv4 を優先する |
+
+> [!NOTE]
+> `my.networking.local-network.enable = true` を設定した拠点T の LAN 内ホストは `/etc/hosts` で `torii-chan.t3u.uk` を `192.168.0.128` へ固定解決するため，GCP フェイルオーバー時の Cloudflare DNS 切替には追従しない．
 
 #### 対策 2: 設定の適用と検証
 

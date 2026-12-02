@@ -109,10 +109,13 @@ just gcp down --ip <SBC_WAN_IP>
 
 ### Step 8: OS イメージ更新
 
-`torii-chan-gcp` の設定更新や NixOS アップグレードはイミュータブルなイメージ差し替えで適用する．VM 再作成を伴う OpenTofu 適用は必ず `just gcp deploy-image` を経由する (`--keep-image` で一時イメージを保持)．
+`torii-chan-gcp` の設定更新や NixOS アップグレードはイミュータブルなイメージ差し替えで適用する．VM 再作成を伴う OpenTofu 適用は必ず `just gcp deploy-image` を経由する (`--keep-image` で一時イメージを保持)．新しいブートディスクは初回起動時に Secret Manager から SSH ホスト鍵を取得して自動再起動するため，デプロイ直後に DNS 切替なしで 1 回ウォームアップ起動し，シリアルコンソールを確認してから停止する．
 
 ```bash
 just gcp deploy-image
+just gcp up --skip-dns
+gcloud compute instances get-serial-port-output torii-chan-gcp --zone=asia-northeast2-a
+just gcp down --skip-dns
 ```
 
 ### Step 9: 自動フェイルオーバー Worker の状態確認と有効化・無効化
@@ -127,12 +130,12 @@ Cloudflare Worker (`torii-chan-failover`) の自動フェイルオーバーお�
 | Worker 監視周期 | Cron トリガー `* * * * *` (1 分間隔) で死活状態と復旧条件を評価 |
 | 障害判定 (`FAILOVER_AFTER_SEC`) | `180` 秒 (3 分) ハートビート途絶で `FAILOVER` へ移行し，GCE VM を起動して本番 A レコードを切替 |
 | 復旧判定 (`FAILBACK_STABLE_SEC`) | `FAILOVER` 中に `300` 秒 (5 分) 継続してハートビートを受信したら，GCE VM を停止 (STONITH) した後に本番 A レコードを SBC の IP へ復元して `NORMAL` へ復帰 |
-| 自動実行スイッチ (`autoFailover`) | Durable Objects 内で `true` / `false` を管理する (既定 `true`，`false` の間はドライラン評価のみ)．`just gcp auto on\|off` または Discord の `/torii auto <enabled>` で `wrangler deploy` なしに即時切替できる．`autoResumeSec` (例: `just gcp deploy-image` 時の `3600` 秒) を指定すると期限経過後に自動で `true` へ復帰する |
+| 自動実行スイッチ (`autoFailover`) | Durable Objects 内で `true` / `false` を管理する (既定 `true`，`false` の間は Cron 評価で閾値判定をスキップし `noop` (`auto_failover_disabled`) を返す)．`just gcp auto on\|off` または Discord の `/torii auto <enabled>` で `wrangler deploy` なしに即時切替できる．`autoResumeSec` (例: `just gcp deploy-image` 時の `3600` 秒) を指定すると期限経過後に自動で `true` へ復帰する |
 | Worker DDNS | `POST /torii-chan/ping` 受信時に `CF-Connecting-IP` の IPv4 変化を検知すると，`torii-chan-sbc.t3u.uk` を常時更新し，`mode` が `NORMAL` の場合のみ本番ドメイン (`torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk`) も更新 (IP 未変化かつ同期済み時は Cloudflare DNS API を呼ばず，一時的な DNS API エラー時は `sbcSyncedIp` / `prodSyncedIp` の差分により次回 ping で自動再試行) |
 | 外部監視 (UptimeFlare) | `GET https://099102.xyz/torii-chan/health` が状態に応じて HTTP `200` / `503` を返却 |
 | Discord Bot (`torii-chan`) | `POST https://099102.xyz/torii-chan/discord` でスラッシュコマンド (`/torii sys [host]` による SBC・GCP メトリクス確認を含む) を受付．コマンド定義の登録・更新は管理ルート `POST https://099102.xyz/torii-chan/discord/sync` を実行 |
 
-`POST /torii-chan/ping` および `POST /torii-chan/metrics` は `HEARTBEAT_TOKEN` による Bearer 認証 (`Authorization: Bearer <token>`) を検証し，管理ルート (`GET /torii-chan/status`, `POST /torii-chan/mode`, `POST /torii-chan/trigger`, `POST /torii-chan/discord/sync`) は `ADMIN_TOKEN` による Bearer 認証を厳密に検証する (`HEARTBEAT_TOKEN` へのフォールバックはない)．`GET /torii-chan/health` は UptimeFlare 等の外部監視エンドポイントとして動作し，`POST /torii-chan/discord` は Discord の署名検証を行う．
+`POST /torii-chan/ping` は `HEARTBEAT_TOKEN` による Bearer 認証 (`Authorization: Bearer <token>`) を検証する．`POST /torii-chan/metrics` は専用シークレット `METRICS_TOKEN` (`secrets/master/services/heartbeat/metrics_token.env.age` に格納し `wrangler secret put METRICS_TOKEN` で設定) を検証し，Worker 側で `METRICS_TOKEN` が未設定の間のみ `HEARTBEAT_TOKEN` へフォールバックする．管理ルート (`GET /torii-chan/status`, `POST /torii-chan/mode`, `POST /torii-chan/trigger`, `POST /torii-chan/discord/sync`) は `ADMIN_TOKEN` による Bearer 認証を厳密に検証する (`HEARTBEAT_TOKEN` へのフォールバックはない)．`GET /torii-chan/health` は UptimeFlare 等の外部監視エンドポイントとして動作し，`POST /torii-chan/discord` は Discord の署名検証を行う．
 
 `just gcp auto` / `up` / `down` / `deploy-image` は環境変数 `ADMIN_TOKEN` または `secrets/master/services/heartbeat/admin_token.env.age` から管理トークンを読み込む．対話端末上で Bitwarden がロックされている場合はその場でロック解除プロンプトを表示するため，事前に `just secret unlock` を実行する必要はない (非対話環境では `ADMIN_TOKEN` または `BW_SESSION` を指定する)．Worker 側にも `wrangler secret put ADMIN_TOKEN` で同一のトークンを設定しておく．
 
@@ -141,8 +144,11 @@ just gcp auto status
 just gcp auto off
 just gcp auto on
 
-# Discord Bot (torii-chan) のスラッシュコマンドを登録・更新
-curl -fsS -X POST -H "Authorization: Bearer ${ADMIN_TOKEN}" https://099102.xyz/torii-chan/discord/sync
+# Discord Bot (torii-chan) のスラッシュコマンドを登録・更新 (グローバル登録時は guildId を省略)
+curl -fsS -X POST https://099102.xyz/torii-chan/discord/sync \
+  -H "Authorization: Bearer ${ADMIN_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"applicationId":"<APP_ID>","guildId":"<GUILD_ID>"}'
 ```
 
 手動操作およびイメージ更新では Worker の状態が自動で同期される．
@@ -183,6 +189,9 @@ DNS torii-chan-sbc.t3u.uk : <SBC_WAN_IP>
 | :--- | :--- |
 | `known_hosts` の差異 | 物理 SBC (`torii-chan`) と `torii-chan-gcp` は別個の SSH ホスト鍵を持つため，同一 IP (`10.0.0.1`) や `torii-chan.099102.xyz` へ接続するとホスト鍵不一致警告が発生する．切替時は必要に応じて `ssh-keygen -R` で対象エントリを更新する． |
 | SBC と GCP の同時稼働禁止 | 両ノードは Nebula IP (`10.0.0.1`) および Cloudflare Tunnel トークン (`emergency_ssh_token.age`) を共有する．同時起動すると Tunnel・Nebula の競合や，Worker のモード状態と実稼働ノードの不整合が発生するため，検証時 (`--skip-dns`) を除き両者を同時に稼働させない． |
+| 拠点T LAN ホストの名前解決固定 | `my.networking.local-network.enable = true` を設定した拠点T の LAN 内ホストは `/etc/hosts` で `torii-chan.t3u.uk` を `192.168.0.128` に固定しているため，フェイルオーバー時の Cloudflare DNS 切替に追従しない． |
+| STONITH 切り戻し時の DNS 復元遅延 | 切り戻しはスプリットブレイン防止を優先し，GCE VM を停止してから本番 DNS を復元する．停止直後に Cloudflare API へ到達できない場合，次回の Cron 再試行が成功するまで本番 DNS が停止済み GCE IP を指した状態が継続する． |
+| シークレットローテーション時のイメージ再デプロイ | `torii-chan-gcp` はイミュータブルイメージで動作するため，GCP VM が使用する `HEARTBEAT_TOKEN`, `METRICS_TOKEN`, `torii-chan-ssh-host-key` を更新した場合は，必要に応じた `just secret rekey` の後に `just gcp deploy-image` とウォームアップ起動を実行して反映する． |
 
 ---
 

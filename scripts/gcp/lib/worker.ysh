@@ -194,10 +194,12 @@ if source-guard worker.ysh {
     }
   }
 
-  func worker_post_mode(token, payload_dict) {
+  func worker_post_mode(token, payload_dict; gce_ip='') {
     if (token === '' or not command_exists('curl')) { return (false) }
     var url = worker_url()
-    var body = toJson(payload_dict)
+    var payload = payload_dict
+    if (gce_ip !== '') { setvar payload['gceIp'] = gce_ip }
+    var body = toJson(payload)
     try {
       write -- $"Authorization: Bearer ${token}" | curl --max-time 10 -fsS -X POST \
         -H '@-' \

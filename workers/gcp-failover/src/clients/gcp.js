@@ -1,3 +1,4 @@
+import { FETCH_TIMEOUT_MS } from "../config.js";
 import { sleep } from "../lib/format.js";
 
 const POLL_INTERVAL_MS = 2000;
@@ -55,6 +56,7 @@ export async function getGcpAccessToken(env) {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${assertion}`,
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   const data = await res.json();
   if (!res.ok || !data.access_token) {
@@ -66,6 +68,7 @@ export async function getGcpAccessToken(env) {
 export async function getGceInstance(env, token) {
   const res = await fetch(gceInstanceUrl(env), {
     headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   const data = await res.json();
   if (!res.ok) {
@@ -81,6 +84,7 @@ export async function postGceAction(env, token, action) {
   const res = await fetch(`${gceInstanceUrl(env)}/${action}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));

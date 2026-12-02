@@ -1,10 +1,11 @@
 import { prodDomains, updateDnsRecords } from "./clients/cloudflare.js";
 import { getGcpAccessToken, getGceInstance } from "./clients/gcp.js";
+import { loadConfig, PING_MIN_INTERVAL_MS } from "./config.js";
 import { COLOR_AMBER, COLOR_RED, notifyDiscord } from "./discord/embeds.js";
 import { handleDiscord, handleDiscordSync } from "./discord/index.js";
 import { evaluateFailover } from "./failover.js";
 import { isAuthorized, jsonResponse } from "./lib/auth.js";
-import { formatDuration } from "./lib/format.js";
+import { formatDuration, isIpv4 } from "./lib/format.js";
 import { getFailoverStub, parseOptionalPingMetrics } from "./state.js";
 
 export { FailoverState } from "./state.js";
@@ -20,7 +21,7 @@ function normalizePathname(pathname) {
 async function handleHealth(env) {
   const state = await getFailoverStub(env).getState();
   const pingAgeSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
-  const failoverAfterSec = Number(env.FAILOVER_AFTER_SEC || 180);
+  const { failoverAfterSec } = loadConfig(env);
   const healthy =
     state.transition === null &&
     state.mode === "NORMAL" &&
@@ -68,6 +69,10 @@ async function handleHealth(env) {
 async function handlePing(request, env, ctx) {
   const stub = getFailoverStub(env);
   const now = Date.now();
+  const current = await stub.getState();
+  if (current.lastPingMs !== null && now - current.lastPingMs < PING_MIN_INTERVAL_MS) {
+    return jsonResponse({ error: "rate_limited" }, 429);
+  }
   const connectingIp = request.headers.get("CF-Connecting-IP");
   const metrics = await parseOptionalPingMetrics(request, now);
   const { state, needSbcSync, needProdSync } = await stub.recordPing({ now, connectingIp, metrics });
@@ -104,7 +109,7 @@ async function handlePing(request, env, ctx) {
       dnsSyncError = err instanceof Error ? err.message : String(err);
       await stub.appendEvent("dns_error", dnsSyncError).catch(() => {});
       const shouldNotify =
-        state.lastDnsErrorNotifyMs === null || now - state.lastDnsErrorNotifyMs >= DNS_ERROR_NOTIFY_COOLDOWN_MS;
+        current.lastDnsErrorNotifyMs === null || now - current.lastDnsErrorNotifyMs >= DNS_ERROR_NOTIFY_COOLDOWN_MS;
       if (shouldNotify) {
         await stub.patchState({ lastDnsErrorNotifyMs: now });
         ctx.waitUntil(
@@ -160,6 +165,7 @@ async function handleStatus(env) {
     sbcMetrics: state.sbcMetrics,
     gcpMetrics: state.gcpMetrics,
     metrics: state.mode === "FAILOVER" ? state.gcpMetrics : state.sbcMetrics,
+    metricsTokenDedicated: Boolean(env.METRICS_TOKEN),
     lastAction: state.lastAction,
     lastActionAt: state.lastActionAt,
     events: state.events,
@@ -185,12 +191,14 @@ async function handleMode(request, env) {
   if (body.paused !== undefined && typeof body.paused !== "boolean") {
     return jsonResponse({ error: "invalid_paused" }, 400);
   }
-  if (
-    body.autoResumeSec !== undefined &&
-    body.autoResumeSec !== null &&
+  if (body.autoResumeSec !== undefined && body.autoResumeSec !== null &&
     (typeof body.autoResumeSec !== "number" || !Number.isFinite(body.autoResumeSec) || body.autoResumeSec <= 0)
   ) {
     return jsonResponse({ error: "invalid_auto_resume_sec" }, 400);
+  }
+  const hasGceIp = Object.hasOwn(body, "gceIp");
+  if (hasGceIp && body.gceIp !== null && !isIpv4(body.gceIp)) {
+    return jsonResponse({ error: "invalid_gce_ip" }, 400);
   }
 
   const stub = getFailoverStub(env);
@@ -216,11 +224,19 @@ async function handleMode(request, env) {
   const patch = {
     mode,
     transition: null,
+    transitionLockUntilMs: null,
     autoFailover,
     autoResumeAtMs,
     recoveredSinceMs,
     ...(modeChanged ? { prodSyncedIp: null, modeChangedAtMs: Date.now() } : {}),
   };
+  if (body.mode === "NORMAL") {
+    patch.gceIp = null;
+    patch.gcpMetrics = null;
+  }
+  if (body.mode === "FAILOVER" && hasGceIp) {
+    patch.gceIp = body.gceIp;
+  }
   const next = await stub.patchState(patch);
   if (modeChanged) {
     await stub.appendEvent("mode", `${state.mode} -> ${mode}`).catch(() => {});
@@ -261,7 +277,11 @@ export default {
       }
 
       const expectedToken =
-        route === "POST /ping" || route === "POST /metrics" ? env.HEARTBEAT_TOKEN : env.ADMIN_TOKEN;
+        route === "POST /ping"
+          ? env.HEARTBEAT_TOKEN
+          : route === "POST /metrics"
+            ? (env.METRICS_TOKEN ?? env.HEARTBEAT_TOKEN)
+            : env.ADMIN_TOKEN;
       if (!(await isAuthorized(request, expectedToken))) {
         return jsonResponse({ error: "unauthorized" }, 401);
       }

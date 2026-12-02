@@ -72,7 +72,7 @@ in
 
     lighthouse = lib.mkOption {
       type = lib.types.str;
-      default = "10.0.0.1";
+      default = fleet.nodes.torii-chan.ip;
       description = "Nebula IP of the Lighthouse (torii-chan).";
     };
 

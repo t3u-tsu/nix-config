@@ -1,3 +1,7 @@
+import { FETCH_TIMEOUT_MS } from "../config.js";
+
+const zoneIdCache = new Map();
+
 export function prodDomains(env) {
   return (env.PROD_DOMAINS ?? "")
     .split(",")
@@ -8,6 +12,7 @@ export function prodDomains(env) {
 export async function cfApi(env, path, init = {}) {
   const res = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
     ...init,
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     headers: {
       Authorization: `Bearer ${env.CF_API_TOKEN}`,
       "Content-Type": "application/json",
@@ -22,13 +27,20 @@ export async function cfApi(env, path, init = {}) {
   return data.result;
 }
 
+export async function getZoneId(env) {
+  const cached = zoneIdCache.get(env.CF_ZONE_NAME);
+  if (cached) return cached;
+  const zones = await cfApi(env, `/zones?name=${encodeURIComponent(env.CF_ZONE_NAME)}`);
+  if (zones.length === 0) throw new Error(`Cloudflare zone not found: ${env.CF_ZONE_NAME}`);
+  zoneIdCache.set(env.CF_ZONE_NAME, zones[0].id);
+  return zones[0].id;
+}
+
 export async function updateDnsRecords(env, domains, targetIp) {
   const targets = [...new Set(domains.map((d) => d.trim()).filter(Boolean))];
   if (targets.length === 0) return [];
 
-  const zones = await cfApi(env, `/zones?name=${encodeURIComponent(env.CF_ZONE_NAME)}`);
-  if (zones.length === 0) throw new Error(`Cloudflare zone not found: ${env.CF_ZONE_NAME}`);
-  const zoneId = zones[0].id;
+  const zoneId = await getZoneId(env);
 
   for (const name of targets) {
     const existing = await cfApi(env, `/zones/${zoneId}/dns_records?type=A&name=${encodeURIComponent(name)}`);

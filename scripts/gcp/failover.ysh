@@ -17,6 +17,22 @@ const REPO_ROOT = _this_dir ++ '/../..'
 # Keep in sync with workers/gcp-failover/wrangler.toml.
 const PROD_DOMAINS = ['torii-chan.t3u.uk', 'mc.t3u.uk', '*.mc.t3u.uk']
 
+func resolve_gcp_config(; env_key, tofu_output_name, fallback) {
+  var val = get(ENV, env_key, '').trim()
+  if (val !== '') { return (val) }
+  if (command_exists('tofu')) {
+    var tf_dir = $"${REPO_ROOT}/terraform"
+    try { setvar val = $(tofu -chdir=$tf_dir output -raw $tofu_output_name 2>/dev/null).trim() }
+  }
+  if (val === '' or val === 'null') { return (fallback) }
+  return (val)
+}
+
+func probe_domain(domain) {
+  if (domain.startsWith('*.')) { return ('probe.' ++ domain[2:]) }
+  return (domain)
+}
+
 proc usage(; ; to_stderr=false) {
   var msg = u'usage: ysh scripts/gcp/failover.ysh <status | up [--skip-dns] | down [--skip-dns] [--ip <WAN_IP>] | auto <status | on | off>>'
   if (to_stderr) { echo $msg >&2 } else { echo $msg }
@@ -115,20 +131,23 @@ proc cmd_status(; instance, zone, sbc_host) {
   echo $"GCE Instance : ${instance} (${zone})"
   echo $"GCE Status   : ${status}"
   echo $"GCE Nat IP   : ${nat_ip}"
-  for host in (['torii-chan.t3u.uk', 'mc.t3u.uk', sbc_host]) {
+  for domain in (PROD_DOMAINS ++ [sbc_host]) {
+    var host = probe_domain(domain)
+    var label = host
+    if (host !== domain) { setvar label = $"${host} (${domain})" }
     var resolved = resolve_ipv4(host)
     if (resolved === '') { setvar resolved = '(unresolved)' }
-    echo $"DNS ${host} : ${resolved}"
+    echo $"DNS ${label} : ${resolved}"
   }
 }
 
-proc sync_worker_mode(; mode) {
+proc sync_worker_mode(; mode, gce_ip='') {
   var token = worker_try_token(REPO_ROOT)
   if (token === '') {
     echo 'WARNING: Worker mode sync skipped (ADMIN_TOKEN is unset and Bitwarden could not be unlocked)' >&2
     return
   }
-  if (worker_post_mode(token, {'mode': mode})) {
+  if (worker_post_mode(token, {'mode': mode}, gce_ip=gce_ip)) {
     echo $"Worker mode synced: ${mode}"
   } else {
     echo $"WARNING: failed to sync Worker mode to ${mode}" >&2
@@ -169,7 +188,7 @@ proc cmd_up(; instance, zone, cf_zone, skip_dns) {
   echo $"GCE instance ${instance} is running at ${ip}"
   if (not skip_dns) {
     cf_update_dns (cf_zone, ip)
-    sync_worker_mode ('FAILOVER')
+    sync_worker_mode ('FAILOVER', gce_ip=ip)
   }
 }
 
@@ -196,8 +215,8 @@ proc cmd_down(; instance, zone, cf_zone, sbc_host, skip_dns, target_ip) {
 
 proc main(; argv) {
   if (len(argv) === 0 or argv[0] === '-h' or argv[0] === '--help') { usage; exit 0 }
-  var instance = get(ENV, 'GCP_INSTANCE', 'torii-chan-gcp')
-  var zone = get(ENV, 'GCP_ZONE', 'asia-northeast2-a')
+  var instance = resolve_gcp_config ('GCP_INSTANCE', 'instance_name', 'torii-chan-gcp')
+  var zone = resolve_gcp_config ('GCP_ZONE', 'instance_zone', 'asia-northeast2-a')
   var cf_zone = get(ENV, 'CF_ZONE', 't3u.uk')
   var sbc_host = get(ENV, 'SBC_DNS_HOST', 'torii-chan-sbc.t3u.uk')
   var subcmd = argv[0]

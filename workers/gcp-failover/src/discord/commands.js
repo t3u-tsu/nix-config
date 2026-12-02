@@ -1,7 +1,7 @@
 import { jsonResponse } from "../lib/auth.js";
 import { getFailoverStub } from "../state.js";
+import { editDiscordOriginalResponse } from "./api.js";
 import { buildFailoverEmbed, COLOR_AMBER, COLOR_GREEN, COLOR_RED } from "./embeds.js";
-import { editDiscordOriginalResponse } from "./index.js";
 
 const CONFIRM_TTL_SEC = 300;
 
