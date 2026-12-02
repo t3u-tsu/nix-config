@@ -1,4 +1,6 @@
 import { jsonResponse } from "../lib/auth.js";
+import { DISCORD_API_BASE, FETCH_TIMEOUT_MS } from "../config.js";
+import { editDiscordOriginalResponse } from "./api.js";
 import { buildConfirmResponse, handleDiscordComponent, TORII_COMMAND_DEF } from "./commands.js";
 import {
   buildFailoverEmbed,
@@ -12,7 +14,6 @@ import {
 const MAX_DISCORD_BODY_BYTES = 65536;
 const DISCORD_SIGNATURE_MAX_SKEW_SEC = 300;
 const DISCORD_SNOWFLAKE_RE = /^\d{17,20}$/;
-const DISCORD_API_BASE = "https://discord.com/api/v10";
 
 function hexToBytes(hex) {
   if (typeof hex !== "string" || hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) {
@@ -56,17 +57,6 @@ export async function verifyDiscordSignature(request, rawBody, publicKeyHex) {
   }
 }
 
-export async function editDiscordOriginalResponse(applicationId, token, payload) {
-  const res = await fetch(`${DISCORD_API_BASE}/webhooks/${applicationId}/${token}/messages/@original`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    console.error(`Discord webhook follow-up failed (${res.status}): ${await res.text()}`);
-  }
-}
-
 export async function handleDiscordSync(request, env) {
   if (!env.DISCORD_BOT_TOKEN) {
     return jsonResponse({ error: "discord_bot_token_not_configured" }, 500);
@@ -101,6 +91,7 @@ export async function handleDiscordSync(request, env) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify(TORII_COMMAND_DEF),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {

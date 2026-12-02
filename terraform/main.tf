@@ -1,3 +1,18 @@
+locals {
+  gateway_tag = "torii-chan-gateway"
+
+  gateway_firewalls = {
+    nebula = {
+      protocol = "udp"
+      port     = "4242"
+    }
+    minecraft = {
+      protocol = "tcp"
+      port     = "25565"
+    }
+  }
+}
+
 resource "google_project_service" "apis" {
   for_each = toset([
     "compute.googleapis.com",
@@ -53,6 +68,7 @@ resource "google_secret_manager_secret_iam_member" "host_key_accessor" {
   member    = "serviceAccount:${google_service_account.failover.email}"
 }
 
+# force_destroy plus zero-second soft-delete keep the bucket disposable: staged tarballs are ephemeral.
 resource "google_storage_bucket" "images" {
   name                        = "${var.gcp_project_id}-nixos-images"
   location                    = upper(var.gcp_region)
@@ -86,7 +102,7 @@ resource "google_compute_instance" "failover" {
   desired_status            = "TERMINATED"
   allow_stopping_for_update = true
   can_ip_forward            = true
-  tags                      = ["torii-chan-gateway"]
+  tags                      = [local.gateway_tag]
 
   boot_disk {
     initialize_params {
@@ -128,32 +144,29 @@ resource "google_compute_instance" "failover" {
   depends_on = [google_project_service.apis]
 }
 
-resource "google_compute_firewall" "allow_nebula" {
-  name    = "${var.instance_name}-allow-nebula"
+resource "google_compute_firewall" "gateway" {
+  for_each = local.gateway_firewalls
+
+  name    = "${var.instance_name}-allow-${each.key}"
   network = "default"
 
   allow {
-    protocol = "udp"
-    ports    = ["4242"]
+    protocol = each.value.protocol
+    ports    = [each.value.port]
   }
 
   source_ranges = ["0.0.0.0/0"]
-  target_tags   = ["torii-chan-gateway"]
+  target_tags   = [local.gateway_tag]
 
   depends_on = [google_project_service.apis]
 }
 
-resource "google_compute_firewall" "allow_minecraft" {
-  name    = "${var.instance_name}-allow-minecraft"
-  network = "default"
+moved {
+  from = google_compute_firewall.allow_nebula
+  to   = google_compute_firewall.gateway["nebula"]
+}
 
-  allow {
-    protocol = "tcp"
-    ports    = ["25565"]
-  }
-
-  source_ranges = ["0.0.0.0/0"]
-  target_tags   = ["torii-chan-gateway"]
-
-  depends_on = [google_project_service.apis]
+moved {
+  from = google_compute_firewall.allow_minecraft
+  to   = google_compute_firewall.gateway["minecraft"]
 }

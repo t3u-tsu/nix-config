@@ -1,9 +1,9 @@
 import { getGcpAccessToken, getGceInstance } from "../clients/gcp.js";
+import { DISCORD_API_BASE, FETCH_TIMEOUT_MS, loadConfig } from "../config.js";
 import { evaluateFailover } from "../failover.js";
 import { formatDuration, formatLoad, formatRam, formatServices } from "../lib/format.js";
 import { getFailoverStub, sanitizeMetrics } from "../state.js";
 
-const DISCORD_API_BASE = "https://discord.com/api/v10";
 const AGENT_TIMEOUT_MS = 2500;
 
 export const COLOR_GREEN = 0x2ecc71;
@@ -39,6 +39,7 @@ export async function notifyDiscord(env, { title, description, color = COLOR_BLU
           },
         ],
       }),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!res.ok) {
       console.error(`Discord notification failed (${res.status}): ${await res.text()}`);
@@ -51,8 +52,7 @@ export async function notifyDiscord(env, { title, description, color = COLOR_BLU
 export async function buildStatusEmbed(env) {
   const state = await getFailoverStub(env).getState();
   const ageSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
-  const failoverAfterSec = Number(env.FAILOVER_AFTER_SEC || 180);
-  const failbackStableSec = Number(env.FAILBACK_STABLE_SEC || 300);
+  const { failoverAfterSec, failbackStableSec } = loadConfig(env);
 
   let gcpStatus = "Unavailable";
   let gcpIp = null;

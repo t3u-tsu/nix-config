@@ -5,11 +5,13 @@ const STATE_KEY = "state";
 const DO_INSTANCE_NAME = "torii-chan";
 const MAX_PING_BODY_BYTES = 8192;
 const MAX_EVENTS = 20;
+const encoder = new TextEncoder();
 
 export const DEFAULT_STATE = Object.freeze({
   mode: "NORMAL",
   modeChangedAtMs: null,
   transition: null,
+  transitionLockUntilMs: null,
   autoFailover: true,
   autoResumeAtMs: null,
   lastPingMs: null,
@@ -90,7 +92,7 @@ export async function parseOptionalPingMetrics(request, now) {
   if (Number.isFinite(contentLength) && contentLength > MAX_PING_BODY_BYTES) return null;
   try {
     const rawText = await request.text();
-    if (!rawText || rawText.length > MAX_PING_BODY_BYTES) return null;
+    if (!rawText || encoder.encode(rawText).byteLength > MAX_PING_BODY_BYTES) return null;
     return sanitizeMetrics(JSON.parse(rawText), now);
   } catch {
     return null;
@@ -133,8 +135,33 @@ export class FailoverState extends DurableObject {
   async patchState(patch) {
     const prev = await this.getState();
     const next = { ...prev, ...patch };
+    if (patch.transition === null && !Object.hasOwn(patch, "transitionLockUntilMs")) {
+      next.transitionLockUntilMs = null;
+    }
     await this.ctx.storage.put(STATE_KEY, next);
     return next;
+  }
+
+  /**
+   * Atomically starts `transition` only when the persisted mode is `expectedMode`.
+   * Re-entry with the same transition is allowed (retry of an in-progress
+   * transition) and blocked while `transitionLockUntilMs` is still in the future,
+   * so overlapping cron invocations cannot run the transition concurrently.
+   * Returns `{ ok: true, state }` on success or `{ ok: false, state }` otherwise.
+   *
+   * @example
+   * const cas = await stub.tryStartTransition("NORMAL", "failing_over");
+   */
+  async tryStartTransition(expectedMode, transition, lockTtlMs = 45_000) {
+    const prev = await this.getState();
+    const sameTransition = prev.transition === null || prev.transition === transition;
+    const lockFree = prev.transitionLockUntilMs === null || Date.now() >= prev.transitionLockUntilMs;
+    if (prev.mode !== expectedMode || !sameTransition || !lockFree) {
+      return { ok: false, state: prev };
+    }
+    const next = { ...prev, transition, transitionLockUntilMs: Date.now() + lockTtlMs };
+    await this.ctx.storage.put(STATE_KEY, next);
+    return { ok: true, state: next };
   }
 
   /**

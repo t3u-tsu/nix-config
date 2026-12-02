@@ -17,8 +17,7 @@ Remote state is stored in a GCS bucket configured through a local `backend.hcl`.
 | `google_secret_manager_secret_iam_member.host_key_accessor` | Grants `roles/secretmanager.secretAccessor` exclusively to the failover service account |
 | `google_storage_bucket.images` | Staging bucket for NixOS GCE image tarballs with a 1-day auto-delete lifecycle rule and `soft_delete_policy` disabled (`retention_duration_seconds = 0`) |
 | `google_compute_instance.failover` | Standby `e2-micro` VM (`TERMINATED` when idle, `pd-standard` 10 GiB, `STANDARD` network tier) |
-| `google_compute_firewall.allow_nebula` | Allows UDP `4242` from `0.0.0.0/0` to `torii-chan-gateway` |
-| `google_compute_firewall.allow_minecraft` | Allows TCP `25565` from `0.0.0.0/0` to `torii-chan-gateway` |
+| `google_compute_firewall.gateway` | `for_each` firewall rules allowing UDP `4242` (`nebula`) and TCP `25565` (`minecraft`) from `0.0.0.0/0` to `torii-chan-gateway` |
 
 ## Cost Profile
 
@@ -36,6 +35,9 @@ tofu apply
 
 3. Upload the dedicated `torii-chan-gcp` SSH host key version out-of-band via `gcloud secrets versions add torii-chan-ssh-host-key --data-file=...` and rekey secrets (`just secret rekey`).
 4. Run `just gcp deploy-image` to build and upload the NixOS GCE image, create or replace the standby VM via OpenTofu, and delete temporary staging artifacts. Any apply that recreates the VM must go through `just gcp deploy-image` rather than manual `boot_image` edits.
+
+> [!WARNING]
+> Leaving `boot_image = null` evaluates `count = 0` on `google_compute_instance.failover` and deletes the standby VM on `tofu apply`. Run day-2 applies through `just gcp deploy-image`, or keep `boot_image` explicitly set in `terraform.tfvars` when running `tofu apply` manually.
 
 ## References
 

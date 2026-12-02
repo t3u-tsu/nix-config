@@ -87,7 +87,7 @@ in
       };
     };
 
-    # hosts/torii-chan/default.nix sets the production host key, so the installer
+    # hosts/torii-chan/sbc.nix sets the production host key, so the installer
     # forces agenix-rekey's sentinel hostPubkey to skip rekeying. Enabled secrets
     # would become placeholders; the production services above stay off.
     age.rekey.hostPubkey = lib.mkForce "age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq";
