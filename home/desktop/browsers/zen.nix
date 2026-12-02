@@ -69,6 +69,11 @@ in
             "weathercock-detector@kwdev" = fromAmo "weathercock-detector@kwdev";
             # MetaMask
             "webextension@metamask.io" = fromAmo "webextension@metamask.io";
+            # Zotero Connector (distributed directly by Zotero, not on AMO)
+            "zotero@chnm.gmu.edu" = {
+              install_url = "https://www.zotero.org/download/connector/dl?browser=firefox";
+              installation_mode = "normal_installed";
+            };
           };
       };
 
