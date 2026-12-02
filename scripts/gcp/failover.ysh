@@ -17,7 +17,7 @@ const REPO_ROOT = _this_dir ++ '/../..'
 # Keep in sync with workers/gcp-failover/wrangler.toml.
 const PROD_DOMAINS = ['torii-chan.t3u.uk', 'mc.t3u.uk', '*.mc.t3u.uk']
 
-func resolve_gcp_config(; env_key, tofu_output_name, fallback) {
+func resolve_gcp_config(env_key, tofu_output_name, fallback) {
   var val = get(ENV, env_key, '').trim()
   if (val !== '') { return (val) }
   if (command_exists('tofu')) {
