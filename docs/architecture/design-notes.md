@@ -5,15 +5,15 @@
 | 領域 | 方針 | 理由 |
 | :--- | :--- | :--- |
 | 優先度制御 | プロファイルは `mkDefault`，ホストの強制上書きは `mkForce` | 既定値と最終決定権を分け，意図しない競合をビルドエラーで止める |
-| `variants` 展開 | スカラー値は上書き，`extraModules` は追記，`sbc` は分離 | 媒体ごとの差分だけを書き，ロールとハードウェア制約を切り離す |
+| `variants` 展開 | 個別属性は上書き，`extraModules` は追記，`sbc` は分離 | 媒体ごとの差分だけを書き，ロールとハードウェア制約を切り離す |
 | 外部依存の適用 | 外部オーバーレイ・モジュールは利用先で局所適用する | 使わないホストの再ビルドとパッケージ衝突の波及を防ぐ |
 | `my.*` オプション | ディレクトリ名と一致させ，原則 `false`・サービス内で自己完結 | 定義場所の迷いをなくし，ホスト定義をロール宣言だけに絞る |
 | Home Manager | サーバーを含む全ホストへ共通設定を注入する | 全ホストで同じ CLI 環境と `agenix` 復号を動かす |
 | 台帳の分離 | ビルド定義 (`fleet`) と Nebula 台帳 (`nodes`) を分ける | Nix 評価対象と運用スクリプトの依存を切り離す |
 
-## 1. スカラー値の優先度制御
+## 1. オプションの優先度制御
 
-NixOS はスカラー値オプションへ複数の層から素の代入をすると評価エラーで止まる．層ごとに優先度を使い分ける．
+NixOS は単一値 (真偽値・文字列・数値など) のオプションへ複数の層から素の代入をすると評価エラーで止まる．層ごとに優先度を使い分ける．
 
 | 対象・記述箇所 | 指定 | 意図 |
 | :--- | :--- | :--- |
@@ -32,7 +32,7 @@ my.services.emergencySsh.enable = lib.mkForce false;
 ## 2. `variants` による起動媒体の切替
 
 - [flake/hosts.nix](../../flake/hosts.nix) の `fleet` に `variants` を定義すると (`torii-chan` の HDD / SD ブート等)，`mkHostConfigs` が `<hostname>-<variant>` の `nixosConfiguration` を生成する．
-- `system` 等のスカラー値は媒体ごとに 1 つに決まるため variant 側で上書きする．`extraModules` は `(host.extraModules or []) ++ (variant.extraModules or [])` で追記し，共通制約 ([hosts/torii-chan/sbc.nix](../../hosts/torii-chan/sbc.nix)) をホスト直下に，各 variant にはファイルシステム差分 ([fs-hdd.nix](../../hosts/torii-chan/fs-hdd.nix), [fs-sd.nix](../../hosts/torii-chan/fs-sd.nix)) だけを書く．
+- `system` 等の単一属性は媒体ごとに 1 つに決まるため variant 側で上書きする．`extraModules` は `(host.extraModules or []) ++ (variant.extraModules or [])` で追記し，共通制約 ([hosts/torii-chan/sbc.nix](../../hosts/torii-chan/sbc.nix)) をホスト直下に，各 variant にはファイルシステム差分 ([fs-hdd.nix](../../hosts/torii-chan/fs-hdd.nix), [fs-sd.nix](../../hosts/torii-chan/fs-sd.nix)) だけを書く．
 - `sbc` は `nixos/profiles/` に置かず制約モジュールとして import する．ハードウェア制約をロール (プロファイル) と分離し，プロファイルの組み合わせ増加を防ぐ．
 
 ## 3. 外部オーバーレイの局所適用と `pkgs/by-name`
