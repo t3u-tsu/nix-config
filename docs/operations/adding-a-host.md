@@ -140,7 +140,7 @@ ssh t3u@10.0.0.X     # Nebula 経由の SSH ログイン
 ```
 
 - 対象機上で `sudo ls -la /run/agenix/` を実行し，`user_password_hash`, `nebula_key`, `deploy_key` 等のシンボリックリンクが存在し，対象デーモンと root から読み取り可能なことを確認する．
-- Nebula が不通の場合は [トラブルシューティング](../troubleshooting.md) を参照する．
+- Nebula が不通の場合は [非常用アクセスと緊急復旧](emergency-access.md) を参照する．
 
 ---
 
@@ -149,4 +149,4 @@ ssh t3u@10.0.0.X     # Nebula 経由の SSH ログイン
 - [目次](../README.md): 設計・運用ドキュメント一覧
 - [シークレット & 鍵運用](secrets.md): rekey，Nebula 証明書，ホスト鍵ローテーション
 - [ネットワーク構成](../architecture/network.md): Nebula IP 割り当て台帳
-- [トラブルシューティング](../troubleshooting.md): ビルド失敗・Nebula 不通時の復旧
+- [非常用アクセスと緊急復旧](emergency-access.md): Nebula 不通時の帯域外アクセスと緊急復旧

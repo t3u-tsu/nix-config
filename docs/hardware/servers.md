@@ -10,10 +10,10 @@
 
 NixOS で ZFS を有効化する場合，意図しないホストによるプールの多重インポートとデータ破壊を防ぐため，32 ビット 16 進数の `networking.hostId` が必須である (未定義は評価時にアサーションエラー)．ZFS プールを運用するのは `shosoin-tan` (`8425e349`) のみで，[hosts/shosoin-tan/hardware.nix](../../hosts/shosoin-tan/hardware.nix) が `boot.zfs.extraPools = [ "tank-1tb" ]` で起動時にインポートする．
 
-`boot.zfs.forceImportRoot = false` は [nixos/base/default.nix](../../nixos/base/default.nix) で全ホスト共通に明示する．NixOS 26.11 以降の既定値変更に備えた明示であり，他ホストへの誤アタッチやダーティな状態での破壊的インポートを防止する．レスキュー時にプールを手動インポートした場合は，再起動前に `zpool export` が必要である ([トラブルシューティング](../troubleshooting.md) の Live USB レスキュー項を参照)．
+`boot.zfs.forceImportRoot = false` は [nixos/base/default.nix](../../nixos/base/default.nix) で全ホスト共通に明示する．NixOS 26.11 以降の既定値変更に備えた明示であり，他ホストへの誤アタッチやダーティな状態での破壊的インポートを防止する．レスキュー時にプールを手動インポートした場合は，再起動前に `zpool export` が必要である ([非常用アクセスと緊急復旧](../operations/emergency-access.md) の Live USB レスキュー項を参照)．
 
 ## 関連ドキュメント
 
 - [目次](../README.md): 全ドキュメントの索引
 - [バックアップと ZFS 保守](../operations/backup-and-zfs.md): Restic バックアップ復旧と ZFS Mirror 運用
-- [トラブルシューティング](../troubleshooting.md): 症状から復旧コマンドへの参照
+- [非常用アクセスと緊急復旧](../operations/emergency-access.md): Live USB レスキューと緊急復旧手順

@@ -41,7 +41,7 @@ Nix Flakes でデスクトップ，サーバー群，ネットワークゲート
 - [just/](just/): 用途別の `just` レシピ群
 - [terraform/](terraform/): クラウドフェイルオーバー基盤の OpenTofu 定義
 - [workers/](workers/): フェイルオーバー・DDNS 用 Cloudflare Worker
-- [docs/](docs/): 設計メモ，運用手順書，ハードウェア制約，障害復旧手順
+- [docs/](docs/): 設計メモ，運用手順書，ハードウェア制約，緊急復旧手順
 
 設計判断とモジュール構成の方針は [docs/architecture/design-notes.md](docs/architecture/design-notes.md) を参照．
 

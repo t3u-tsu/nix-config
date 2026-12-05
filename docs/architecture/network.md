@@ -40,7 +40,7 @@ flowchart TD
 
 拠点T (`192.168.0.0/24`) と拠点A (`192.168.42.0/24`) は別回線の独立セグメントであり，LAN 間に直接経路を持たない．拠点横断の通信はすべて第 2 層の Nebula メッシュへ集約する．拠点T の LAN ではエッジゲートウェイ `torii-chan` (`192.168.0.128`) のみが外部公開と中継を担い，拠点A の LAN に置くサーバークラスタは受信ポートを一切開かない．
 
-拠点T の LAN 内から `torii-chan.t3u.uk` へ接続すると，ルータの NAT Loopback 非対応や IPv6 優先挙動により通信が失敗する場合がある．該当ホストでは [nixos/networking/local-network.nix](../../nixos/networking/local-network.nix) の `my.networking.local-network` を有効化し，`networking.hosts` で `torii-chan.t3u.uk` を `192.168.0.128` へ直接解決する．対象は拠点T 内の数台であるため，ローカル DNS サーバを立てず hosts で解決し，追加コンポーネントと外部 DNS への影響を排除する．切り分け手順は [トラブルシューティング](../troubleshooting.md) を参照する．
+拠点T の LAN 内から `torii-chan.t3u.uk` へ接続すると，ルータの NAT Loopback 非対応や IPv6 優先挙動により通信が失敗する場合がある．該当ホストでは [nixos/networking/local-network.nix](../../nixos/networking/local-network.nix) の `my.networking.local-network` を有効化し，`networking.hosts` で `torii-chan.t3u.uk` を `192.168.0.128` へ直接解決する．対象は拠点T 内の数台であるため，ローカル DNS サーバを立てず hosts で解決し，追加コンポーネントと外部 DNS への影響を排除する．
 
 ## 2. オーバーレイメッシュ層 (Nebula)
 
@@ -106,6 +106,5 @@ Nebula の証明書失効や Lighthouse 障害，Nebula ファイアウォール
 - [目次](../README.md): 設計・運用ドキュメント一覧
 - [設計メモ](design-notes.md): モジュール合成と variants の設計判断
 - [GCP フェイルオーバー運用手順](../operations/gcp-failover.md): 切替・切り戻し・イメージ更新の実行手順
-- [非常用 SSH アクセス](../operations/emergency-access.md): Cloudflare Tunnel 経由の帯域外アクセス手順
+- [非常用アクセスと緊急復旧](../operations/emergency-access.md): Cloudflare Tunnel 経由の帯域外アクセスと緊急復旧手順
 - [シークレット & 鍵運用](../operations/secrets.md): Nebula 証明書の発行と失効
-- [トラブルシューティング](../troubleshooting.md): ネットワーク障害時の切り分けと復旧

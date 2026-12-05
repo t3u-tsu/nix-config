@@ -35,4 +35,3 @@ Synaptics タッチパッド (`SYNA32CD:00`) は AMD DesignWare I2C バス (`AMD
 
 - [目次](../README.md): 全ドキュメントの索引
 - [ローカル LLM MoE 推論](../research/local-llm-moe-inference.md): BrokenPC の CUDA 推論ベンチマークとチューニング
-- [トラブルシューティング](../troubleshooting.md): 症状から復旧コマンドへの参照

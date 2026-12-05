@@ -41,7 +41,7 @@ Declarative NixOS configuration managing desktops, servers, and network gateways
 - [just/](just/): Modular `just` recipes
 - [terraform/](terraform/): Cloud failover infrastructure definitions (OpenTofu)
 - [workers/](workers/): Cloudflare Worker for failover and DDNS
-- [docs/](docs/): Design notes, operational runbooks, hardware notes, and troubleshooting
+- [docs/](docs/): Design notes, operational runbooks, hardware notes, and emergency recovery
 
 See [docs/architecture/design-notes.md](docs/architecture/design-notes.md) for architectural design notes and module conventions.
 

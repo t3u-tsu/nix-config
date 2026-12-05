@@ -22,13 +22,20 @@ sudo hdparm -I /dev/disk/by-label/NIXOS_HDD | grep -i "Advanced power management
 
 Allwinner H618 向けカーネルは `user_namespaces` と `seccomp BPF` のサポートが不完全で，Nix の標準ビルドがサンドボックス環境の作成やシステムコールフィルタでエラーになる．[nixos/profiles/sbc/default.nix](../../nixos/profiles/sbc/default.nix) は `sandbox = false`, `filter-syscalls = false` を設定し，リモートデプロイ時にも `--option sandbox false --option filter-syscalls false` の付与が必須である．
 
-1 GB 物理 RAM では Nix 評価や並列タスクで OOM Killer が発動しやすいため，4 GB のスワップファイルを確保し `vm.swappiness = 10` でディスクスワップへの書き出しを遅延させる．低速ストレージへの過剰なスワップ I/O はシステム全体をスラッシングさせる．大規模評価とビルドは作業機からのリモートビルドに寄せる ([トラブルシューティング](../troubleshooting.md) の OOM 項を参照)．
+1 GB 物理 RAM では Nix 評価や並列タスクで OOM Killer が発動しやすいため，4 GB のスワップファイルを確保し `vm.swappiness = 10` でディスクスワップへの書き出しを遅延させる．低速ストレージへの過剰なスワップ I/O はシステム全体をスラッシングさせる．大規模評価とビルドは作業機からのリモートビルドに寄せる ([定期保守と日常運用](../operations/routine.md))．
 
 ## RTC なしによる時刻ズレ
 
-本機にハードウェア RTC はなく，停電等の異常終了後に再起動するとシステムクロックが過去へ巻き戻る．`chrony` の NTP 同期完了前に `nebula@nebula0.service` が起動すると，ノード証明書の有効期間との不整合で `nebula certificate for this host is expired` が出て Nebula が起動に失敗する．`after = [ "time-sync.target" ]` を設定済みだが，WAN へ到達できない場合や待機タイムアウト時はズレたまま起動する．復旧手順は [トラブルシューティング](../troubleshooting.md) の RTC 項を参照する．
+本機にハードウェア RTC はなく，停電等の異常終了後に再起動するとシステムクロックが過去へ巻き戻る．`chrony` の NTP 同期完了前に `nebula@nebula0.service` が起動すると，ノード証明書の有効期間との不整合で `nebula certificate for this host is expired` が出て Nebula が起動に失敗する．`after = [ "time-sync.target" ]` を設定済みだが，WAN へ到達できない場合や待機タイムアウト時はズレたまま起動する．時刻を手動同期してから Nebula を再起動する．
+
+```bash
+chronyc tracking
+sudo chronyc makestep
+sudo systemctl restart nebula@nebula0.service
+sudo systemctl restart chronyd.service   # 同期が進まない場合
+```
 
 ## 関連ドキュメント
 
 - [目次](../README.md): 全ドキュメントの索引
-- [トラブルシューティング](../troubleshooting.md): 症状から復旧コマンドへの参照
+- [定期保守と日常運用](../operations/routine.md): リモートビルド・日常保守手順
