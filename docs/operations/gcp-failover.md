@@ -7,7 +7,7 @@
 - GCP プロジェクト編集権限: `gcloud auth application-default login`
 - Cloudflare DNS 編集権限: `cf auth login` (非対話実行時は環境変数 `CLOUDFLARE_API_TOKEN`)
 
-OpenTofu のリソース定義と Day 0/Day 1 の初期構築は [terraform/README.md](../../terraform/README.md)，Worker のエンドポイント・認証・状態仕様は [workers/gcp-failover/README.md](../../workers/gcp-failover/README.md) を参照する．
+OpenTofu のリソース定義と初期構築は [terraform/README.md](../../terraform/README.md)，Worker のエンドポイント・認証・状態仕様は [workers/gcp-failover/README.md](../../workers/gcp-failover/README.md) を参照する．
 
 ## 状態確認
 
@@ -76,42 +76,30 @@ just gcp auto on
 - `just gcp auto` / `up` / `down` / `deploy-image` は環境変数 `ADMIN_TOKEN` または [secrets/master/services/heartbeat/admin_token.env.age](../../secrets/master/services/heartbeat/admin_token.env.age) から管理トークンを読み込む．
 - 対話端末では Bitwarden のロック解除プロンプトを表示するため，事前の `just secret unlock` は不要 (非対話環境では `ADMIN_TOKEN` または `BW_SESSION` を指定する)．
 - Worker 側にも `wrangler secret put ADMIN_TOKEN` で同一トークンを設定しておく．
-
-```bash
-# Discord Bot (/torii) のスラッシュコマンドを登録・更新 (グローバル登録時は guildId を省略)
-curl -fsS -X POST https://099102.xyz/torii-chan/discord/sync \
-  -H "Authorization: Bearer ${ADMIN_TOKEN}" \
-  -H "Content-Type: application/json" \
-  -d '{"applicationId":"<APP_ID>","guildId":"<GUILD_ID>"}'
-```
+- Discord Bot (`/torii`) のスラッシュコマンド登録・更新手順は [workers/gcp-failover/README.md](../../workers/gcp-failover/README.md) を参照する．
 
 ## Worker パラメータ
 
-自動フェイルオーバーと DDNS 更新の閾値・挙動は次の表を基準とする．エンドポイントのベース URL は `https://099102.xyz/torii-chan` で，詳細仕様とシークレット一覧は [workers/gcp-failover/README.md](../../workers/gcp-failover/README.md) を参照する．
+自動フェイルオーバーの閾値・監視周期は次の表を基準とする．エンドポイント，Durable Objects の状態仕様，シークレット一覧は [workers/gcp-failover/README.md](../../workers/gcp-failover/README.md) を参照する．
 
-| 項目 | 設定値・対象 | 挙動 |
+| 項目 | 設定値 | 挙動 |
 | :--- | :--- | :--- |
-| ハートビート送信 | `30s` (`POST /ping`) | SBC の `torii-chan-heartbeat.timer` がシステムメトリクス同梱で送信 (`my.services.gateway.heartbeat.interval`) |
-| GCP メトリクス送信 | `30s` (`POST /metrics`) | `torii-chan-gcp` の `torii-chan-metrics.timer` が稼働中のみ送信 (`my.services.gateway.metrics.interval`．死活判定・DDNS 非関与) |
-| 状態永続化 | Durable Objects (`FailoverState`, SQLite) | モード，`autoFailover`，安全用自動復帰時刻，最終受信時刻，同期済み IP (`sbcSyncedIp`, `prodSyncedIp`) を保存 |
+| ハートビート送信 | `30s` | SBC の `torii-chan-heartbeat.timer` が送信 (`my.services.gateway.heartbeat.interval`) |
+| GCP メトリクス送信 | `30s` | `torii-chan-gcp` の `torii-chan-metrics.timer` が稼働中のみ送信 (死活判定・DDNS 非関与) |
 | Worker 監視周期 | Cron `* * * * *` (1 分) | 死活状態と復帰条件を評価 |
 | 障害判定 | `FAILOVER_AFTER_SEC = 180` (3 分) | ハートビート途絶で `FAILOVER` へ移行し，GCE VM を起動して本番 A レコードを切替 |
 | 復帰判定 | `FAILBACK_STABLE_SEC = 300` (5 分) | `FAILOVER` 中の継続受信で GCE VM を停止し，本番 A レコードを SBC IP へ復元して `NORMAL` へ復帰 |
 | 自動実行スイッチ | `autoFailover` (既定 `true`) | `false` 中は Cron の閾値判定を停止し，`just gcp auto on\|off` や `/torii auto <enabled>` で即時切替 (`autoResumeSec` 指定時は期限後に自動復帰) |
-| Worker DDNS (SBC) | `torii-chan-sbc.t3u.uk` | `POST /ping` の `CF-Connecting-IP` 変化時に常時更新 |
-| Worker DDNS (本番) | `torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk` | `NORMAL` かつ IP 変化時のみ更新 (未変化時は API 呼出なし，失敗時は同期済み IP 差分で次回 ping 時に再試行) |
-| 外部監視 (UptimeFlare) | `GET /health` | 状態に応じて HTTP `200` / `503` を返却 |
-| Discord Bot (`torii-chan`) | `POST /discord` | `/torii sys [host]` 等のスラッシュコマンドを受付 (定義の登録・更新は `POST /discord/sync`) |
 
 ## 運用上の注意
 
 - 物理 SBC と `torii-chan-gcp` は別個の SSH ホスト鍵を持つため，切替後に Nebula IP (`10.0.0.1`) や `torii-chan.099102.xyz` へ接続するとホスト鍵不一致警告が発生する．
-- 切替時は必要に応じて `ssh-keygen -R <host>` で対象エントリを更新する．帯域外アクセス経路の詳細は [非常用 SSH アクセス](emergency-access.md) を参照する．
+- 切替時は必要に応じて `ssh-keygen -R <host>` で対象エントリを更新する．帯域外アクセス経路の詳細は [非常用アクセスと緊急復旧](emergency-access.md) を参照する．
 
 ## 関連ドキュメント
 
-- [ドキュメント目次](../README.md)
-- [非常用 SSH アクセス (Cloudflare Tunnel)](emergency-access.md): Tunnel トークン排他利用時の帯域外 SSH 接続
-- [ネットワークアーキテクチャ](../architecture/network.md): マルチサイト構成と DNS・フェイルオーバー設計
+- [目次](../README.md)
+- [非常用アクセスと緊急復旧](emergency-access.md): Tunnel トークン排他利用時の帯域外 SSH 接続
+- [ネットワーク構成](../architecture/network.md): マルチサイト構成と DNS・フェイルオーバー設計
 - [workers/gcp-failover/README.md](../../workers/gcp-failover/README.md): Worker のエンドポイント，Durable Objects 状態仕様，シークレット一覧
 - [terraform/README.md](../../terraform/README.md): OpenTofu リソース定義と初期構築ワークフロー

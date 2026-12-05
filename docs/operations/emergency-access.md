@@ -1,10 +1,10 @@
 # 非常用アクセスと緊急復旧
 
-Nebula メッシュ VPN の不通や Lighthouse 停止時の帯域外 SSH 接続 (Cloudflare Tunnel)，および起動不能・Live USB レスキュー・実機全損時の緊急復旧手順．Cloudflare Tunnel は各ホストの `cloudflared` がエッジへ張るアウトバウンド接続のみで動作し，ルータのポート開放，物理 LAN，Nebula 証明書，WAN 側ファイアウォール設定に依存せず到達できる．
+Nebula メッシュ VPN の不通や Lighthouse 停止時の帯域外 SSH 接続 (Cloudflare Tunnel)，および起動不能・Live USB レスキュー・実機全損時の緊急復旧手順．
 
----
+Cloudflare Tunnel は各ホストの `cloudflared` がエッジへ張るアウトバウンド接続のみで動作する．ルータのポート開放，物理 LAN，Nebula 証明書，WAN 側ファイアウォール設定に依存せず到達できる．
 
-## 1. 接続手順
+## 接続手順
 
 ### PC CLI
 
@@ -32,7 +32,7 @@ ssh -o ProxyCommand="cloudflared access ssh --hostname torii-chan.099102.xyz" t3
 
 Cloudflare SSH CA が発行するクライアント証明書の有効期限は 3 分だが，この制限は SSH ハンドシェイク時にのみ適用され，確立済みセッションは期限経過後も継続する．作業中に切断された場合は，再接続時に Access 認証をやり直す．
 
-## 2. Nebula 障害発生時の復旧コマンド
+## Nebula 障害発生時の復旧コマンド
 
 Tunnel 経由でログインした後，次の切り分けと復旧を実行する．
 
@@ -51,11 +51,14 @@ sudo nixos-rebuild switch --rollback
 - Nebula 再起動後は `ping 10.0.0.X` でメッシュ内疎通を確認し，通常の `ssh <hostname>` (Nebula 経由) に戻せることを確かめる．
 - ファイアウォールへ挿入した ACCEPT 規則は，復旧後に忘れずに削除する．
 
-## 3. 起動不能・レスキュー復旧
+## 起動不能・レスキュー復旧
 
 ### emergency mode (`init=/bin/sh`)
 
-[nixos/base/user.nix](../../nixos/base/user.nix) で root パスワードは未設定 (アカウントロック) のため，emergency mode のメンテナンスプロンプトからはログインできない．GRUB のエントリ編集 (`e` キー) で `linux` 行末尾に `init=/bin/sh` を追記して起動し，失敗ユニットを確認して前世代の boot 設定へ切り替える (systemd が必要な場合は代わりに `systemd.unit=rescue.target` を指定する)．
+root はロック済み ([シークレット & 鍵運用](secrets.md)) のため，emergency mode のメンテナンスプロンプトからはログインできない．
+
+1. GRUB のエントリ編集 (`e` キー) で `linux` 行末尾に `init=/bin/sh` を追記して起動する (systemd が必要な場合は `systemd.unit=rescue.target` を指定)．
+2. 失敗ユニットを確認し，前世代の boot 設定へ切り替えて再起動する．
 
 ```bash
 systemctl --failed
@@ -112,9 +115,11 @@ reboot
 | Bitwarden `nix-config/ssh/<hostname>` | 運用者 SSH 鍵 |
 | Bitwarden `nix-config/nebula-ca/ca.key` | Nebula ルート CA 秘密鍵バックアップ |
 
-OS の再構築は [新規ホスト追加](adding-a-host.md) (管理端末が手元にない場合は Master 鍵を `/run/agenix-master` の tmpfs へ，運用者 SSH 鍵を `/root/.ssh/id_ed25519` へ配置し `nix develop --command just secret rekey` を実行)，`shosoin-tan` のデータ復元は [バックアップと ZFS 保守](backup-and-zfs.md) に従う．
+- OS の再構築は [新規ホスト追加](adding-a-host.md) に従う．
+- 管理端末が手元にない場合は，Master 鍵を `/run/agenix-master` の tmpfs へ，運用者 SSH 鍵を `/root/.ssh/id_ed25519` へ配置し，`nix develop --command just secret rekey` を実行する．
+- `shosoin-tan` のデータ復元は [バックアップと ZFS 保守](backup-and-zfs.md) に従う．
 
-## 4. Tunnel 経路自体が繋がらない場合の切り分け
+## Tunnel 経路自体が繋がらない場合の切り分け
 
 - LAN 内の別ホストや `ping 10.0.0.X` で対象機の電源と LAN 到達性を確認する．
 - 別ホストの `ssh <hostname>-cf` が通る場合は接続元の問題，全滅の場合はエッジ側または対象機の `cloudflared` (トークン失効等) を疑い，対象機のコンソールまたは他経路で状態を確認する．
@@ -124,15 +129,15 @@ sudo systemctl status cloudflared-emergency-ssh.service
 journalctl -u cloudflared-emergency-ssh.service -n 50
 ```
 
-## 5. GCP フェイルオーバー時の注意
+## GCP フェイルオーバー時の注意
 
-フェイルオーバー稼働中は `torii-chan-cf` が待機 VM `torii-chan-gcp` へ接続される．両ノードは別個の SSH ホスト鍵を持つため，切替直後は鍵不一致の警告が出る．`ssh-keygen -R torii-chan.099102.xyz` で古いエントリを削除してから再接続する (Nebula IP `10.0.0.1` への直接接続も同様．切替・切り戻し手順は [GCP フェイルオーバー運用](gcp-failover.md))．
+フェイルオーバー中は `torii-chan-cf` が待機 VM (`torii-chan-gcp`) へ接続され SSH ホスト鍵が変わるため，切替時の `known_hosts` 更新と切替手順は [GCP フェイルオーバー運用](gcp-failover.md) を参照する．
 
-## 6. 仕組みと認証の 3 層
+## 仕組みと認証の 3 層
 
 | 項目 | 内容・定義元 |
 | :--- | :--- |
-| 対象ホストと FQDN | 全ホスト (`torii-chan`, `sando-kun`, `kagutsuchi-sama`, `shosoin-tan`)，Public Hostname `<hostname>.099102.xyz` |
+| 対象ホストと FQDN | 全サーバー (4 台: `torii-chan`, `sando-kun`, `kagutsuchi-sama`, `shosoin-tan`)，Public Hostname `<hostname>.099102.xyz` |
 | クライアント設定 | 短縮エイリアス (`*-cf`) と ProxyCommand は [home/programs/ssh.nix](../../home/programs/ssh.nix) で定義 |
 | サーバー設定 | [nixos/services/emergency-ssh/default.nix](../../nixos/services/emergency-ssh/default.nix) (`my.services.emergencySsh`，[tower-server](../../nixos/profiles/tower-server/default.nix) で既定有効) がトンネルと CA を登録し，`secrets/master/hosts/<hostname>/emergency_ssh_token.age` を参照 |
 
@@ -142,7 +147,7 @@ journalctl -u cloudflared-emergency-ssh.service -n 50
 2. Web ターミナル接続時はエッジが Cloudflare SSH CA の短期クライアント証明書を発行し，ホスト側 `sshd` が `/etc/ssh/cloudflare_ca.pub` と `/etc/ssh/auth_principals/t3u` で検証する．
 3. PC CLI 接続時はユーザー `t3u` の ED25519 公開鍵 (`~/.ssh/authorized_keys`) による認証を別途要求する．
 
-## 7. 新規ホストへの導入とトークン更新
+## 新規ホストへの導入とトークン更新
 
 1. Cloudflare Zero Trust ダッシュボード (Networks → Tunnels) で対象ホスト用の Tunnel を作成し，Public Hostname に `<hostname>.099102.xyz` (サービス `SSH -> localhost:22`) を設定する．
 2. 発行された Tunnel Token を [シークレット & 鍵運用](secrets.md) の手順でシークレットへ登録する．
@@ -155,11 +160,9 @@ just secret rekey
 
 設定反映後に `sudo systemctl status cloudflared-emergency-ssh.service` でデーモンの稼働を確認する．
 
----
-
 ## 関連ドキュメント
 
-- [ドキュメント目次](../README.md)
+- [目次](../README.md)
 - [新規ホスト追加](adding-a-host.md): OS インストールと全損時の再構築手順
 - [GCP フェイルオーバー運用](gcp-failover.md): 待機 VM (`torii-chan-gcp`) の切替・切り戻しと Tunnel 排他利用
 - [バックアップと ZFS 保守](backup-and-zfs.md): Restic リストアと ZFS プール復旧

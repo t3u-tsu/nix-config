@@ -8,7 +8,7 @@
 
 ## ZFS の hostId と forceImportRoot
 
-NixOS で ZFS を有効化する場合，意図しないホストによるプールの多重インポートとデータ破壊を防ぐため，32 ビット 16 進数の `networking.hostId` が必須である (未定義は評価時にアサーションエラー)．ZFS プールを運用するのは `shosoin-tan` (`8425e349`) のみで，[hosts/shosoin-tan/hardware.nix](../../hosts/shosoin-tan/hardware.nix) が `boot.zfs.extraPools = [ "tank-1tb" ]` で起動時にインポートする．
+ZFS プールを運用するのは `shosoin-tan` のみであり，プールの多重インポート防止に必要な `networking.hostId` に `8425e349` を設定する．[hosts/shosoin-tan/hardware.nix](../../hosts/shosoin-tan/hardware.nix) が `boot.zfs.extraPools = [ "tank-1tb" ]` で起動時にインポートする．
 
 `boot.zfs.forceImportRoot = false` は [nixos/base/default.nix](../../nixos/base/default.nix) で全ホスト共通に明示する．NixOS 26.11 以降の既定値変更に備えた明示であり，他ホストへの誤アタッチやダーティな状態での破壊的インポートを防止する．レスキュー時にプールを手動インポートした場合は，再起動前に `zpool export` が必要である ([非常用アクセスと緊急復旧](../operations/emergency-access.md) の Live USB レスキュー項を参照)．
 

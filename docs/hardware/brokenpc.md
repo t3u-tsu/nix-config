@@ -2,9 +2,13 @@
 
 ## dGPU 3D 障害と CUDA 生存
 
-RTX 3050 Ti Mobile の 3D レンダリングは物理破損している．高負荷 3D レンダリングで OpenGL は `libnvidia-glcore.so` 内の `SIGSEGV`，Vulkan は GPU ハング (画面フリーズとドライバのリセットタイムアウト) を起こす．`glmark2` は完走し，VRAM の 90% 以上を確保するメモリストレステストも通過するため，破損は 3D パイプラインとテクスチャアップロード回路に限られる．行列積 (GEMM) と Tensor コアは正常である．
+RTX 3050 Ti Mobile の 3D レンダリングは物理破損している．高負荷 3D レンダリングで OpenGL は `libnvidia-glcore.so` 内の `SIGSEGV`，Vulkan は GPU ハング (画面フリーズとドライバのリセットタイムアウト) を起こす．
 
-描画はすべて AMD Radeon 680M iGPU へ寄せる (`my.services.desktop.gaming.nvidiaOffload.enable = false` を維持)．dGPU は CUDA 推論専用とし，[hosts/BrokenPC/default.nix](../../hosts/BrokenPC/default.nix) で `cudaCapabilities = [ "8.6" ]` を指定する．[hosts/BrokenPC/services/llama.nix](../../hosts/BrokenPC/services/llama.nix) の `llama-server` が CUDA オフロードで使用する．アイドル時はオープンカーネルモジュールと RTD3 (`powerManagement.finegrained = true`) で dGPU の電源を遮断し，推論リクエスト途絶から 300 秒 (`sleepIdleSeconds`) でモデルを解放して `suspended` 状態へ戻す．チューニングの実測値は [ローカル LLM MoE 推論](../research/local-llm-moe-inference.md) を参照する．
+`glmark2` は完走し，VRAM の 90% 以上を確保するメモリストレステストも通過するため，破損は 3D パイプラインとテクスチャアップロード回路に限られる．行列積 (GEMM) と Tensor コアは正常である．
+
+描画はすべて AMD Radeon 680M iGPU へ寄せる (`my.services.desktop.gaming.nvidiaOffload.enable = false` を維持)．dGPU は CUDA 推論専用とし，[hosts/BrokenPC/default.nix](../../hosts/BrokenPC/default.nix) で `cudaCapabilities = [ "8.6" ]` を指定して [hosts/BrokenPC/services/llama.nix](../../hosts/BrokenPC/services/llama.nix) の `llama-server` が CUDA オフロードで使用する．
+
+アイドル時はオープンカーネルモジュールと RTD3 (`powerManagement.finegrained = true`) で dGPU の電源を遮断し，推論リクエスト途絶から 300 秒 (`sleepIdleSeconds`) でモデルを解放して `suspended` 状態へ戻す．チューニングの実測値は [ローカル LLM MoE 推論](../research/local-llm-moe-inference.md) を参照する．
 
 モデルプリセット (`presets`) で `ngl` や `ncmoe` を手動指定すると `llama-server` の `--fit` フラグが無効化される．設定値を空集合 `{}` にすると INI からキーが省略され，4 GiB の VRAM 枠に収まるようレイヤ数，コンテキスト長，MoE エキスパート数の自動配分が働く．小型 MoE はこの自動配分に委ね，3B/4B は全層 (`ngl = 99`)，9B は先頭 12 層のみ GPU へ置く．
 

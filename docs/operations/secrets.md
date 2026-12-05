@@ -2,8 +2,6 @@
 
 agenix-rekey による暗号化シークレットの実行手順と鍵モデル．操作は [justfile](../../justfile) の `just secret <recipe>` で行う (`just --list secret` で一覧)．
 
----
-
 ## 鍵モデルとセキュリティ境界
 
 | 対象 | パス・保管先 | 用途・Git 管理 |
@@ -70,7 +68,7 @@ just secret ssh-backup    # ~/.ssh/id_ed25519 を Bitwarden へ登録・更新
 ```
 
 - 既存鍵と内容が異なる場合は対話確認 (`[y/N]`) を求める (`--force` で確認なし上書き)．
-- `ssh-restore` は旧 `sops-nix` 時代のシンボリックリンク (`~/.ssh/id_ed25519 -> /run/secrets/...`) を実ファイルへ置き換え，自ホスト実行時は `agenix.service` と `import-gpg-key.service` を再起動して home-manager シークレットを即時復号する．
+- `ssh-restore` は自ホスト実行時に `agenix.service` と `import-gpg-key.service` を再起動し，home-manager シークレットを即時復号する．
 - `ssh-backup` は上書き時に新アイテムを作成してから旧アイテムをゴミ箱へ移動する．
 
 ### 状態確認・復号トラブル
@@ -128,7 +126,10 @@ CA の再作成は `just nebula rotate-ca` ([scripts/nebula/rotate-ca.ysh](../..
 
 ### デスクトップキーリング (oo7)
 
-デスクトップ機 (`x1c7`, `BrokenPC`) の Secret Service 実装は `oo7-daemon` ([nixos/services/desktop/oo7.nix](../../nixos/services/desktop/oo7.nix)) である．初回セッション起動時に `oo7-init-credential.service` がランダム鍵を `~/.config/credstore.encrypted/oo7.keyring-encryption-password` へ自動封印するため，新規インストール時の手動登録は不要である．
+デスクトップ機 (`x1c7`, `BrokenPC`) の Secret Service 実装は `oo7-daemon` ([nixos/services/desktop/oo7.nix](../../nixos/services/desktop/oo7.nix)) である．
+
+- 初回セッション起動時に `oo7-init-credential.service` がランダム鍵を `~/.config/credstore.encrypted/oo7.keyring-encryption-password` へ自動封印するため，新規インストール時の手動登録は不要である．
+- クレデンシャルは systemd の `ImportCredential=` で取り込み PAM (`PAM_AUTHTOK`) を経由しないため，greetd + fprintd 併用環境でも指紋認証・パスワードログインの双方で自動解錠される．
 
 gnome-keyring (`~/.local/share/keyrings/login.keyring`) からの引き継ぎ時，または UEFI 更新等で TPM2 状態が変化して再作成する場合のみ次を実行する．
 
@@ -146,7 +147,8 @@ systemd-ask-password -n | systemd-creds encrypt --user \
   ~/.config/credstore.encrypted/oo7.keyring-encryption-password
 ```
 
-クレデンシャルは systemd の `ImportCredential=` が取り込み PAM (`PAM_AUTHTOK`) を経由しないため，greetd + fprintd 併用環境でも指紋認証・パスワードログインの双方で自動解錠される．解錠に失敗する場合は `systemctl --user status oo7-daemon` と `journalctl --user -u oo7-daemon -b` で確認し，クレデンシャル破損時は上記コマンドで再作成する．移行環境で旧 `~/.local/share/keyrings/login.keyring` とパスワードが一致しない場合は，同ファイルを退避してからデーモンを再起動する．
+- 解錠に失敗する場合は `systemctl --user status oo7-daemon` と `journalctl --user -u oo7-daemon -b` で確認し，クレデンシャル破損時は上記コマンドで再作成する．
+- 移行環境で旧 `~/.local/share/keyrings/login.keyring` とパスワードが一致しない場合は，同ファイルを退避してからデーモンを再起動する．
 
 ### Minecraft ローカルシークレット
 
@@ -160,8 +162,6 @@ sudo systemctl restart minecraft-secrets.service minecraft-server-nitac23s.servi
 sudo rm /var/lib/minecraft/secrets/forwarding.secret
 sudo systemctl restart minecraft-secrets.service minecraft-server-velocity.service minecraft-server-lobby.service minecraft-server-nitac23s.service
 ```
-
----
 
 ## 関連ドキュメント
 

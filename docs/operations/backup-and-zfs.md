@@ -35,8 +35,6 @@ restic -r /mnt/tank-1tb/backups/minecraft check
 restic -r sftp:restic-shosoin@10.0.0.3:/mnt/data/backups/shosoin-tan check
 ```
 
-`no errors were found` が出ればリポジトリは整合している．
-
 ## リストア手順
 
 `shosoin-tan` の全損時は，`kagutsuchi-sama` のリモートバックアップから代替マシンへ復元する．
@@ -71,63 +69,25 @@ sudo mkdir -p /var/lib/minecraft-discord-bridge
 sudo cp -r /tmp/restore/var/lib/minecraft-discord-bridge/* /var/lib/minecraft-discord-bridge/
 sudo chown -R minecraft:minecraft /var/lib/minecraft-discord-bridge
 
-sudo systemctl restart minecraft-server-lobby.service
-sudo systemctl restart minecraft-server-nitac23s.service
-sudo systemctl restart minecraft-discord-bridge.service
+sudo systemctl restart minecraft-server-lobby.service minecraft-server-nitac23s.service minecraft-discord-bridge.service
 ```
 
 ## ZFS プールの保守 (`tank-1tb`)
 
-`shosoin-tan` のローカルストレージは 1 TB HDD × 2 台の ZFS Mirror である．自動スクラブタイマーは未設定のため，全ブロックのチェックサム検証と自己修復を行うスクラブを手動実行する．
+`shosoin-tan` のローカルストレージは 1 TB HDD × 2 台の ZFS Mirror である．自動スクラブタイマーは未設定のため，スクラブは手動で実行する．
 
 ```bash
-# スクラブの開始
+# スクラブの開始・確認・中止
 sudo zpool scrub tank-1tb
-
-# 進行状況と結果の確認
 zpool status tank-1tb
-
-# 必要に応じたスクラブの一時停止・中止
 sudo zpool scrub -s tank-1tb
-```
 
-`zpool status` の確認項目:
-
-| 項目 | 意味 |
-| :--- | :--- |
-| `repaired` | ミラーのもう一方の正常ブロックで自動修復されたデータ量 |
-| `CKSUM` | チェックサム不整合の検知回数 (非ゼロの場合はドライブの物理劣化を疑う) |
-
-### プール状態の診断
-
-```bash
+# プールの健全性確認
 zpool status -x
-```
 
-`all pools are healthy` なら全プールが正常である．異常時は影響を受けたプール名と障害内容が表示される．
-
-| ステータス | 意味と初動対応 |
-| :--- | :--- |
-| `ONLINE` | 全デバイスが正常．定期スクラブを継続する． |
-| `DEGRADED` | ミラー内 1 台が故障・オフラインだが残り 1 台で読み書きは継続可能．速やかに `zpool replace` で交換する． |
-| `FAULTED` | デバイスまたはプールが重篤な障害で隔離されている．ディスク接続を確認し，レスキュー環境からのインポートを検証する． |
-| `UNAVAIL` | デバイスファイルが見つからない (物理切断，電源断，SATA 認識不良など)．ケーブル接続と `dmesg` を確認する． |
-
-### SMART による予兆検知
-
-ZFS のエラーカウンタが上昇する前に，`smartctl` で物理セクタの劣化を確認する．
-
-```bash
+# SMART による物理ディスクの状態確認
 sudo smartctl -a /dev/disk/by-id/<DISK_ID>
 ```
-
-次のいずれかがゼロより大きい場合は，ディスクの寿命が近づいている．
-
-| SMART 属性 | 意味 |
-| :--- | :--- |
-| `Reallocated_Sector_Ct` | 代替処理済みセクタ数 |
-| `Current_Pending_Sector` | 代替保留中セクタ数 |
-| `Offline_Uncorrectable` | 回復不能セクタ数 |
 
 ## ディスク交換・リシルバリング
 
@@ -162,6 +122,6 @@ zpool status -x
 
 ## 関連ドキュメント
 
-- [ドキュメント目次](../README.md)
+- [目次](../README.md)
 - [nixos/services/backup/default.nix](../../nixos/services/backup/default.nix): バックアップ対象，実行頻度，保持ポリシー
 - [hosts/shosoin-tan/hardware.nix](../../hosts/shosoin-tan/hardware.nix): ZFS プールのインポートとマウント宣言

@@ -6,7 +6,9 @@ USB 接続の 2.5 インチ SATA HDD をルートドライブとして使う ([h
 
 USB デバイスはバスのリセットとスピンアップに時間を要するため，`rootdelay=10` で initrd 内のマウントタイムアウトを回避する．
 
-SD カードをルートに使わない理由はフラッシュの書き込み耐性である．24 時間稼働のゲートウェイ用途でログと Nix store 更新を SD に書き込むと早期摩耗死する．本番構成 `torii-chan-hdd` は `/boot` のみ SD (`NIXOS_SD`)，ルートは HDD (`NIXOS_HDD`) へ分離する．SD 単体構成 `torii-chan-sd` は [fs-sd.nix](../../hosts/torii-chan/fs-sd.nix) を使う．
+SD カードをルートに使わない理由はフラッシュの書き込み耐性である．24 時間稼働のゲートウェイ用途でログと Nix store 更新を SD に書き込むと早期摩耗死する．
+
+本番構成 `torii-chan-hdd` は `/boot` のみ SD (`NIXOS_SD`)，ルートは HDD (`NIXOS_HDD`) へ分離する．SD 単体構成 `torii-chan-sd` は [fs-sd.nix](../../hosts/torii-chan/fs-sd.nix) を使う．
 
 ## HDD の APM と SMART 監視
 
@@ -33,7 +35,9 @@ nixos-rebuild switch --flake .#torii-chan-hdd \
 
 ## RTC なしによる時刻ズレ
 
-本機にハードウェア RTC はなく，停電等の異常終了後に再起動するとシステムクロックが過去へ巻き戻る．`chrony` の NTP 同期完了前に `nebula@nebula0.service` が起動すると，ノード証明書の有効期間との不整合で `nebula certificate for this host is expired` が出て Nebula が起動に失敗する．`after = [ "time-sync.target" ]` を設定済みだが，WAN へ到達できない場合や待機タイムアウト時はズレたまま起動する．時刻を手動同期してから Nebula を再起動する．
+本機にハードウェア RTC はなく，停電等の異常終了後に再起動するとシステムクロックが過去へ巻き戻る．`chrony` の NTP 同期完了前に `nebula@nebula0.service` が起動すると，ノード証明書の有効期間との不整合で `nebula certificate for this host is expired` が出て Nebula が起動に失敗する．
+
+`after = [ "time-sync.target" ]` を設定済みだが，WAN へ到達できない場合や待機タイムアウト時はズレたまま起動する．時刻を手動同期してから Nebula を再起動する．
 
 ```bash
 chronyc tracking
@@ -41,7 +45,3 @@ sudo chronyc makestep
 sudo systemctl restart nebula@nebula0.service
 sudo systemctl restart chronyd.service   # 同期が進まない場合
 ```
-
-## 関連ドキュメント
-
-- [目次](../README.md): 全ドキュメントの索引
