@@ -23,26 +23,30 @@ Declarative NixOS configuration managing desktops, servers, and network gateways
 | Browser | Zen Browser |
 | Color Theme | Vesper |
 | Secrets Management | agenix-rekey + agenix + age |
+| Keyring | oo7 + systemd-creds |
 | Mesh VPN | Nebula |
+| Out-of-band SSH / Failover | Cloudflare Tunnel + Cloudflare Workers + GCP (Compute Engine) |
 | Backup | Restic + ZFS Mirror |
+| Operational Scripts | YSH (Oils) + just |
 | IaC | OpenTofu |
 
 ## Directory Structure
 
-- [flake.nix](flake.nix) — flake-parts entrypoint
-- [flake/](flake/) — flake-parts modules (`hosts`, `overlays`, `packages`, `dev`)
-- [pkgs/](pkgs/) — Custom Nix packages in `pkgs/by-name/`
-- [lib/](lib/) — `mkSystem` builder, shared color palette (`palette.nix`), agenix master identity (`agenix.nix`), and the Nebula fleet registry (`nebula-fleet.nix`)
-- [nixos/](nixos/) — Shared system-level NixOS modules
-- [home/](home/) — Home Manager user-level configurations
-- [hosts/](hosts/) — Host definitions and hardware configurations
-- [secrets/](secrets/) — Encrypted secrets managed via agenix-rekey
-- [scripts/](scripts/) — Fleet management and maintenance scripts
-- [just/](just/) — Modular `just` recipe files (`system`, `secret`, `update`, `qa`, `docs`, `nebula`, `hardware`)
-- [terraform/](terraform/) — Cloud failover infrastructure definitions (OpenTofu)
-- [docs/](docs/) — Architecture designs, operational runbooks, hardware guides, and troubleshooting procedures
+- [flake.nix](flake.nix): flake-parts entrypoint
+- [flake/](flake/): flake-parts modules
+- [pkgs/](pkgs/): Custom Nix packages
+- [lib/](lib/): Shared Nix library and fleet metadata
+- [nixos/](nixos/): Shared system-level NixOS modules
+- [home/](home/): Home Manager user-level configurations
+- [hosts/](hosts/): Host definitions and hardware configurations
+- [secrets/](secrets/): Encrypted secrets managed via agenix-rekey
+- [scripts/](scripts/): Fleet management and maintenance scripts
+- [just/](just/): Modular `just` recipes
+- [terraform/](terraform/): Cloud failover infrastructure definitions (OpenTofu)
+- [workers/](workers/): Cloudflare Worker for failover and DDNS
+- [docs/](docs/): Design notes, operational runbooks, hardware notes, and emergency recovery
 
-See [docs/architecture/overview.md](docs/architecture/overview.md) for system architecture and module evaluation flow.
+See [docs/architecture/design-notes.md](docs/architecture/design-notes.md) for architectural design notes and module conventions.
 
 Sensitive data is isolated in a private repository ([nix-config-private](https://github.com/t3u-tsu/nix-config-private)) and imported as a flake input. For initial machine setup and authentication bootstrap, refer to [docs/operations/adding-a-host.md](docs/operations/adding-a-host.md).
 
@@ -57,6 +61,7 @@ Available host configurations (defined in [flake/hosts.nix](flake/hosts.nix)):
 | `shosoin-tan`, `kagutsuchi-sama`, `sando-kun` | Tower server cluster |
 | `torii-chan-sd` / `torii-chan-hdd` | Edge VPN gateway on Orange Pi Zero 3 SBC (SD / HDD boot) |
 | `torii-chan-sd-installer` | SD card installer image ([hosts/torii-chan/build-sd-image.ysh](hosts/torii-chan/build-sd-image.ysh)) |
+| `torii-chan-gcp` | On-demand GCP Osaka failover VM |
 
 Apply configuration locally:
 ```bash
@@ -72,12 +77,8 @@ nixos-rebuild switch --flake .#shosoin-tan --target-host t3u@10.0.0.4 --sudo --a
 
 Deploy to SBC (`torii-chan`):
 ```bash
-nixos-rebuild switch --flake .#torii-chan-hdd --target-host t3u@10.0.0.1 --sudo --ask-sudo-password --option sandbox false --option filter-syscalls false
+nixos-rebuild switch --flake .#torii-chan-hdd --target-host t3u@10.0.0.1 --build-host localhost --sudo --ask-sudo-password --option sandbox false --option filter-syscalls false
 ```
-
-## Adding a New Host
-
-See [docs/operations/adding-a-host.md](docs/operations/adding-a-host.md) for host setup: skeleton copy ([hosts/_template/](hosts/_template)), agenix host key registration, Nebula certificate issuance, and deployment verification.
 
 ## CI/CD & Automation
 
@@ -85,10 +86,6 @@ See [docs/operations/adding-a-host.md](docs/operations/adding-a-host.md) for hos
 | :--- | :--- |
 | [Nix Flake Check](.github/workflows/nix-check.yml) | Evaluates all hosts, runs pre-commit linters (`nixfmt`, `statix`, `ysh-check`, `shellcheck`, `ja-punctuation`, `docs-check`), and enforces Conventional Commits via `convco` |
 | [Scheduled Auto Update](.github/workflows/auto-update.yml) | Runs daily at 04:00 JST. Synchronizes upstream sources via nvfetcher, updates [flake.lock](flake.lock), validates in CI, and pushes updates to `main` |
-
-## Documentation
-
-Operational runbooks, architecture designs, hardware notes, and recovery procedures are indexed in [docs/README.md](docs/README.md).
 
 ## References
 

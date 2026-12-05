@@ -1,0 +1,170 @@
+# 非常用アクセスと緊急復旧
+
+Nebula メッシュ VPN の不通や Lighthouse 停止時の帯域外 SSH 接続 (Cloudflare Tunnel)，および起動不能・Live USB レスキュー・実機全損時の緊急復旧手順．
+
+Cloudflare Tunnel は各ホストの `cloudflared` がエッジへ張るアウトバウンド接続のみで動作する．ルータのポート開放，物理 LAN，Nebula 証明書，WAN 側ファイアウォール設定に依存せず到達できる．
+
+## 接続手順
+
+### PC CLI
+
+```bash
+# 短縮エイリアスで接続
+ssh torii-chan-cf
+
+# FQDN を直接指定して接続
+ssh shosoin-tan.099102.xyz
+
+# ~/.ssh/config に依存しない一時接続
+ssh -o ProxyCommand="cloudflared access ssh --hostname torii-chan.099102.xyz" t3u@torii-chan.099102.xyz
+```
+
+- 接続元に `cloudflared` がない環境では `nix shell nixpkgs#cloudflared` で導入する (`nix develop` や `network-tools` 環境には同梱)．
+- 初回接続時とトークン期限切れ時はブラウザが開き，Access 認証を通過するとターミナル側で SSH セッションが確立する．
+
+### Web ブラウザ
+
+1. スマートフォンまたは PC のブラウザで `https://<hostname>.099102.xyz` を開く (例: `https://torii-chan.099102.xyz`)．
+2. Access 認証画面でメールアドレスを入力し，OTP または SSO 認証を通過する．
+3. xterm.js ベースの Web ターミナル上でユーザー `t3u` の SSH セッションが自動起動する (PC 非携行時も同じ復旧作業が可能)．
+
+### 短期証明書の有効期限 (3 分)
+
+Cloudflare SSH CA が発行するクライアント証明書の有効期限は 3 分だが，この制限は SSH ハンドシェイク時にのみ適用され，確立済みセッションは期限経過後も継続する．作業中に切断された場合は，再接続時に Access 認証をやり直す．
+
+## Nebula 障害発生時の復旧コマンド
+
+Tunnel 経由でログインした後，次の切り分けと復旧を実行する．
+
+```bash
+# 1. Nebula サービスの状態確認と再起動
+sudo systemctl status nebula@nebula0.service
+sudo systemctl restart nebula@nebula0.service
+
+# 2. ファイアウォール誤遮断の一時解除 (LAN SSH を許可)
+sudo iptables -I INPUT -p tcp --dport 22 -j ACCEPT
+
+# 3. 直前の健全な世代へのロールバック
+sudo nixos-rebuild switch --rollback
+```
+
+- Nebula 再起動後は `ping 10.0.0.X` でメッシュ内疎通を確認し，通常の `ssh <hostname>` (Nebula 経由) に戻せることを確かめる．
+- ファイアウォールへ挿入した ACCEPT 規則は，復旧後に忘れずに削除する．
+
+## 起動不能・レスキュー復旧
+
+### emergency mode (`init=/bin/sh`)
+
+root はロック済み ([シークレット & 鍵運用](secrets.md)) のため，emergency mode のメンテナンスプロンプトからはログインできない．
+
+1. GRUB のエントリ編集 (`e` キー) で `linux` 行末尾に `init=/bin/sh` を追記して起動する (systemd が必要な場合は `systemd.unit=rescue.target` を指定)．
+2. 失敗ユニットを確認し，前世代の boot 設定へ切り替えて再起動する．
+
+```bash
+systemctl --failed
+journalctl -xb -p 3
+mount -o remount,rw /
+ls -l /nix/var/nix/profiles/system-*-link
+/nix/var/nix/profiles/system-<世代番号>-link/bin/switch-to-configuration boot
+reboot -f
+```
+
+### Live USB レスキューと nixos-enter
+
+ブートメニューから復旧できない場合は，インストーラ USB から起動してストレージ構成別にマウントし `nixos-enter` で修復する．
+
+```bash
+# UEFI + GPT (BrokenPC, x1c7, kagutsuchi-sama)
+mount /dev/disk/by-id/<root-partition> /mnt
+mount /dev/disk/by-id/<efi-partition> /mnt/boot
+# レガシー BIOS (shosoin-tan: SSD + ZFS)
+mount /dev/disk/by-id/ata-CT480BX500SSD1_1946E3D7A95A-part3 /mnt
+mount /dev/disk/by-id/ata-CT480BX500SSD1_1946E3D7A95A-part2 /mnt/boot
+zpool import -f -R /mnt tank-1tb
+# レガシー BIOS (sando-kun: ZFS 非搭載)
+mount /dev/disk/by-id/ata-ST9250320AS_5SW1VK4F-part3 /mnt
+mount /dev/disk/by-id/ata-ST9250320AS_5SW1VK4F-part2 /mnt/boot
+# SBC (torii-chan-hdd)
+mount /dev/disk/by-label/NIXOS_HDD /mnt
+mount /dev/disk/by-label/NIXOS_SD /mnt/boot
+nixos-enter --root /mnt
+```
+
+`nixos-enter` 後にブートローダーを再インストールし，アンマウントして再起動する．
+
+```bash
+NIXOS_INSTALL_BOOTLOADER=1 /nix/var/nix/profiles/system/bin/switch-to-configuration boot
+# 特定世代をブート既定へ戻す場合
+/nix/var/nix/profiles/system-<世代番号>-link/bin/switch-to-configuration boot
+exit
+umount -R /mnt
+zpool export tank-1tb   # shosoin-tan で ZFS プールをインポートした場合のみ
+reboot
+```
+
+`boot.zfs.forceImportRoot = false` のため，`shosoin-tan` で ZFS プールを手動インポートした場合は再起動前に `zpool export tank-1tb` を実行する ([サーバー機の制約](../hardware/servers.md))．
+
+### 実機・ストレージ全損時の再構築
+
+ストレージの物理故障や実機全損時は，公開 Git リポジトリと Bitwarden Vault から再構築する．
+
+| 保管先 | アイテム |
+| :--- | :--- |
+| 公開 Git リポジトリ (`github.com/t3u-tsu/nix-config`) | NixOS 構成と再暗号化シークレット |
+| Bitwarden `nix-config/agenix-master-key` | agenix-rekey Master age 秘密鍵 |
+| Bitwarden `nix-config/ssh/<hostname>` | 運用者 SSH 鍵 |
+| Bitwarden `nix-config/nebula-ca/ca.key` | Nebula ルート CA 秘密鍵バックアップ |
+
+- OS の再構築は [新規ホスト追加](adding-a-host.md) に従う．
+- 管理端末が手元にない場合は，Master 鍵を `/run/agenix-master` の tmpfs へ，運用者 SSH 鍵を `/root/.ssh/id_ed25519` へ配置し，`nix develop --command just secret rekey` を実行する．
+- `shosoin-tan` のデータ復元は [バックアップと ZFS 保守](backup-and-zfs.md) に従う．
+
+## Tunnel 経路自体が繋がらない場合の切り分け
+
+- LAN 内の別ホストや `ping 10.0.0.X` で対象機の電源と LAN 到達性を確認する．
+- 別ホストの `ssh <hostname>-cf` が通る場合は接続元の問題，全滅の場合はエッジ側または対象機の `cloudflared` (トークン失効等) を疑い，対象機のコンソールまたは他経路で状態を確認する．
+
+```bash
+sudo systemctl status cloudflared-emergency-ssh.service
+journalctl -u cloudflared-emergency-ssh.service -n 50
+```
+
+## GCP フェイルオーバー時の注意
+
+フェイルオーバー中は `torii-chan-cf` が待機 VM (`torii-chan-gcp`) へ接続され SSH ホスト鍵が変わるため，切替時の `known_hosts` 更新と切替手順は [GCP フェイルオーバー運用](gcp-failover.md) を参照する．
+
+## 仕組みと認証の 3 層
+
+| 項目 | 内容・定義元 |
+| :--- | :--- |
+| 対象ホストと FQDN | 全サーバー (4 台: `torii-chan`, `sando-kun`, `kagutsuchi-sama`, `shosoin-tan`)，Public Hostname `<hostname>.099102.xyz` |
+| クライアント設定 | 短縮エイリアス (`*-cf`) と ProxyCommand は [home/programs/ssh.nix](../../home/programs/ssh.nix) で定義 |
+| サーバー設定 | [nixos/services/emergency-ssh/default.nix](../../nixos/services/emergency-ssh/default.nix) (`my.services.emergencySsh`，[tower-server](../../nixos/profiles/tower-server/default.nix) で既定有効) がトンネルと CA を登録し，`secrets/master/hosts/<hostname>/emergency_ssh_token.age` を参照 |
+
+認証の 3 層:
+
+1. Cloudflare Access がメール OTP または SSO で管理者を認証し，未認証通信をエッジで遮断する．
+2. Web ターミナル接続時はエッジが Cloudflare SSH CA の短期クライアント証明書を発行し，ホスト側 `sshd` が `/etc/ssh/cloudflare_ca.pub` と `/etc/ssh/auth_principals/t3u` で検証する．
+3. PC CLI 接続時はユーザー `t3u` の ED25519 公開鍵 (`~/.ssh/authorized_keys`) による認証を別途要求する．
+
+## 新規ホストへの導入とトークン更新
+
+1. Cloudflare Zero Trust ダッシュボード (Networks → Tunnels) で対象ホスト用の Tunnel を作成し，Public Hostname に `<hostname>.099102.xyz` (サービス `SSH -> localhost:22`) を設定する．
+2. 発行された Tunnel Token を [シークレット & 鍵運用](secrets.md) の手順でシークレットへ登録する．
+
+```bash
+# 既存トークンの更新 (新規登録時は .secrets-staging/ 経由で取り込む)
+just secret edit secrets/master/hosts/<hostname>/emergency_ssh_token.age
+just secret rekey
+```
+
+設定反映後に `sudo systemctl status cloudflared-emergency-ssh.service` でデーモンの稼働を確認する．
+
+## 関連ドキュメント
+
+- [目次](../README.md)
+- [新規ホスト追加](adding-a-host.md): OS インストールと全損時の再構築手順
+- [GCP フェイルオーバー運用](gcp-failover.md): 待機 VM (`torii-chan-gcp`) の切替・切り戻しと Tunnel 排他利用
+- [バックアップと ZFS 保守](backup-and-zfs.md): Restic リストアと ZFS プール復旧
+- [シークレット & 鍵運用](secrets.md): Tunnel トークンの暗号化登録と鍵ライフサイクル
+- [サーバー機の制約](../hardware/servers.md): shosoin-tan / sando-kun の MBR ブートと ZFS 制約

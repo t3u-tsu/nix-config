@@ -332,6 +332,9 @@ sub check_prose {
         if (index($clean, '（') >= 0 || index($clean, '）') >= 0) {
             push @$errors, "$rel_display:$lineno: full-width parentheses: $line";
         }
+        if (index($clean, '—') >= 0) {
+            push @$errors, "$rel_display:$lineno: em dash: $line";
+        }
         if (has_comma_adjacent_to_non_ascii($clean)) {
             push @$errors,
               "$rel_display:$lineno: half-width comma adjacent to Japanese prose: $line";

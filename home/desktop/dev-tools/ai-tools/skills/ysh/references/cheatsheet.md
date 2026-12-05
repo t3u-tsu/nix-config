@@ -210,7 +210,7 @@ Stdlib modules (prefer `use` when loading multiple modules, since stdlib defines
 - Unset an environment variable with `setglobal ENV.X = null` (`= ''` leaves an empty string; `unset ENV.X` fails).
 - `exec` replaces the current process and cannot be caught by `try`.
 - Upstream `toc-ysh.md` also lists unimplemented (`X`-marked) items such as
-  `each-line`, `table`, `binascii`, and `${x %.3f}`—do not use them.
+  `each-line`, `table`, `binascii`, and `${x %.3f}`; do not use them.
 
 ## Bash to YSH
 

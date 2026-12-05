@@ -23,26 +23,30 @@ Nix Flakes でデスクトップ，サーバー群，ネットワークゲート
 | ブラウザ | Zen Browser |
 | カラーテーマ | Vesper |
 | シークレット管理 | agenix-rekey + agenix + age |
+| キーリング | oo7 + systemd-creds |
 | メッシュ VPN | Nebula |
+| 帯域外 SSH / フェイルオーバー | Cloudflare Tunnel + Cloudflare Workers + GCP (Compute Engine) |
 | バックアップ | Restic + ZFS Mirror |
+| 運用スクリプト | YSH (Oils) + just |
 | IaC | OpenTofu |
 
 ## ディレクトリ構成
 
-- [flake.nix](flake.nix) — flake-parts エントリポイント
-- [flake/](flake/) — flake-parts モジュール群 (`hosts`, `overlays`, `packages`, `dev`)
-- [pkgs/](pkgs/) — `pkgs/by-name/` 配下のカスタム Nix パッケージ群
-- [lib/](lib/) — `mkSystem` システムビルダー，共通カラーパレット (`palette.nix`)，agenix マスター識別子 (`agenix.nix`)，Nebula ノード台帳 (`nebula-fleet.nix`)
-- [nixos/](nixos/) — 全ホスト共通のシステムレベル NixOS モジュール群
-- [home/](home/) — Home Manager ユーザー環境モジュール群
-- [hosts/](hosts/) — マシン固有の設定・ハードウェア定義
-- [secrets/](secrets/) — agenix-rekey で暗号化された秘密情報
-- [scripts/](scripts/) — クラスタ運用・保守スクリプト
-- [just/](just/) — 用途別の `just` レシピ群 (`system`, `secret`, `update`, `qa`, `docs`, `nebula`, `hardware`)
-- [terraform/](terraform/) — クラウドフェイルオーバー基盤の OpenTofu 定義
-- [docs/](docs/) — 設計仕様，運用手順書，ハードウェア解説，障害復旧手順
+- [flake.nix](flake.nix): flake-parts エントリポイント
+- [flake/](flake/): flake-parts モジュール群
+- [pkgs/](pkgs/): カスタム Nix パッケージ群
+- [lib/](lib/): 共通 Nix ライブラリとフリート定義
+- [nixos/](nixos/): 全ホスト共通のシステムレベル NixOS モジュール群
+- [home/](home/): Home Manager ユーザー環境モジュール群
+- [hosts/](hosts/): マシン固有の設定・ハードウェア定義
+- [secrets/](secrets/): agenix-rekey で暗号化された秘密情報
+- [scripts/](scripts/): クラスタ運用・保守スクリプト
+- [just/](just/): 用途別の `just` レシピ群
+- [terraform/](terraform/): クラウドフェイルオーバー基盤の OpenTofu 定義
+- [workers/](workers/): フェイルオーバー・DDNS 用 Cloudflare Worker
+- [docs/](docs/): 設計メモ，運用手順書，ハードウェア制約，緊急復旧手順
 
-システムアーキテクチャとモジュール評価フローは [docs/architecture/overview.md](docs/architecture/overview.md) を参照．
+設計判断とモジュール構成の方針は [docs/architecture/design-notes.md](docs/architecture/design-notes.md) を参照．
 
 機密情報はプライベートリポジトリ ([nix-config-private](https://github.com/t3u-tsu/nix-config-private))に分離し，Flake input として読み込む．マシン初期設定や初回認証ブートストラップは [docs/operations/adding-a-host.md](docs/operations/adding-a-host.md) を参照．
 
@@ -57,6 +61,7 @@ Nix Flakes でデスクトップ，サーバー群，ネットワークゲート
 | `shosoin-tan`, `kagutsuchi-sama`, `sando-kun` | タワーサーバークラスタ |
 | `torii-chan-sd` / `torii-chan-hdd` | Orange Pi Zero 3 SBC 上のエッジ VPN ゲートウェイ (SD / HDD ブート) |
 | `torii-chan-sd-installer` | SD カードインストーライメージ ([hosts/torii-chan/build-sd-image.ysh](hosts/torii-chan/build-sd-image.ysh)) |
+| `torii-chan-gcp` | GCP 大阪オンデマンドフェイルオーバー VM |
 
 ローカルマシンへの設定適用:
 ```bash
@@ -72,12 +77,8 @@ nixos-rebuild switch --flake .#shosoin-tan --target-host t3u@10.0.0.4 --sudo --a
 
 SBC (`torii-chan`)へのリモートデプロイ:
 ```bash
-nixos-rebuild switch --flake .#torii-chan-hdd --target-host t3u@10.0.0.1 --sudo --ask-sudo-password --option sandbox false --option filter-syscalls false
+nixos-rebuild switch --flake .#torii-chan-hdd --target-host t3u@10.0.0.1 --build-host localhost --sudo --ask-sudo-password --option sandbox false --option filter-syscalls false
 ```
-
-## 新規ホストの追加
-
-新規ホストのセットアップ手順は [docs/operations/adding-a-host.md](docs/operations/adding-a-host.md) を参照 ([hosts/_template/](hosts/_template) の複製，agenix ホスト鍵登録，Nebula 証明書発行，デプロイ検証)．
 
 ## CI/CD & 自動化
 
@@ -85,10 +86,6 @@ nixos-rebuild switch --flake .#torii-chan-hdd --target-host t3u@10.0.0.1 --sudo 
 | :--- | :--- |
 | [Nix Flake Check](.github/workflows/nix-check.yml) | 全ホストの評価，pre-commit リンター (`nixfmt`, `statix`, `ysh-check`, `shellcheck`, `ja-punctuation`, `docs-check`) の実行，`convco` による Conventional Commits 検証 |
 | [Scheduled Auto Update](.github/workflows/auto-update.yml) | 毎日 04:00 JST に実行．nvfetcher による外部パッケージ追従，[flake.lock](flake.lock) 更新，CI 検証を経て `main` へ反映 |
-
-## ドキュメント
-
-運用手順書，アーキテクチャ設計，ハードウェア仕様，障害復旧手順の目次は [docs/README.md](docs/README.md) を参照．
 
 ## 参考文献
 
