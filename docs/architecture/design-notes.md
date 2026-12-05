@@ -13,10 +13,10 @@ NixOS のモジュール合成では，スカラー値オプションへ複数�
 プロファイル側の記述者は「この値はホストが上書きしてよい初期値」を `mkDefault` で表明し，ホスト側の記述者は「プロファイルの値に関わらずこの値に固定する」を `mkForce` で表明する．よって，レビューでは優先度関数の有無自体が設計意図の伝達手段になる．
 
 ```nix
-# nixos/profiles/tower-server/default.nix — 既定値
+# nixos/profiles/tower-server/default.nix: 既定値
 my.services.emergencySsh.enable = lib.mkDefault true;
 
-# hosts/torii-chan/installer-common.nix — ホスト固有の強制値
+# hosts/torii-chan/installer-common.nix: ホスト固有の強制値
 my.services.emergencySsh.enable = lib.mkForce false;
 ```
 
@@ -73,6 +73,6 @@ variant 側の `system` 等のスカラー値はホスト直下の値を上書�
 
 ## 関連ドキュメント
 
-- [目次](../README.md) — 設計・運用ドキュメント一覧
-- [ネットワーク構成](network.md) — IP/ドメイン割り当て台帳とフェイルオーバー設計
-- [新規ホスト追加手順](../operations/adding-a-host.md) — 新規ノード追加の実行手順
+- [目次](../README.md): 設計・運用ドキュメント一覧
+- [ネットワーク構成](network.md): IP/ドメイン割り当て台帳とフェイルオーバー設計
+- [新規ホスト追加手順](../operations/adding-a-host.md): 新規ノード追加の実行手順

@@ -83,7 +83,7 @@ journalctl -u cloudflared-emergency-ssh.service -n 50
 ## 関連ドキュメント
 
 - [ドキュメント目次](../README.md)
-- [GCP フェイルオーバー運用](gcp-failover.md) — 待機 VM (`torii-chan-gcp`) の切替・切り戻しと Tunnel 排他利用
-- [バックアップと ZFS 保守](backup-and-zfs.md) — Restic リストアと ZFS プール復旧
-- [シークレット & 鍵運用](secrets.md) — Tunnel トークンの暗号化登録と鍵ライフサイクル
-- [トラブルシューティング](../troubleshooting.md) — Nebula 不通・SSH 遮断時の初動切り分け
+- [GCP フェイルオーバー運用](gcp-failover.md): 待機 VM (`torii-chan-gcp`) の切替・切り戻しと Tunnel 排他利用
+- [バックアップと ZFS 保守](backup-and-zfs.md): Restic リストアと ZFS プール復旧
+- [シークレット & 鍵運用](secrets.md): Tunnel トークンの暗号化登録と鍵ライフサイクル
+- [トラブルシューティング](../troubleshooting.md): Nebula 不通・SSH 遮断時の初動切り分け

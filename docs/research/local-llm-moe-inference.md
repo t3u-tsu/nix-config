@@ -67,5 +67,5 @@
 
 ## 関連ドキュメント
 
-- [目次](../README.md) — 全ドキュメントの索引
-- [ハードウェア固有の制約と回避策](../hardware/quirks.md) — BrokenPC の dGPU 障害と CUDA 推論専用運用の背景
+- [目次](../README.md): 全ドキュメントの索引
+- [ハードウェア固有の制約と回避策](../hardware/quirks.md): BrokenPC の dGPU 障害と CUDA 推論専用運用の背景

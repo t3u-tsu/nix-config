@@ -86,7 +86,7 @@ func add(a, b; factor=1) {
   return ( (a + b) * factor )                # parens required; space after (
 }
 ```
-Open proc (`proc p { ... }`) sees only the arguments passed to `p` in `ARGV` (not top-level `ARGV`—pass `main @ARGV` or use `proc main(; argv)` + `main (ARGV)`). Closed proc (`proc p(x) { ... }`) has empty `ARGV`. Out-params use `Place`: `proc p(; out) { call out->setValue(42) }`, called as `p (&x)`.
+Open proc (`proc p { ... }`) sees only the arguments passed to `p` in `ARGV` (not top-level `ARGV`; pass `main @ARGV` or use `proc main(; argv)` + `main (ARGV)`). Closed proc (`proc p(x) { ... }`) has empty `ARGV`. Out-params use `Place`: `proc p(; out) { call out->setValue(42) }`, called as `p (&x)`.
 
 ### Control flow, blocks & errors
 `errexit`, `pipefail`, and `inherit_errexit` are on by default. Wrap expected failures in `try { ... }` (note: `exec` replaces the process and cannot be caught by `try`) and check `if failed` (`_error.code !== 0`).

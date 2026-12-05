@@ -29,18 +29,18 @@ Nix Flakes でデスクトップ，サーバー群，ネットワークゲート
 
 ## ディレクトリ構成
 
-- [flake.nix](flake.nix) — flake-parts エントリポイント
-- [flake/](flake/) — flake-parts モジュール群 (`hosts`, `overlays`, `packages`, `dev`)
-- [pkgs/](pkgs/) — `pkgs/by-name/` 配下のカスタム Nix パッケージ群
-- [lib/](lib/) — `mkSystem` システムビルダー，共通カラーパレット (`palette.nix`)，agenix マスター識別子 (`agenix.nix`)，Nebula ノード台帳 (`nebula-fleet.nix`)
-- [nixos/](nixos/) — 全ホスト共通のシステムレベル NixOS モジュール群
-- [home/](home/) — Home Manager ユーザー環境モジュール群
-- [hosts/](hosts/) — マシン固有の設定・ハードウェア定義
-- [secrets/](secrets/) — agenix-rekey で暗号化された秘密情報
-- [scripts/](scripts/) — クラスタ運用・保守スクリプト
-- [just/](just/) — 用途別の `just` レシピ群 (`system`, `secret`, `update`, `qa`, `docs`, `nebula`, `hardware`)
-- [terraform/](terraform/) — クラウドフェイルオーバー基盤の OpenTofu 定義
-- [docs/](docs/) — 設計仕様，運用手順書，ハードウェア解説，障害復旧手順
+- [flake.nix](flake.nix): flake-parts エントリポイント
+- [flake/](flake/): flake-parts モジュール群 (`hosts`, `overlays`, `packages`, `dev`)
+- [pkgs/](pkgs/): `pkgs/by-name/` 配下のカスタム Nix パッケージ群
+- [lib/](lib/): `mkSystem` システムビルダー，共通カラーパレット (`palette.nix`)，agenix マスター識別子 (`agenix.nix`)，Nebula ノード台帳 (`nebula-fleet.nix`)
+- [nixos/](nixos/): 全ホスト共通のシステムレベル NixOS モジュール群
+- [home/](home/): Home Manager ユーザー環境モジュール群
+- [hosts/](hosts/): マシン固有の設定・ハードウェア定義
+- [secrets/](secrets/): agenix-rekey で暗号化された秘密情報
+- [scripts/](scripts/): クラスタ運用・保守スクリプト
+- [just/](just/): 用途別の `just` レシピ群 (`system`, `secret`, `update`, `qa`, `docs`, `nebula`, `hardware`)
+- [terraform/](terraform/): クラウドフェイルオーバー基盤の OpenTofu 定義
+- [docs/](docs/): 設計仕様，運用手順書，ハードウェア解説，障害復旧手順
 
 設計判断とモジュール構成の方針は [docs/architecture/design-notes.md](docs/architecture/design-notes.md) を参照．
 

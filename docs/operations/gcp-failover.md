@@ -97,7 +97,7 @@ curl -fsS -X POST https://099102.xyz/torii-chan/discord/sync \
 ## 関連ドキュメント
 
 - [ドキュメント目次](../README.md)
-- [非常用 SSH アクセス (Cloudflare Tunnel)](emergency-access.md) — Tunnel トークン排他利用時の帯域外 SSH 接続
-- [ネットワークアーキテクチャ](../architecture/network.md) — マルチサイト構成と DNS・フェイルオーバー設計
-- [workers/gcp-failover/README.md](../../workers/gcp-failover/README.md) — Worker のエンドポイント，Durable Objects 状態仕様，シークレット一覧
-- [terraform/README.md](../../terraform/README.md) — OpenTofu リソース定義と初期構築ワークフロー
+- [非常用 SSH アクセス (Cloudflare Tunnel)](emergency-access.md): Tunnel トークン排他利用時の帯域外 SSH 接続
+- [ネットワークアーキテクチャ](../architecture/network.md): マルチサイト構成と DNS・フェイルオーバー設計
+- [workers/gcp-failover/README.md](../../workers/gcp-failover/README.md): Worker のエンドポイント，Durable Objects 状態仕様，シークレット一覧
+- [terraform/README.md](../../terraform/README.md): OpenTofu リソース定義と初期構築ワークフロー

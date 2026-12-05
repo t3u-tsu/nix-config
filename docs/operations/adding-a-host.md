@@ -136,7 +136,7 @@ ssh t3u@10.0.0.X     # Nebula 経由の SSH ログイン
 
 ## 関連ドキュメント
 
-- [目次](../README.md) — 設計・運用ドキュメント一覧
-- [シークレット & 鍵運用](secrets.md) — rekey，Nebula 証明書，ホスト鍵ローテーション
-- [ネットワーク構成](../architecture/network.md) — Nebula IP 割り当て台帳
-- [トラブルシューティング](../troubleshooting.md) — ビルド失敗・Nebula 不通時の復旧
+- [目次](../README.md): 設計・運用ドキュメント一覧
+- [シークレット & 鍵運用](secrets.md): rekey，Nebula 証明書，ホスト鍵ローテーション
+- [ネットワーク構成](../architecture/network.md): Nebula IP 割り当て台帳
+- [トラブルシューティング](../troubleshooting.md): ビルド失敗・Nebula 不通時の復旧

@@ -139,9 +139,9 @@ sudo systemctl status agenix.service
 
 ## 関連ドキュメント
 
-- [目次](../README.md) — 設計・運用ドキュメント一覧
-- [新規ホスト追加手順](adding-a-host.md) — ホスト鍵生成と初回シークレット登録
-- [ネットワーク構成](../architecture/network.md) — Nebula IP 割り当て台帳とグループ設計
-- [GCP フェイルオーバー運用手順](gcp-failover.md) — `torii-chan-gcp` の専用ホスト鍵登録
-- [非常用 SSH アクセス](emergency-access.md) — `emergency_ssh_token` の使う先
-- [トラブルシューティング](../troubleshooting.md) — 復号失敗・鍵不一致時の切り分け
+- [目次](../README.md): 設計・運用ドキュメント一覧
+- [新規ホスト追加手順](adding-a-host.md): ホスト鍵生成と初回シークレット登録
+- [ネットワーク構成](../architecture/network.md): Nebula IP 割り当て台帳とグループ設計
+- [GCP フェイルオーバー運用手順](gcp-failover.md): `torii-chan-gcp` の専用ホスト鍵登録
+- [非常用 SSH アクセス](emergency-access.md): `emergency_ssh_token` の使う先
+- [トラブルシューティング](../troubleshooting.md): 復号失敗・鍵不一致時の切り分け

@@ -100,7 +100,7 @@ Minecraft サーバー間のローカルシークレット (`forwarding.secret`,
 ## 関連ドキュメント
 
 - [ドキュメント目次](../README.md)
-- [シークレット・鍵管理](secrets.md) — 鍵・証明書・Minecraft ローカルシークレットのローテーション
-- [バックアップと ZFS 保守](backup-and-zfs.md) — Restic リストアと ZFS プール復旧
-- [非常用 SSH アクセス (Cloudflare Tunnel)](emergency-access.md) — Nebula 不通時の帯域外接続
-- [トラブルシューティング](../troubleshooting.md) — 起動失敗・緊急時復旧の初動切り分け
+- [シークレット・鍵管理](secrets.md): 鍵・証明書・Minecraft ローカルシークレットのローテーション
+- [バックアップと ZFS 保守](backup-and-zfs.md): Restic リストアと ZFS プール復旧
+- [非常用 SSH アクセス (Cloudflare Tunnel)](emergency-access.md): Nebula 不通時の帯域外接続
+- [トラブルシューティング](../troubleshooting.md): 起動失敗・緊急時復旧の初動切り分け

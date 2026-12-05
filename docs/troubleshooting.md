@@ -232,10 +232,10 @@ nixos-rebuild switch --flake .#<hostname> \
 
 ## 関連ドキュメント
 
-- [目次](README.md) — 全ドキュメントの索引
-- [シークレット管理](operations/secrets.md) — agenix-rekey, Bitwarden, systemd-creds クレデンシャルの管理手順
-- [緊急アクセス](operations/emergency-access.md) — Cloudflare Tunnel による帯域外アクセスと全損時のブートストラップ
-- [新規ホスト追加](operations/adding-a-host.md) — ディスク準備からインストールまでの標準手順
-- [GCP フェイルオーバー](operations/gcp-failover.md) — Lighthouse 停止時の GCP 切替運用
-- [バックアップと ZFS 保守](operations/backup-and-zfs.md) — Restic バックアップ運用とプール保守
-- [ハードウェア固有の制約と回避策](hardware/quirks.md) — ホスト・周辺機器の制約と回避策の背景
+- [目次](README.md): 全ドキュメントの索引
+- [シークレット管理](operations/secrets.md): agenix-rekey, Bitwarden, systemd-creds クレデンシャルの管理手順
+- [緊急アクセス](operations/emergency-access.md): Cloudflare Tunnel による帯域外アクセスと全損時のブートストラップ
+- [新規ホスト追加](operations/adding-a-host.md): ディスク準備からインストールまでの標準手順
+- [GCP フェイルオーバー](operations/gcp-failover.md): Lighthouse 停止時の GCP 切替運用
+- [バックアップと ZFS 保守](operations/backup-and-zfs.md): Restic バックアップ運用とプール保守
+- [ハードウェア固有の制約と回避策](hardware/quirks.md): ホスト・周辺機器の制約と回避策の背景
