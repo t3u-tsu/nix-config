@@ -25,9 +25,8 @@ Nix Flakes でデスクトップ，サーバー群，ネットワークゲート
 | シークレット管理 | agenix-rekey + agenix + age |
 | キーリング | oo7 + systemd-creds |
 | メッシュ VPN | Nebula |
-| 帯域外 SSH / フェイルオーバー | Cloudflare Tunnel + Cloudflare Workers |
+| 帯域外 SSH / フェイルオーバー | Cloudflare Tunnel + Cloudflare Workers + GCP (Compute Engine) |
 | バックアップ | Restic + ZFS Mirror |
-| ローカル LLM | llama.cpp |
 | 運用スクリプト | YSH (Oils) + just |
 | IaC | OpenTofu |
 
