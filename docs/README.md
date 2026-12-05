@@ -10,7 +10,6 @@
 - [operations/emergency-access.md](operations/emergency-access.md): 非常用 SSH アクセス (Cloudflare Tunnel)・起動不能/Live USB 緊急復旧
 - [operations/gcp-failover.md](operations/gcp-failover.md): GCP フェイルオーバー (`torii-chan-gcp`) 運用手順
 - [operations/backup-and-zfs.md](operations/backup-and-zfs.md): Restic バックアップ復旧・ZFS Mirror 運用
-- [operations/routine.md](operations/routine.md): 定期保守・GC・リモートビルド・Minecraft / Discord Bridge 運用
 
 ## ハードウェア・調査
 - [hardware/x1c7.md](hardware/x1c7.md): x1c7 (ThinkPad X1 Carbon Gen 7) のハードウェア制約・回避策

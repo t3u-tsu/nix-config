@@ -22,7 +22,14 @@ sudo hdparm -I /dev/disk/by-label/NIXOS_HDD | grep -i "Advanced power management
 
 Allwinner H618 向けカーネルは `user_namespaces` と `seccomp BPF` のサポートが不完全で，Nix の標準ビルドがサンドボックス環境の作成やシステムコールフィルタでエラーになる．[nixos/profiles/sbc/default.nix](../../nixos/profiles/sbc/default.nix) は `sandbox = false`, `filter-syscalls = false` を設定し，リモートデプロイ時にも `--option sandbox false --option filter-syscalls false` の付与が必須である．
 
-1 GB 物理 RAM では Nix 評価や並列タスクで OOM Killer が発動しやすいため，4 GB のスワップファイルを確保し `vm.swappiness = 10` でディスクスワップへの書き出しを遅延させる．低速ストレージへの過剰なスワップ I/O はシステム全体をスラッシングさせる．大規模評価とビルドは作業機からのリモートビルドに寄せる ([定期保守と日常運用](../operations/routine.md))．
+1 GB 物理 RAM では Nix 評価や並列タスクで OOM Killer が発動しやすいため，4 GB のスワップファイルを確保し `vm.swappiness = 10` でディスクスワップへの書き出しを遅延させる．大規模評価とビルドは作業機からのリモートビルドに寄せる．
+
+```bash
+nixos-rebuild switch --flake .#torii-chan-hdd \
+  --target-host t3u@10.0.0.1 --build-host localhost \
+  --sudo --ask-sudo-password \
+  --option sandbox false --option filter-syscalls false
+```
 
 ## RTC なしによる時刻ズレ
 
@@ -38,4 +45,3 @@ sudo systemctl restart chronyd.service   # 同期が進まない場合
 ## 関連ドキュメント
 
 - [目次](../README.md): 全ドキュメントの索引
-- [定期保守と日常運用](../operations/routine.md): リモートビルド・日常保守手順

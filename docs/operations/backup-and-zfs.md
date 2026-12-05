@@ -165,4 +165,3 @@ zpool status -x
 - [ドキュメント目次](../README.md)
 - [nixos/services/backup/default.nix](../../nixos/services/backup/default.nix): バックアップ対象，実行頻度，保持ポリシー
 - [hosts/shosoin-tan/hardware.nix](../../hosts/shosoin-tan/hardware.nix): ZFS プールのインポートとマウント宣言
-- [日常運用](routine.md): 世代管理，緊急ディスク回収，Minecraft 運用 CLI
