@@ -23,8 +23,12 @@ Nix Flakes でデスクトップ，サーバー群，ネットワークゲート
 | ブラウザ | Zen Browser |
 | カラーテーマ | Vesper |
 | シークレット管理 | agenix-rekey + agenix + age |
+| キーリング | oo7 + systemd-creds |
 | メッシュ VPN | Nebula |
+| 帯域外 SSH / フェイルオーバー | Cloudflare Tunnel + Cloudflare Workers |
 | バックアップ | Restic + ZFS Mirror |
+| ローカル LLM | llama.cpp |
+| 運用スクリプト | YSH (Oils) + just |
 | IaC | OpenTofu |
 
 ## ディレクトリ構成

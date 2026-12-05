@@ -122,9 +122,7 @@ CA の再作成は `just nebula rotate-ca` ([scripts/nebula/rotate-ca.ysh](../..
 3. `secrets/master/hosts/<hostname>/`, `secrets/rekeyed/hosts/<hostname>/`, `secrets/rekeyed/home/<hostname>/` を削除する．
 4. `just secret rekey` を実行して破棄ホスト向けの再暗号化ファイルを消去する．
 
-## 個別サービスのシークレット
-
-### デスクトップキーリング (oo7)
+## デスクトップキーリング (oo7)
 
 デスクトップ機 (`x1c7`, `BrokenPC`) の Secret Service 実装は `oo7-daemon` ([nixos/services/desktop/oo7.nix](../../nixos/services/desktop/oo7.nix)) である．
 
@@ -149,19 +147,6 @@ systemd-ask-password -n | systemd-creds encrypt --user \
 
 - 解錠に失敗する場合は `systemctl --user status oo7-daemon` と `journalctl --user -u oo7-daemon -b` で確認し，クレデンシャル破損時は上記コマンドで再作成する．
 - 移行環境で旧 `~/.local/share/keyrings/login.keyring` とパスワードが一致しない場合は，同ファイルを退避してからデーモンを再起動する．
-
-### Minecraft ローカルシークレット
-
-`shosoin-tan` の Velocity 転送秘密鍵 (`/var/lib/minecraft/secrets/forwarding.secret`) と RCON パスワード (`/var/lib/minecraft/secrets/nitac23s-rcon.secret`) はループバック内のみで使用するため，暗号化シークレットへ登録せず `minecraft-secrets.service` が起動時に `openssl rand -hex 32` で生成する ([nixos/services/minecraft/default.nix](../../nixos/services/minecraft/default.nix))．ファイルを削除して利用ユニットを再起動すると再生成と反映が一度に完了する．
-
-```bash
-# RCON パスワードのローテーション
-sudo rm /var/lib/minecraft/secrets/nitac23s-rcon.secret
-sudo systemctl restart minecraft-secrets.service minecraft-server-nitac23s.service minecraft-discord-bridge.service
-# 転送秘密鍵のローテーション
-sudo rm /var/lib/minecraft/secrets/forwarding.secret
-sudo systemctl restart minecraft-secrets.service minecraft-server-velocity.service minecraft-server-lobby.service minecraft-server-nitac23s.service
-```
 
 ## 関連ドキュメント
 

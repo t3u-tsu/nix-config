@@ -5,7 +5,7 @@
 - [architecture/network.md](architecture/network.md): ネットワーク構成・IP/ドメイン台帳・フェイルオーバー設計
 
 ## 運用手順
-- [operations/secrets.md](operations/secrets.md): シークレット・鍵・証明書・Minecraft ローカル鍵管理
+- [operations/secrets.md](operations/secrets.md): シークレット・鍵・証明書管理
 - [operations/adding-a-host.md](operations/adding-a-host.md): 新規ホスト追加・初期セットアップ手順
 - [operations/emergency-access.md](operations/emergency-access.md): 非常用 SSH アクセス (Cloudflare Tunnel)・起動不能/Live USB 緊急復旧
 - [operations/gcp-failover.md](operations/gcp-failover.md): GCP フェイルオーバー (`torii-chan-gcp`) 運用手順

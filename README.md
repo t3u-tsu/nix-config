@@ -23,8 +23,12 @@ Declarative NixOS configuration managing desktops, servers, and network gateways
 | Browser | Zen Browser |
 | Color Theme | Vesper |
 | Secrets Management | agenix-rekey + agenix + age |
+| Keyring | oo7 + systemd-creds |
 | Mesh VPN | Nebula |
+| Out-of-band SSH / Failover | Cloudflare Tunnel + Cloudflare Workers |
 | Backup | Restic + ZFS Mirror |
+| Local LLM | llama.cpp |
+| Operational Scripts | YSH (Oils) + just |
 | IaC | OpenTofu |
 
 ## Directory Structure
