@@ -42,7 +42,7 @@ Nix Flakes でデスクトップ，サーバー群，ネットワークゲート
 - [terraform/](terraform/) — クラウドフェイルオーバー基盤の OpenTofu 定義
 - [docs/](docs/) — 設計仕様，運用手順書，ハードウェア解説，障害復旧手順
 
-システムアーキテクチャとモジュール評価フローは [docs/architecture/overview.md](docs/architecture/overview.md) を参照．
+設計判断とモジュール構成の方針は [docs/architecture/design-notes.md](docs/architecture/design-notes.md) を参照．
 
 機密情報はプライベートリポジトリ ([nix-config-private](https://github.com/t3u-tsu/nix-config-private))に分離し，Flake input として読み込む．マシン初期設定や初回認証ブートストラップは [docs/operations/adding-a-host.md](docs/operations/adding-a-host.md) を参照．
 

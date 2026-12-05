@@ -17,7 +17,7 @@
   networking.hostName = "HOSTNAME";
 
   # Host-specific overrides. Evaluation order is profile -> hosts/<name> ->
-  # extraModules (later wins, see docs/architecture/overview.md), so
+  # extraModules (later wins, see docs/architecture/design-notes.md), so
   # mkForce/mkDefault work here.
   my = {
     # Enable role-specific functionality, e.g.

@@ -42,7 +42,7 @@ Declarative NixOS configuration managing desktops, servers, and network gateways
 - [terraform/](terraform/) — Cloud failover infrastructure definitions (OpenTofu)
 - [docs/](docs/) — Architecture designs, operational runbooks, hardware guides, and troubleshooting procedures
 
-See [docs/architecture/overview.md](docs/architecture/overview.md) for system architecture and module evaluation flow.
+See [docs/architecture/design-notes.md](docs/architecture/design-notes.md) for architectural design notes and module conventions.
 
 Sensitive data is isolated in a private repository ([nix-config-private](https://github.com/t3u-tsu/nix-config-private)) and imported as a flake input. For initial machine setup and authentication bootstrap, refer to [docs/operations/adding-a-host.md](docs/operations/adding-a-host.md).
 

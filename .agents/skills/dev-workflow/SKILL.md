@@ -18,7 +18,7 @@ description: このリポジトリで設定変更を適用するときの手順�
 2. 実装・執筆とワーカー委譲:
    - Nix ファイル，スクリプト，ドキュメントの作成・編集，および事前の原因調査や設計検討では，ユーザーの明示指示を待たずに外部ワーカー ([.agents/skills/coding-worker/scripts/run.ysh](../coding-worker/scripts/run.ysh) による `pi`, `dsh`, `codewhale`)と内蔵サブエージェント (`invoke_subagent`)を同列に扱い，積極的にタスクを委譲・並列化する (`coding-worker` スキルおよび `dispatching-parallel-agents` スキル参照)．
    - Gemini 以外のモデルの特性を組み合わせるため，1 ファイル数行の軽微な修正を除き，複数ファイルの変更やまとまった実装・執筆は対象ファイルを排他指定 (`Exclusive Target Files`)してワーカーへディスパッチする．
-   - ドキュメントの新規作成・編集は `documentation-guide` スキルに従い，秘密情報は `just secret edit` で編集する ([secrets/README.md](../../../secrets/README.md))．
+   - ドキュメントの新規作成・編集は `documentation-guide` スキルに従い，秘密情報は `just secret edit` で編集する ([docs/operations/secrets.md](../../../docs/operations/secrets.md))．
 
 3. 検証:
 

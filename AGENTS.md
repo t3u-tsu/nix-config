@@ -9,7 +9,7 @@
 - ワーカーとサブエージェントの自律利用: ユーザーの明示的な指示を待たず，外部ワーカー ([.agents/skills/coding-worker/scripts/run.ysh](.agents/skills/coding-worker/scripts/run.ysh) による `pi`, `dsh`, `codewhale`)と内蔵サブエージェント (`invoke_subagent`)を区別せず同列に扱い，自律的にタスクを委譲する．コード実装・リファクタリングに限らず，原因調査，設計検討，ドキュメント執筆，変更後の技術・文章レビューなどあらゆる工程で，親セッションとは異なるモデル (`pi`, `dsh`, `codewhale`)の特性とサブエージェントを組み合わせて品質を高める．1 ファイル数行の軽微な直接編集を除き，親エージェントはワークツリー管理・タスク分割・統合評価・PR 作成の進行役に徹する．
 - コミット・PR: Conventional Commits に準拠し，マージは必ず GitHub PR を作成してリモート上で行う (`gh pr merge`．ローカルマージメッセージは `convco` フックで拒否されるため)．
 - 承認: `main` へのマージ，リモート `main` への push，`nixos-rebuild switch` の実行 (`pkexec` 経由・ユーザー手動実行)は，事前にユーザーの明示的な承認を必須とする．特に `main` へのマージは，トピックブランチ／PR の設定を手元実機で `switch` して動作確認が完了していることを前提とする．
-- 言語: ユーザーへの報告は日本語，コード内コメントとコミットメッセージは英語とする．リポジトリ内ドキュメント (本ファイル・`docs/`・`.agents/`・[TODO.md](TODO.md))は日本語で記述し，句読点は `，．` を厳守する (pre-commit の `ja-punctuation` が全角の読点・句点を自動置換する)．ルートの [README.md](README.md) / [README.ja.md](README.ja.md) は常に同期し，サブディレクトリの `README.md` は英語のみとする．
+- 言語: ユーザーへの報告は日本語，コード内コメントとコミットメッセージは英語とする．リポジトリ内ドキュメント (本ファイル・`docs/`・`.agents/`・[TODO.md](TODO.md))は日本語で記述し，句読点は `，．` を厳守する (pre-commit の `ja-punctuation` が全角の読点・句点を自動置換する)．ルートの [README.md](README.md) / [README.ja.md](README.ja.md) は常に同期する．独立サブプロジェクト (`workers/`, `terraform/`) の `README.md` は英語のみとし，モジュール・ホスト配下には原則 `README.md` を置かない．
 - コメント: `hush` スキル (`~/.agents/skills/hush/`)に従い，自明な解説やコードの言い換えを書かず名前で意図を表現する．コードのみから意図を読み取れない場合のみ 1〜2 行にとどめる．
 - スクリプト言語: 新規スクリプト (Nix 内のインライン生成を含む)は，システム操作・自動化・プロビジョニングは `ysh` スキル (`~/.agents/skills/ysh/`)を参照し **YSH (`.ysh`)** で記述する．テキスト処理・ドキュメント静的検査は **Perl (`.pl`)** で記述する (優先順位: YSH → Perl)．Python スクリプトは新規作成・保守を行わない．レスキュー・インストーラ ISO などの最小環境に限り例外として Bash を使用する．
 - パッケージ実行: 本環境には多くのパッケージがインストールされていないため，必要なパッケージは `nix run` または `nix shell` を使って実行する．
@@ -29,4 +29,4 @@
 | 外部ワーカー委譲 | `coding-worker` スキル ([.agents/skills/coding-worker/SKILL.md](.agents/skills/coding-worker/SKILL.md)) |
 | YSH スクリプト記述 | `ysh` スキル (`~/.agents/skills/ysh/`，定義は [home/desktop/dev-tools/ai-tools/skills/ysh/SKILL.md](home/desktop/dev-tools/ai-tools/skills/ysh/SKILL.md)) |
 | 設計・運用リファレンス | `docs/` (目次は [docs/README.md](docs/README.md)) |
-| 秘密情報の管理 | [docs/operations/secret-management.md](docs/operations/secret-management.md) (概要は [secrets/README.md](secrets/README.md)) |
+| 秘密情報の管理 | [docs/operations/secrets.md](docs/operations/secrets.md) |
