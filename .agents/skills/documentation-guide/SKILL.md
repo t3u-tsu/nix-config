@@ -16,7 +16,7 @@ description: このリポジトリにおけるドキュメントの執筆・構�
 | ルート [README.md](../../../README.md) / [README.ja.md](../../../README.ja.md) | 英 / 日 (常に同期) | 概要，Tech Stack，全体構成，クイックスタート | 詳細手順，ホスト別の深掘り |
 | [docs/](../../../docs/README.md) | 日本語 | 設計判断ノート，運用手順，ハードウェア制約，障害対応，調査ノート | コードから自明な実装解説・定義の再掲 |
 | 独立サブプロジェクト `README.md` (`workers/`, `terraform/`) | 英語 | サブプロジェクトの構成，設定，デプロイ・テスト手順 | システム横断の設計や運用手順 |
-| [AGENTS.md](../../../AGENTS.md)，[GEMINI.md](../../../GEMINI.md)，[TODO.md](../../../TODO.md) | 日本語 | 全エージェント共通の行動規範，Antigravity (`agy`) 固有のツール仕様，実装進捗 | 技術仕様 |
+| [AGENTS.md](../../../AGENTS.md)，[GEMINI.md](../../../GEMINI.md) | 日本語 | 全エージェント共通の行動規範，Antigravity (`agy`) 固有のツール仕様 | 技術仕様 |
 | `.agents/skills/` | 日 / 英 | エージェントが実行する作業手順・ノウハウ | 恒久的なシステム仕様 |
 
 `hosts/*/`，`nixos/*/`，`home/*/` などモジュール・ホスト配下には原則 `README.md` を置かない．
