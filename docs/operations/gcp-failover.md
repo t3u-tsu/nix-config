@@ -32,9 +32,9 @@ CLOUDFLARE_API_TOKEN="<token>" just gcp up
 - 検証時 (`--skip-dns`) を除き，両者を同時に稼働させないこと．
 - `--skip-dns` 未指定時は，DNS 更新後に Worker のモードを `FAILOVER` へ自動同期する．
 
-## 切り戻し (STONITH)
+## 切り戻し
 
-拠点T の SBC が復旧したら切り戻す．課金停止とスプリットブレイン防止のため，先に GCE VM を停止 (STONITH) してから本番 DNS を `torii-chan-sbc.t3u.uk` の解決先 IP へ復元する．
+拠点T の SBC が復旧したら切り戻す．課金停止とスプリットブレイン防止のため，先に GCE VM を停止してから本番 DNS を `torii-chan-sbc.t3u.uk` の解決先 IP へ復元する．
 
 ```bash
 just gcp down
@@ -96,7 +96,7 @@ curl -fsS -X POST https://099102.xyz/torii-chan/discord/sync \
 | 状態永続化 | Durable Objects (`FailoverState`, SQLite) | モード，`autoFailover`，安全用自動復帰時刻，最終受信時刻，同期済み IP (`sbcSyncedIp`, `prodSyncedIp`) を保存 |
 | Worker 監視周期 | Cron `* * * * *` (1 分) | 死活状態と復帰条件を評価 |
 | 障害判定 | `FAILOVER_AFTER_SEC = 180` (3 分) | ハートビート途絶で `FAILOVER` へ移行し，GCE VM を起動して本番 A レコードを切替 |
-| 復帰判定 | `FAILBACK_STABLE_SEC = 300` (5 分) | `FAILOVER` 中の継続受信で GCE VM を停止 (STONITH) し，本番 A レコードを SBC IP へ復元して `NORMAL` へ復帰 |
+| 復帰判定 | `FAILBACK_STABLE_SEC = 300` (5 分) | `FAILOVER` 中の継続受信で GCE VM を停止し，本番 A レコードを SBC IP へ復元して `NORMAL` へ復帰 |
 | 自動実行スイッチ | `autoFailover` (既定 `true`) | `false` 中は Cron の閾値判定を停止し，`just gcp auto on\|off` や `/torii auto <enabled>` で即時切替 (`autoResumeSec` 指定時は期限後に自動復帰) |
 | Worker DDNS (SBC) | `torii-chan-sbc.t3u.uk` | `POST /ping` の `CF-Connecting-IP` 変化時に常時更新 |
 | Worker DDNS (本番) | `torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk` | `NORMAL` かつ IP 変化時のみ更新 (未変化時は API 呼出なし，失敗時は同期済み IP 差分で次回 ping 時に再試行) |
