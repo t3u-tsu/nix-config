@@ -1,6 +1,13 @@
 # バックアップと ZFS 保守
 
-`shosoin-tan` の永続データ (Minecraft ワールド，Discord Bridge DB) を，同一ホストの ZFS Mirror (`/mnt/tank-1tb`) と同一拠点内の別マシン `kagutsuchi-sama` (`10.0.0.3`) のリモートリポジトリへ二重バックアップする．バックアップの実行頻度，保持世代 (`--keep-daily 7` など)，対象パスは [nixos/services/backup/default.nix](../../nixos/services/backup/default.nix) の宣言が情報源であるため，本ドキュメントでは再掲しない．両リポジトリとも拠点A 内にあるため，この構成はホスト障害に有効だが拠点全体の被災には別途外部保管が必要である．
+`shosoin-tan` の永続データ (Minecraft ワールド，Discord Bridge DB) を，ローカル ZFS Mirror と同一拠点内の `kagutsuchi-sama` (`10.0.0.3`) へ二重バックアップする．
+
+| 項目 | 内容 |
+| :--- | :--- |
+| ローカル保存先 | `/mnt/tank-1tb/backups/minecraft` (ZFS Mirror) |
+| リモート保存先 | `sftp:restic-shosoin@10.0.0.3:/mnt/data/backups/shosoin-tan` (`kagutsuchi-sama`) |
+| 頻度・世代・対象パス | [nixos/services/backup/default.nix](../../nixos/services/backup/default.nix) で定義 (`--keep-daily 7` 等) |
+| 耐障害範囲 | 拠点A 内のホスト障害に対応 (拠点全体の被災には別途外部保管が必要) |
 
 ## バックアップ状況の確認
 
@@ -32,7 +39,15 @@ restic -r sftp:restic-shosoin@10.0.0.3:/mnt/data/backups/shosoin-tan check
 
 ## リストア手順
 
-`shosoin-tan` の全損時は，`kagutsuchi-sama` のリモートバックアップから代替マシンへ復元する．代替ホストは [新規ホスト追加手順](adding-a-host.md) に従って NixOS を導入し，Nebula メッシュへ接続する．受信側の `restic-shosoin` アカウントは [secrets/master/services/backup/ssh_key.age](../../secrets/master/services/backup/ssh_key.age) に対応する公開鍵のみを許可するため，代替ホストには同鍵を配置し，`~/.ssh/config` の `Host 10.0.0.3` に `IdentityFile` を設定する．
+`shosoin-tan` の全損時は，`kagutsuchi-sama` のリモートバックアップから代替マシンへ復元する．
+
+事前準備:
+
+1. [新規ホスト追加手順](adding-a-host.md) に従って代替ホストへ NixOS を導入し，Nebula メッシュへ接続する．
+2. [secrets/master/services/backup/ssh_key.age](../../secrets/master/services/backup/ssh_key.age) を代替ホストへ配置する (`restic-shosoin` アカウントはこの鍵の公開鍵のみ許可する)．
+3. `~/.ssh/config` の `Host 10.0.0.3` に `IdentityFile` を設定する．
+
+スナップショットからの復元:
 
 ```bash
 export RESTIC_PASSWORD="<バックアップパスワード>"
@@ -45,7 +60,7 @@ restic snapshots
 restic restore latest --target /tmp/restore
 ```
 
-復元したデータを所定のディレクトリへ配置し，所有権を `minecraft:minecraft` へ戻す．
+復元したデータを所定のディレクトリへ配置し，所有権を `minecraft:minecraft` へ戻してサービスを再起動する．
 
 ```bash
 sudo mkdir -p /srv/minecraft
@@ -63,7 +78,7 @@ sudo systemctl restart minecraft-discord-bridge.service
 
 ## ZFS プールの保守 (`tank-1tb`)
 
-`shosoin-tan` のローカルストレージは 1 TB HDD × 2 台の ZFS Mirror である．自動スクラブタイマーは未設定のため，定期スクラブは手動で実行する．スクラブは全ブロックのチェックサム検証を行い，磁気劣化によるサイレントデータ破損を検知・自己修復する．
+`shosoin-tan` のローカルストレージは 1 TB HDD × 2 台の ZFS Mirror である．自動スクラブタイマーは未設定のため，全ブロックのチェックサム検証と自己修復を行うスクラブを手動実行する．
 
 ```bash
 # スクラブの開始
@@ -76,10 +91,12 @@ zpool status tank-1tb
 sudo zpool scrub -s tank-1tb
 ```
 
-`zpool status` の読み方:
+`zpool status` の確認項目:
 
-- `repaired`: ミラーのもう一方の正常ブロックで自動修復されたデータ量．
-- `CKSUM`: チェックサム不整合の検知回数．非ゼロの場合はドライブの物理劣化を疑う．
+| 項目 | 意味 |
+| :--- | :--- |
+| `repaired` | ミラーのもう一方の正常ブロックで自動修復されたデータ量 |
+| `CKSUM` | チェックサム不整合の検知回数 (非ゼロの場合はドライブの物理劣化を疑う) |
 
 ### プール状態の診断
 
@@ -87,7 +104,7 @@ sudo zpool scrub -s tank-1tb
 zpool status -x
 ```
 
-`all pools are healthy` と出力されれば全プールが正常である．異常時は影響を受けたプール名と障害内容が表示される．
+`all pools are healthy` なら全プールが正常である．異常時は影響を受けたプール名と障害内容が表示される．
 
 | ステータス | 意味と初動対応 |
 | :--- | :--- |
@@ -104,7 +121,13 @@ ZFS のエラーカウンタが上昇する前に，`smartctl` で物理セク�
 sudo smartctl -a /dev/disk/by-id/<DISK_ID>
 ```
 
-`Reallocated_Sector_Ct` (代替処理済みセクタ数)，`Current_Pending_Sector` (代替保留中セクタ数)，`Offline_Uncorrectable` (回復不能セクタ数) がいずれもゼロより大きくなっている場合は，ディスクの寿命が近づいている．
+次のいずれかがゼロより大きい場合は，ディスクの寿命が近づいている．
+
+| SMART 属性 | 意味 |
+| :--- | :--- |
+| `Reallocated_Sector_Ct` | 代替処理済みセクタ数 |
+| `Current_Pending_Sector` | 代替保留中セクタ数 |
+| `Offline_Uncorrectable` | 回復不能セクタ数 |
 
 ## ディスク交換・リシルバリング
 
@@ -117,12 +140,15 @@ sudo smartctl -a /dev/disk/by-id/<DISK_ID>
    lsblk -o NAME,SIZE,SERIAL,MODEL,PATH
    ls /dev/disk/by-id/
    ```
-4. プールへリプレースを指示する．旧ディスクが完全故障で切断済みの場合は，`zpool status` に表示される GUID を旧ディスク識別子に指定する:
+4. プールへリプレースを指示する (旧ディスクが完全故障で切断済みの場合は，`zpool status` に表示される GUID を指定):
    ```bash
    sudo zpool replace tank-1tb <旧ディスク識別子> /dev/disk/by-id/<新ディスクID>
    ```
 
-リプレース指示の発行後，生存ディスクから新ディスクへのリシルバリングが自動開始される．`zpool status tank-1tb` で進捗を監視し，`resilvered <SIZE> in ... with 0 errors` まで完了を待つこと．リシルバリング中は電源切断や高負荷 I/O を避ける．
+リプレース指示後，生存ディスクから新ディスクへのリシルバリングが自動開始される．
+
+- `zpool status tank-1tb` で進捗を監視し，`resilvered <SIZE> in ... with 0 errors` まで完了を待つ．
+- リシルバリング中は電源切断や高負荷 I/O を避ける．
 
 ```bash
 # 完了後，過去のエラーカウンタをリセットして最終確認
@@ -132,7 +158,7 @@ zpool status -x
 
 ## ドライブ取り外し前の `zpool export`
 
-物理ドライブを筐体から取り外す場合や他ホストへ移す場合は，電源を切る前に `sudo zpool export tank-1tb` でプールを書き出す．全ホスト共通設定 (`boot.zfs.forceImportRoot = false`) は誤インポートを防ぐため，export 済みでないプールは他ホストでの `zpool import` に失敗する．
+物理ドライブを筐体から取り外す場合や他ホストへ移す場合は，電源を切る前に `sudo zpool export tank-1tb` でプールを書き出す．全ホスト共通設定 (`boot.zfs.forceImportRoot = false`) により，export 済みでないプールは他ホストでの `zpool import` に失敗する．
 
 ## 関連ドキュメント
 

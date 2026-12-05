@@ -2,18 +2,22 @@
 
 症状から復旧コマンドへたどるための参照．シークレットと緊急アクセスの長い手順は [シークレット管理](operations/secrets.md) と [緊急アクセス](operations/emergency-access.md) に置き，ここには初動の切り分けとコマンドのみを記載する．
 
-| 症状 | 初動対応 |
-| :--- | :--- |
-| 適用直後の不具合，カーネルパニック | `switch --rollback`，ブートメニューから健全世代を選択 |
-| emergency mode | `init=/bin/sh` から前世代の boot 設定を適用 |
-| ブートローダー破損，実機全損 | Live USB レスキュー + `nixos-enter`，全損時は Bitwarden Master 鍵と Git リポジトリから再構築 |
-| Nebula 不通，物理 LAN からの SSH 拒否 | 帯域外アクセス (`ssh <hostname>-cf`)，`nebula@nebula0` 再起動，物理コンソールで `iptables -I` を一時開放 |
-| 同一 LAN からの FQDN 不通 | `my.networking.local-network` による LAN IP 直接解決 |
-| SBC の証明書期限切れエラー | `chronyc makestep` 後に Nebula を再起動 |
-| agenix 復号失敗 | ホスト公開鍵の突合と `just secret rekey` |
-| private flake input のフェッチ失敗 | `/root/.ssh` へデプロイキーを一時配備 |
-| oo7-daemon 解錠失敗 | クレデンシャルの復号確認と再作成 |
-| ビルド中の強制終了 (`exit code 137`)，lock 不整合，`pkexec` 認証失敗 | リモートビルド，ステージングと input 限定更新，事前ビルドと `sudo` 切り替え |
+| 症状 | 初動対応 | 該当節 |
+| :--- | :--- | :--- |
+| 適用直後の不具合，カーネルパニック | `switch --rollback`，ブートメニューから健全世代を選択 | [1.1](#11-適用直後のサービス不具合カーネルパニック) |
+| emergency mode | `init=/bin/sh` から前世代の boot 設定を適用 | [1.2](#12-emergency-mode-と-initbinsh-緊急シェル) |
+| ブートローダー破損 | Live USB レスキュー + `nixos-enter` | [1.3](#13-live-usb-レスキューと-nixos-enter) |
+| 実機全損，ストレージ物理故障 | Bitwarden Master 鍵と Git リポジトリから再構築 | [1.4](#14-実機全損ストレージ全損時の再構築) |
+| Nebula 不通 | 帯域外アクセス (`ssh <hostname>-cf`)，`nebula@nebula0` 再起動 | [2.1](#21-nebula-メッシュ不通) |
+| 物理 LAN からの SSH 拒否 | 物理コンソールで `iptables -I` を一時開放 | [2.2](#22-物理-lan-からの-ssh-接続拒否) |
+| 同一 LAN からの FQDN 不通 | `my.networking.local-network` による LAN IP 直接解決 | [2.3](#23-同一-lan-からの-fqdn-不通-nat-loopback) |
+| SBC の証明書期限切れエラー | `chronyc makestep` 後に Nebula を再起動 | [2.4](#24-rtc-なし-sbc-の時刻ズレによる-nebula-起動失敗) |
+| agenix 復号失敗 | ホスト公開鍵の突合と `just secret rekey` | [3.1](#31-agenix-復号失敗) |
+| private flake input のフェッチ失敗 | `/root/.ssh` へデプロイキーを一時配備 | [3.2](#32-nix-config-private-リポジトリ取得エラー) |
+| oo7-daemon 解錠失敗 | クレデンシャルの復号確認と再作成 | [3.3](#33-oo7-daemon-secret-service-の解錠失敗) |
+| ビルド中の強制終了 (`exit code 137`) | 作業機からのリモートビルド，一時 swapfile | [4.1](#41-評価ビルド時のメモリ不足-oom) |
+| flake lock 不整合 | ステージングと input 限定更新 | [4.2](#42-flake-lock-不整合) |
+| `pkexec` 認証失敗 | 事前ビルド + `sudo` または `--target-host` へ切り替え | [4.3](#43-pkexec-の特権適用失敗) |
 
 ---
 
@@ -28,7 +32,7 @@ sudo /nix/var/nix/profiles/system-42-link/bin/switch-to-configuration switch
 ```
 
 - GRUB (`BrokenPC`, `x1c7`, `kagutsuchi-sama`, `shosoin-tan`, `sando-kun`): 起動時に `Shift` または `Esc` を連打し，「NixOS - All configurations」から直前の正常世代を選ぶ．
-- extlinux (`torii-chan`): U-Boot のカウントダウン中にキー入力して世代選択画面を出す．`/boot` は常に SD カードの `NIXOS_SD` にあるため，HDD 側の不具合時でも起動できる ([ハードウェアの制約](hardware/quirks.md))．
+- extlinux (`torii-chan`): U-Boot のカウントダウン中にキー入力して世代選択画面を出す．`/boot` は常に SD カードの `NIXOS_SD` にあるため，HDD 側の不具合時でも起動できる ([torii-chan の制約](hardware/torii-chan.md))．
 
 旧世代での起動だけでは次回の `nixos-rebuild switch` で不具合設定が再適用されるため，原因コミットを `git revert` するか修正して健全な新世代を作る．
 
@@ -86,7 +90,7 @@ zpool export tank-1tb
 reboot
 ```
 
-`boot.zfs.forceImportRoot = false` が有効なため，`zpool export` を怠ると次回起動時にプールをインポートできず emergency mode に陥る ([ハードウェアの制約](hardware/quirks.md))．
+`boot.zfs.forceImportRoot = false` が有効なため，`zpool export` を怠ると次回起動時にプールをインポートできず emergency mode に陥る ([サーバー機の制約](hardware/servers.md))．
 
 ### 1.4 実機全損・ストレージ全損時の再構築
 
@@ -146,7 +150,7 @@ getent hosts torii-chan.t3u.uk
 
 ### 2.4 RTC なし SBC の時刻ズレによる Nebula 起動失敗
 
-`torii-chan` はハードウェア RTC を持たず，異常終了後の再起動でシステムクロックが過去へ巻き戻る．chrony の同期前に `nebula@nebula0.service` が起動すると `nebula certificate for this host is expired` が出る ([ハードウェアの制約](hardware/quirks.md))．
+`torii-chan` はハードウェア RTC を持たず，異常終了後の再起動でシステムクロックが過去へ巻き戻る．chrony の同期前に `nebula@nebula0.service` が起動すると `nebula certificate for this host is expired` が出る ([torii-chan の制約](hardware/torii-chan.md))．
 
 ```bash
 timedatectl
@@ -201,7 +205,7 @@ gnome-keyring からの移行環境で旧 `~/.local/share/keyrings/login.keyring
 
 ### 4.1 評価・ビルド時のメモリ不足 (OOM)
 
-`torii-chan` (物理 RAM 1 GB) 等でローカルビルドが OOM Killer に終了される (`exit code 137`) 場合は，作業機でビルドして適用のみ行うリモートビルド，並列数制限 (`--max-jobs 1 --cores 1`)，または一時 swapfile を使用する．具体的な実行コマンドは [定期保守と日常運用](operations/routine.md) を参照する (SBC 制約の背景は [ハードウェアの制約](hardware/quirks.md))．
+`torii-chan` (物理 RAM 1 GB) 等でローカルビルドが OOM Killer に終了される (`exit code 137`) 場合は，作業機でビルドして適用のみ行うリモートビルド，並列数制限 (`--max-jobs 1 --cores 1`)，または一時 swapfile を使用する．具体的な実行コマンドは [定期保守と日常運用](operations/routine.md) を参照する (SBC 制約の背景は [torii-chan の制約](hardware/torii-chan.md))．
 
 ### 4.2 flake lock 不整合
 
@@ -238,4 +242,5 @@ nixos-rebuild switch --flake .#<hostname> \
 - [新規ホスト追加](operations/adding-a-host.md): ディスク準備からインストールまでの標準手順
 - [GCP フェイルオーバー](operations/gcp-failover.md): Lighthouse 停止時の GCP 切替運用
 - [バックアップと ZFS 保守](operations/backup-and-zfs.md): Restic バックアップ運用とプール保守
-- [ハードウェア固有の制約と回避策](hardware/quirks.md): ホスト・周辺機器の制約と回避策の背景
+- [torii-chan の制約](hardware/torii-chan.md): Orange Pi Zero3 の USB HDD・サンドボックス・RTC 制約
+- [サーバー機の制約](hardware/servers.md): shosoin-tan / sando-kun の MBR ブートと ZFS 制約

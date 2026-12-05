@@ -1,10 +1,10 @@
 # 日常運用
 
-依存更新の確認，ディスク容量管理 (ガベージコレクション)，カーネル更新，低スペックホストでのビルド時 OOM 回避，および Minecraft 関連の運用 CLI をまとめる．設定の適用手順そのものは [dev-workflow スキル](../../.agents/skills/dev-workflow/SKILL.md) に従う．
+依存更新，GC，カーネル更新，低メモリホストでのビルド回避，および Minecraft 運用 CLI の日常手順をまとめる (設定適用は [dev-workflow スキル](../../.agents/skills/dev-workflow/SKILL.md) に従う)．
 
 ## 依存更新
 
-日次の自動更新は GitHub Actions のスケジュールワークフロー ([.github/workflows/auto-update.yml](../../.github/workflows/auto-update.yml)) が実行する．実行結果の確認:
+日次の自動更新は GitHub Actions ([.github/workflows/auto-update.yml](../../.github/workflows/auto-update.yml)) が実行する．
 
 ```bash
 gh run list --workflow=auto-update.yml --limit 3
@@ -19,7 +19,7 @@ just update flake nixpkgs  # 特定 input のみ更新
 nix flake check            # 検証
 ```
 
-Flake は Git index に登録済みのファイルのみを評価するため，新規作成した `.nix` ファイルは `git add` してから評価する．
+Flake は Git index に登録済みのファイルのみ評価するため，新規作成した `.nix` ファイルは `git add` してから評価する．
 
 ## ガベージコレクション
 
@@ -54,7 +54,8 @@ nix build .#nixosConfigurations.<hostname>.config.system.build.toplevel --no-lin
 nixos-rebuild dry-build --flake .#<hostname>
 ```
 
-`dry-build` の出力でカーネル更新の有無を確認する (`just build` / `just diff` は同等の `nh` ラッパー)．適用と再起動は dev-workflow に従い，起動に失敗した場合はブートローダ (GRUB または extlinux) の世代選択画面で直前の正常世代を選択する．
+- `dry-build` の出力でカーネル更新の有無を確認する (`just build` / `just diff` は同等の `nh` ラッパー)．
+- 適用と再起動は dev-workflow に従い，起動に失敗した場合はブートローダ (GRUB または extlinux) の世代選択画面で直前の正常世代を選択する．
 
 ## 低メモリホストでのビルド (OOM 回避)
 
@@ -70,7 +71,8 @@ nixos-rebuild switch --flake .#torii-chan-hdd \
   --option sandbox false --option filter-syscalls false
 ```
 
-Orange Pi Zero 3 (Allwinner H618) のカーネルは `user_namespaces` と `seccomp BPF` に未対応のため，SBC へのデプロイでは `--option sandbox false --option filter-syscalls false` の付与が必須である．ローカルビルドに切り替える場合は `--max-jobs 1 --cores 1` で並列度を絞る．
+- Orange Pi Zero 3 (Allwinner H618) のカーネルは `user_namespaces` と `seccomp BPF` に未対応のため，SBC へのデプロイでは `--option sandbox false --option filter-syscalls false` の付与が必須である．
+- ローカルビルドに切り替える場合は `--max-jobs 1 --cores 1` で並列度を絞る．
 
 SBC プロファイル [nixos/profiles/sbc/default.nix](../../nixos/profiles/sbc/default.nix) は 4 GB の swapfile を定義する．swap が無効な状況では一時 swapfile を作成する．
 
@@ -83,17 +85,37 @@ sudo swapon /swapfile
 
 ## Minecraft・Discord Bridge 運用 CLI
 
-`shosoin-tan` 上の Discord Bridge デーモン ([nixos/services/discord-bridge/default.nix](../../nixos/services/discord-bridge/default.nix)) は UNIX ドメインソケット `/run/minecraft-discord-bridge/bridge.sock` で運用クエリを受付ける．1 行につき 1 件の v1 JSON リクエスト (`{"v":1,"op":...}`) を送り，応答は `data`, `result`, `error` のいずれかのキーを持つ 1 行の JSON で返る．接続は Bridge プロセスの UID と root に限定される (SO_PEERCRED)．
+`shosoin-tan` 上の Discord Bridge デーモン ([nixos/services/discord-bridge/default.nix](../../nixos/services/discord-bridge/default.nix)) は，UNIX ドメインソケット経由で運用クエリを受け付ける．
+
+| 項目 | 仕様 |
+| :--- | :--- |
+| ソケットパス | `/run/minecraft-discord-bridge/bridge.sock` |
+| アクセス権限 | Bridge プロセスの UID と `root` のみ (`SO_PEERCRED`) |
+| リクエスト形式 | 1 行 1 件の v1 JSON (`{"v":1,"op":...}`) |
+| レスポンス形式 | `data`, `result`, `error` のいずれかを含む 1 行 JSON |
+| 招待トークン既定値 | 1 回限り (`max_uses: 0` で無制限，`ttl_days: 0` で無期限) |
+
+実行例:
 
 ```bash
+# デーモン状態の確認
 echo '{"v":1,"op":"status"}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
 
+# 2 週間有効な 1 回限りの招待トークン発行
 echo '{"v":1,"op":"invite.create","server":"nitac23s","name":"AdminTeam","ttl_days":14}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
 
+# Bedrock (Xbox) プレイヤーのホワイトリスト追加
 echo '{"v":1,"op":"whitelist.add","server":"nitac23s","username":"Gamertag","bedrock":true}' | sudo nc -U -N /run/minecraft-discord-bridge/bridge.sock
 ```
 
-順にデーモン状態の確認，2 週間有効な 1 回限りの招待トークン発行，Bedrock (Xbox) プレイヤーのホワイトリスト追加である．利用可能な op は `status`, `invite.create`, `invite.list`, `invite.revoke`, `links.list`, `links.unlink`, `links.set_join`, `whitelist.list`, `whitelist.add`, `whitelist.remove` で，トークンは既定で 1 回限り (`max_uses` 0 = 無制限，`ttl_days` 0 = 無期限) である．
+利用可能な `op` 一覧:
+
+| カテゴリ | `op` |
+| :--- | :--- |
+| 状態確認 | `status` |
+| 招待トークン | `invite.create`, `invite.list`, `invite.revoke` |
+| アカウント連携 | `links.list`, `links.unlink`, `links.set_join` |
+| ホワイトリスト | `whitelist.list`, `whitelist.add`, `whitelist.remove` |
 
 Minecraft サーバー間のローカルシークレット (`forwarding.secret`, `nitac23s-rcon.secret`) のローテーション手順は [シークレット・鍵管理](secrets.md) を参照する．
 

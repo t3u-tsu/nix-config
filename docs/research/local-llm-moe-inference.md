@@ -1,6 +1,6 @@
 # ローカル LLM MoE 推論と BrokenPC 実機ベンチマーク
 
-`BrokenPC` (VRAM 4 GiB / RAM 14 GiB) における `llama.cpp` MoE 推論の検証と実機ベンチマークの記録．GPU の分離設計の背景は [docs/hardware/quirks.md](../hardware/quirks.md) を参照する．
+`BrokenPC` (VRAM 4 GiB / RAM 14 GiB) における `llama.cpp` MoE 推論の検証と実機ベンチマークの記録．GPU の分離設計の背景は [docs/hardware/brokenpc.md](../hardware/brokenpc.md) を参照する．
 
 | 項目 | 要件・確認事項 |
 | :--- | :--- |
@@ -68,4 +68,4 @@
 ## 関連ドキュメント
 
 - [目次](../README.md): 全ドキュメントの索引
-- [ハードウェア固有の制約と回避策](../hardware/quirks.md): BrokenPC の dGPU 障害と CUDA 推論専用運用の背景
+- [BrokenPC ハードウェア制約](../hardware/brokenpc.md): BrokenPC の dGPU 障害と CUDA 推論専用運用の背景

@@ -45,7 +45,7 @@ _:
 
     # Restart throttled.service after editing these: Nix store paths never
     # change mtimes, so Autoreload never triggers. Full rationale lives in
-    # docs/hardware/quirks.md.
+    # docs/hardware/x1c7.md.
     throttled.extraConfig = ''
       [GENERAL]
       Enabled: True

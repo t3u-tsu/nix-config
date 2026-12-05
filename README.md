@@ -30,17 +30,18 @@ Declarative NixOS configuration managing desktops, servers, and network gateways
 ## Directory Structure
 
 - [flake.nix](flake.nix): flake-parts entrypoint
-- [flake/](flake/): flake-parts modules (`hosts`, `overlays`, `packages`, `dev`)
-- [pkgs/](pkgs/): Custom Nix packages in `pkgs/by-name/`
-- [lib/](lib/): `mkSystem` builder, shared color palette (`palette.nix`), agenix master identity (`agenix.nix`), and the Nebula fleet registry (`nebula-fleet.nix`)
+- [flake/](flake/): flake-parts modules
+- [pkgs/](pkgs/): Custom Nix packages
+- [lib/](lib/): Shared Nix library and fleet metadata
 - [nixos/](nixos/): Shared system-level NixOS modules
 - [home/](home/): Home Manager user-level configurations
 - [hosts/](hosts/): Host definitions and hardware configurations
 - [secrets/](secrets/): Encrypted secrets managed via agenix-rekey
 - [scripts/](scripts/): Fleet management and maintenance scripts
-- [just/](just/): Modular `just` recipe files (`system`, `secret`, `update`, `qa`, `docs`, `nebula`, `hardware`)
+- [just/](just/): Modular `just` recipes
 - [terraform/](terraform/): Cloud failover infrastructure definitions (OpenTofu)
-- [docs/](docs/): Architecture designs, operational runbooks, hardware guides, and troubleshooting procedures
+- [workers/](workers/): Cloudflare Worker for failover and DDNS
+- [docs/](docs/): Design notes, operational runbooks, hardware notes, and troubleshooting
 
 See [docs/architecture/design-notes.md](docs/architecture/design-notes.md) for architectural design notes and module conventions.
 
