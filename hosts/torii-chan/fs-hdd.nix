@@ -34,8 +34,6 @@
       "usb-storage.quirks=152d:0583:u"
       "fsck.repair=yes"
     ];
-
-    initrd.systemd.enable = true;
   };
 
   # WD Scorpio Blue drives rack up Load_Cycle_Count head load/unload cycles on

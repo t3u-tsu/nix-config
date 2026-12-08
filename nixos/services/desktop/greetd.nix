@@ -116,14 +116,8 @@ in
       };
     };
 
-    security.pam.services = {
-      greetd = {
-        rules.auth.fprintd.order = config.security.pam.services.greetd.rules.auth.unix.order + 10;
-      };
-
-      # Noctalia lock screen hardcodes the "login" PAM service and drives fprintd
-      # directly over D-Bus, so strip pam_fprintd here to prevent duplicate prompts.
-      login.fprintAuth = false;
-    };
+    # Noctalia lock screen hardcodes the "login" PAM service and drives fprintd
+    # directly over D-Bus, so strip pam_fprintd here to prevent duplicate prompts.
+    security.pam.services.login.fprintAuth = false;
   };
 }
