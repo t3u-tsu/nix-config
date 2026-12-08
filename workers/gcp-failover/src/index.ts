@@ -1,31 +1,39 @@
-import { prodDomains, updateDnsRecords } from "./clients/cloudflare.js";
-import { getGcpAccessToken, getGceInstance } from "./clients/gcp.js";
-import { loadConfig, PING_MIN_INTERVAL_MS } from "./config.js";
-import { COLOR_AMBER, COLOR_RED, notifyDiscord } from "./discord/embeds.js";
-import { handleDiscord, handleDiscordSync } from "./discord/index.js";
-import { evaluateFailover } from "./failover.js";
-import { isAuthorized, jsonResponse } from "./lib/auth.js";
-import { formatDuration, isIpv4 } from "./lib/format.js";
-import { getFailoverStub, parseOptionalPingMetrics } from "./state.js";
+import { prodDomains, updateDnsRecords } from "./clients/cloudflare.ts";
+import { getGcpAccessToken, getGceInstance } from "./clients/gcp.ts";
+import { loadConfig, PING_MIN_INTERVAL_MS } from "./config.ts";
+import { COLOR_AMBER, COLOR_RED, notifyDiscord } from "./discord/embeds.ts";
+import { handleDiscord, handleDiscordSync } from "./discord/index.ts";
+import { evaluateFailover } from "./failover.ts";
+import { isAuthorized, jsonResponse } from "./lib/auth.ts";
+import { formatDuration, isIpv4 } from "./lib/format.ts";
+import { getFailoverStub, parseOptionalPingMetrics } from "./state.ts";
+import type {
+  FailoverMode,
+  FailoverPatch,
+  FailoverSnapshot,
+  HostMetrics,
+  WorkerEnv,
+} from "./types.ts";
+import { isRecord } from "./types.ts";
 
-export { FailoverState } from "./state.js";
+export { FailoverState } from "./state.ts";
 
 const DNS_ERROR_NOTIFY_COOLDOWN_MS = 1800_000;
 
-function normalizePathname(pathname) {
+function normalizePathname(pathname: string): string {
   if (pathname === "/torii-chan") return "/";
   if (pathname.startsWith("/torii-chan/")) return pathname.slice("/torii-chan".length);
   return pathname;
 }
 
-async function handleHealth(env) {
+async function handleHealth(env: WorkerEnv): Promise<Response> {
   const state = await getFailoverStub(env).getState();
   const pingAgeSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
   const { failoverAfterSec } = loadConfig(env);
   const healthy =
     state.transition === null &&
     state.mode === "NORMAL" &&
-    state.lastPingMs !== null &&
+    pingAgeSec !== null &&
     pingAgeSec < failoverAfterSec;
 
   const status =
@@ -66,7 +74,7 @@ async function handleHealth(env) {
   });
 }
 
-async function handlePing(request, env, ctx) {
+async function handlePing(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
   const stub = getFailoverStub(env);
   const now = Date.now();
   const current = await stub.getState();
@@ -77,9 +85,9 @@ async function handlePing(request, env, ctx) {
   const metrics = await parseOptionalPingMetrics(request, now);
   const { state, needSbcSync, needProdSync } = await stub.recordPing({ now, connectingIp, metrics });
 
-  let dnsSynced = [];
-  let dnsSyncError = null;
-  if (needSbcSync || needProdSync) {
+  let dnsSynced: string[] = [];
+  let dnsSyncError: string | null = null;
+  if (connectingIp !== null && (needSbcSync || needProdSync)) {
     const domainsToSync = [
       ...(needSbcSync && env.SBC_DNS_HOST ? [env.SBC_DNS_HOST] : []),
       ...(needProdSync ? prodDomains(env) : []),
@@ -96,7 +104,7 @@ async function handlePing(request, env, ctx) {
           await stub.patchState({ sbcSyncedIp: connectingIp });
         }
       } else {
-        const syncPatch = { lastDnsErrorNotifyMs: null };
+        const syncPatch: FailoverPatch = { lastDnsErrorNotifyMs: null };
         if (needSbcSync) syncPatch.sbcSyncedIp = connectingIp;
         if (needProdSync) syncPatch.prodSyncedIp = connectingIp;
         await stub.patchState(syncPatch);
@@ -118,7 +126,7 @@ async function handlePing(request, env, ctx) {
             description: dnsSyncError,
             color: COLOR_AMBER,
             fields: [
-              { name: "Target IP", value: connectingIp ?? "unknown", inline: true },
+              { name: "Target IP", value: connectingIp, inline: true },
               { name: "Domains", value: domainsToSync.join(", ") || "none", inline: false },
             ],
           }),
@@ -138,7 +146,7 @@ async function handlePing(request, env, ctx) {
   });
 }
 
-async function handleMetrics(request, env) {
+async function handleMetrics(request: Request, env: WorkerEnv): Promise<Response> {
   const metrics = await parseOptionalPingMetrics(request, Date.now());
   if (metrics !== null) {
     await getFailoverStub(env).recordGcpMetrics({ ...metrics, host: "gcp" });
@@ -146,7 +154,7 @@ async function handleMetrics(request, env) {
   return jsonResponse({ ok: true });
 }
 
-async function handleStatus(env) {
+async function handleStatus(env: WorkerEnv): Promise<Response> {
   const state = await getFailoverStub(env).getState();
   const token = await getGcpAccessToken(env);
   const gce = await getGceInstance(env, token);
@@ -172,39 +180,86 @@ async function handleStatus(env) {
   });
 }
 
-async function handleMode(request, env) {
-  let body;
+interface ModeRequestBody {
+  mode?: FailoverMode;
+  autoFailover?: boolean;
+  paused?: boolean;
+  autoResumeSec?: number | null;
+  gceIp?: string | null;
+}
+
+type ModeBodyParse =
+  | { ok: true; body: ModeRequestBody }
+  | { ok: false; error: "invalid_body" | "invalid_mode" | "invalid_auto_failover" | "invalid_paused" | "invalid_auto_resume_sec" | "invalid_gce_ip" };
+
+function parseModeRequestBody(raw: unknown): ModeBodyParse {
+  if (!isRecord(raw)) return { ok: false, error: "invalid_body" };
+  if (raw["mode"] !== undefined && raw["mode"] !== "NORMAL" && raw["mode"] !== "FAILOVER") {
+    return { ok: false, error: "invalid_mode" };
+  }
+  if (raw["autoFailover"] !== undefined && typeof raw["autoFailover"] !== "boolean") {
+    return { ok: false, error: "invalid_auto_failover" };
+  }
+  if (raw["paused"] !== undefined && typeof raw["paused"] !== "boolean") {
+    return { ok: false, error: "invalid_paused" };
+  }
+  if (raw["autoResumeSec"] !== undefined && raw["autoResumeSec"] !== null) {
+    const sec = raw["autoResumeSec"];
+    if (
+      typeof sec !== "number" ||
+      !Number.isFinite(sec) ||
+      sec <= 0 ||
+      !Number.isSafeInteger(Date.now() + sec * 1000)
+    ) {
+      return { ok: false, error: "invalid_auto_resume_sec" };
+    }
+  }
+
+  let gceIp: string | null | undefined;
+  if (Object.hasOwn(raw, "gceIp")) {
+    if (raw["gceIp"] === null) {
+      gceIp = null;
+    } else if (isIpv4(raw["gceIp"])) {
+      gceIp = raw["gceIp"];
+    } else {
+      return { ok: false, error: "invalid_gce_ip" };
+    }
+  }
+
+  return {
+    ok: true,
+    body: {
+      mode: raw["mode"] === "NORMAL" || raw["mode"] === "FAILOVER" ? raw["mode"] : undefined,
+      autoFailover: typeof raw["autoFailover"] === "boolean" ? raw["autoFailover"] : undefined,
+      paused: typeof raw["paused"] === "boolean" ? raw["paused"] : undefined,
+      autoResumeSec:
+        raw["autoResumeSec"] === null
+          ? null
+          : typeof raw["autoResumeSec"] === "number"
+            ? raw["autoResumeSec"]
+            : undefined,
+      gceIp,
+    },
+  };
+}
+
+async function handleMode(request: Request, env: WorkerEnv): Promise<Response> {
+  let raw: unknown;
   try {
-    body = await request.json();
+    raw = await request.json();
   } catch {
     return jsonResponse({ error: "invalid_json" }, 400);
   }
-  if (body === null || typeof body !== "object" || Array.isArray(body)) {
-    return jsonResponse({ error: "invalid_body" }, 400);
+  const parsed = parseModeRequestBody(raw);
+  if (!parsed.ok) {
+    return jsonResponse({ error: parsed.error }, 400);
   }
-  if (body.mode !== undefined && body.mode !== "NORMAL" && body.mode !== "FAILOVER") {
-    return jsonResponse({ error: "invalid_mode" }, 400);
-  }
-  if (body.autoFailover !== undefined && typeof body.autoFailover !== "boolean") {
-    return jsonResponse({ error: "invalid_auto_failover" }, 400);
-  }
-  if (body.paused !== undefined && typeof body.paused !== "boolean") {
-    return jsonResponse({ error: "invalid_paused" }, 400);
-  }
-  if (body.autoResumeSec !== undefined && body.autoResumeSec !== null &&
-    (typeof body.autoResumeSec !== "number" || !Number.isFinite(body.autoResumeSec) || body.autoResumeSec <= 0)
-  ) {
-    return jsonResponse({ error: "invalid_auto_resume_sec" }, 400);
-  }
-  const hasGceIp = Object.hasOwn(body, "gceIp");
-  if (hasGceIp && body.gceIp !== null && !isIpv4(body.gceIp)) {
-    return jsonResponse({ error: "invalid_gce_ip" }, 400);
-  }
+  const body = parsed.body;
 
   const stub = getFailoverStub(env);
-  const state = await stub.getState();
+  const state: FailoverSnapshot = await stub.getState();
   const mode = body.mode ?? state.mode;
-  const requestedAutoFailover =
+  const requestedAutoFailover: boolean | undefined =
     body.autoFailover !== undefined
       ? body.autoFailover
       : body.paused !== undefined
@@ -221,7 +276,7 @@ async function handleMode(request, env) {
 
   const modeChanged = body.mode !== undefined && body.mode !== state.mode;
   const recoveredSinceMs = mode === "NORMAL" ? null : state.recoveredSinceMs;
-  const patch = {
+  const patch: FailoverPatch = {
     mode,
     transition: null,
     transitionLockUntilMs: null,
@@ -234,7 +289,7 @@ async function handleMode(request, env) {
     patch.gceIp = null;
     patch.gcpMetrics = null;
   }
-  if (body.mode === "FAILOVER" && hasGceIp) {
+  if (body.mode === "FAILOVER" && body.gceIp !== undefined) {
     patch.gceIp = body.gceIp;
   }
   const next = await stub.patchState(patch);
@@ -247,12 +302,12 @@ async function handleMode(request, env) {
   return jsonResponse({ ok: true, mode: next.mode, autoFailover: Boolean(next.autoFailover) });
 }
 
-async function handleTrigger(url, env) {
+async function handleTrigger(url: URL, env: WorkerEnv): Promise<Response> {
   const dryRun = url.searchParams.get("dry_run") === "1" || url.searchParams.get("dry_run") === "true";
   return jsonResponse(await evaluateFailover(env, { dryRun }));
 }
 
-export default {
+const worker: ExportedHandler<WorkerEnv> = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const route = `${request.method} ${normalizePathname(url.pathname)}`;
@@ -310,7 +365,7 @@ export default {
 
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(
-      evaluateFailover(env, { dryRun: false }).catch(async (err) => {
+      evaluateFailover(env, { dryRun: false }).catch(async (err: unknown) => {
         console.error("Scheduled failover evaluation failed:", err);
         const message = err instanceof Error ? err.message : String(err);
         await getFailoverStub(env).appendEvent("cron_error", message).catch(() => {});
@@ -323,3 +378,5 @@ export default {
     );
   },
 };
+
+export default worker;

@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["./.cloudflare/types/index.d.ts", "node"]
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"]
+}

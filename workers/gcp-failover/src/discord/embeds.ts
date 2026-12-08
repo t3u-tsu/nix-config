@@ -1,8 +1,9 @@
-import { getGcpAccessToken, getGceInstance } from "../clients/gcp.js";
-import { DISCORD_API_BASE, FETCH_TIMEOUT_MS, loadConfig } from "../config.js";
-import { evaluateFailover } from "../failover.js";
-import { formatDuration, formatLoad, formatRam, formatServices } from "../lib/format.js";
-import { getFailoverStub, sanitizeMetrics } from "../state.js";
+import { getGcpAccessToken, getGceInstance } from "../clients/gcp.ts";
+import { DISCORD_API_BASE, FETCH_TIMEOUT_MS, loadConfig } from "../config.ts";
+import { evaluateFailover } from "../failover.ts";
+import { formatDuration, formatLoad, formatRam, formatServices } from "../lib/format.ts";
+import { getFailoverStub, sanitizeMetrics } from "../state.ts";
+import type { DiscordEmbed, DiscordNotification, FailoverOutcome, HostMetrics, WorkerEnv } from "../types.ts";
 
 const AGENT_TIMEOUT_MS = 2500;
 
@@ -11,7 +12,7 @@ export const COLOR_BLUE = 0x3498db;
 export const COLOR_AMBER = 0xf39c12;
 export const COLOR_RED = 0xe74c3c;
 
-const GCE_STATUS_LABELS = {
+const GCE_STATUS_LABELS: Record<string, string> = {
   TERMINATED: "Stopped",
   RUNNING: "Running",
   PROVISIONING: "Starting",
@@ -19,7 +20,8 @@ const GCE_STATUS_LABELS = {
   STOPPING: "Stopping",
 };
 
-export async function notifyDiscord(env, { title, description, color = COLOR_BLUE, fields = [] }) {
+export async function notifyDiscord(env: WorkerEnv, notification: DiscordNotification): Promise<void> {
+  const { title, description, color = COLOR_BLUE, fields = [] } = notification;
   if (!env.DISCORD_BOT_TOKEN || !env.DISCORD_NOTIFY_CHANNEL_ID) return;
   try {
     const res = await fetch(`${DISCORD_API_BASE}/channels/${env.DISCORD_NOTIFY_CHANNEL_ID}/messages`, {
@@ -32,7 +34,7 @@ export async function notifyDiscord(env, { title, description, color = COLOR_BLU
         embeds: [
           {
             title,
-            description: description != null ? String(description).slice(0, 3800) : undefined,
+            description: description !== null ? description.slice(0, 3800) : undefined,
             color,
             fields,
             timestamp: new Date().toISOString(),
@@ -49,13 +51,13 @@ export async function notifyDiscord(env, { title, description, color = COLOR_BLU
   }
 }
 
-export async function buildStatusEmbed(env) {
+export async function buildStatusEmbed(env: WorkerEnv): Promise<DiscordEmbed> {
   const state = await getFailoverStub(env).getState();
   const ageSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
   const { failoverAfterSec, failbackStableSec } = loadConfig(env);
 
   let gcpStatus = "Unavailable";
-  let gcpIp = null;
+  let gcpIp: string | null = null;
   try {
     const token = await getGcpAccessToken(env);
     const gce = await getGceInstance(env, token);
@@ -74,10 +76,10 @@ export async function buildStatusEmbed(env) {
           ? "GCP"
           : "SBC";
   const autoText = state.autoFailover ? "Enabled" : "Disabled";
-  let sbcStatus;
+  let sbcStatus: string;
   if (state.lastPingMs === null) {
     sbcStatus = "Unknown";
-  } else if (ageSec >= failoverAfterSec) {
+  } else if (ageSec !== null && ageSec >= failoverAfterSec) {
     sbcStatus = "Offline";
   } else if (state.mode === "FAILOVER" && state.recoveredSinceMs !== null) {
     const stableSec = Math.max(0, Math.floor((Date.now() - state.recoveredSinceMs) / 1000));
@@ -102,10 +104,10 @@ export async function buildStatusEmbed(env) {
   };
 }
 
-export async function buildSysEmbed(env, requestedHost = null) {
+export async function buildSysEmbed(env: WorkerEnv, requestedHost: string | null): Promise<DiscordEmbed> {
   const state = await getFailoverStub(env).getState();
   const targetHost = requestedHost || (state.mode === "FAILOVER" ? "gcp" : "sbc");
-  let metrics = null;
+  let metrics: HostMetrics | null = null;
   let source = "Snapshot";
 
   if (targetHost === "sbc") {
@@ -167,9 +169,9 @@ export async function buildSysEmbed(env, requestedHost = null) {
   };
 }
 
-export async function buildFailoverEmbed(env, dryRun) {
-  const result = await evaluateFailover(env, { dryRun });
-  const reasonMap = {
+export async function buildFailoverEmbed(env: WorkerEnv, dryRun: boolean): Promise<DiscordEmbed> {
+  const result: FailoverOutcome = await evaluateFailover(env, { dryRun });
+  const reasonMap: Record<string, string> = {
     healthy: "Healthy",
     auto_failover_disabled: "Auto-failover disabled",
     no_ping_received: "No heartbeat received",
@@ -179,23 +181,25 @@ export async function buildFailoverEmbed(env, dryRun) {
     invalid_sbc_ipv4: "Invalid SBC IPv4",
   };
 
-  let summaryText;
+  let summaryText: string;
   if (result.action === "failover") {
-    summaryText = dryRun
+    summaryText = result.dryRun
       ? `Would fail over: SBC -> GCP · last ping ${formatDuration(result.pingAgeSec)} ago`
       : `Failed over: SBC -> GCP · \`${result.gceIp}\``;
   } else if (result.action === "failback") {
-    summaryText = dryRun
+    summaryText = result.dryRun
       ? `Would fail back: GCP -> SBC · stable for ${formatDuration(result.stableSec)}`
       : `Failed back: GCP -> SBC · \`${result.sbcIp}\``;
   } else if (result.action === "abort_failover") {
-    summaryText = dryRun
+    summaryText = result.dryRun
       ? `Would abort pending failover · last ping ${formatDuration(result.pingAgeSec)} ago`
       : "Aborted pending failover · stopped GCP";
   } else if (result.action === "failover_pending" || result.action === "failback_pending") {
     summaryText = `In progress · GCP \`${result.gceStatus}\``;
   } else {
-    const reasonText = reasonMap[result.reason] ?? String(result.reason ?? "None");
+    const mappedReason =
+      result.reason !== undefined && result.reason in reasonMap ? reasonMap[result.reason] : undefined;
+    const reasonText = mappedReason ?? String(result.reason ?? "None");
     const extra = result.pingAgeSec !== undefined ? ` · last ping ${formatDuration(result.pingAgeSec)} ago` : "";
     summaryText = `No action · ${reasonText}${extra}`;
   }
@@ -215,9 +219,9 @@ export async function buildFailoverEmbed(env, dryRun) {
   };
 }
 
-export async function buildLogEmbed(env) {
+export async function buildLogEmbed(env: WorkerEnv): Promise<DiscordEmbed> {
   const state = await getFailoverStub(env).getState();
-  const events = Array.isArray(state.events) ? state.events : [];
+  const events = state.events;
   if (events.length === 0) {
     return {
       title: "History",
@@ -226,7 +230,7 @@ export async function buildLogEmbed(env) {
     };
   }
 
-  const lines = [];
+  const lines: string[] = [];
   let totalLen = 0;
   for (const e of events) {
     const line = `<t:${e.ts}:d> <t:${e.ts}:T> \`${e.type}\` ${e.detail}`;
@@ -243,7 +247,7 @@ export async function buildLogEmbed(env) {
   };
 }
 
-export function buildHelpEmbed() {
+export function buildHelpEmbed(): DiscordEmbed {
   return {
     title: "Commands",
     description: [

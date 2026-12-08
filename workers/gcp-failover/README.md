@@ -2,7 +2,7 @@
 
 Zero-runtime-dependency Cloudflare Worker (`torii-chan-failover`) backed by a SQLite Durable Object (`FailoverState`). It monitors heartbeats and optional system metrics from the primary SBC gateway (`torii-chan`), acts as the single DDNS updater with automatic retry on failure, manages GCE failover/failback, exposes a public health endpoint for UptimeFlare, and provides a Discord Interactions slash-command bot and event notifier.
 
-Build and deploy tooling is managed with pnpm. `vite`, `@cloudflare/vite-plugin`, and the `cf` CLI are devDependencies ([package.json](package.json)); worker configuration lives in [cloudflare.config.ts](cloudflare.config.ts) (entrypoint, routes, cron trigger, env bindings) and [vite.config.ts](vite.config.ts) (`@cloudflare/vite-plugin`).
+Build and deploy tooling is managed with pnpm. `vite`, `@cloudflare/vite-plugin`, `cf` CLI, and `typescript` are devDependencies ([package.json](package.json)); worker configuration lives in [cloudflare.config.ts](cloudflare.config.ts) (entrypoint, routes, cron trigger, env bindings), [vite.config.ts](vite.config.ts) (`@cloudflare/vite-plugin`), and [tsconfig.json](tsconfig.json).
 
 ## Routing and Endpoints
 
@@ -23,9 +23,9 @@ A cron trigger (`* * * * *`) runs failover evaluation automatically when `autoFa
 
 ## Source Layout
 
-- `src/index.js`, `src/config.js`: Worker entrypoint (`fetch` router, `scheduled` cron) and threshold defaults.
-- `src/state.js`, `src/failover.js`: `FailoverState` Durable Object and failover/failback state machine.
-- `src/clients/`: GCE OAuth/instance control (`gcp.js`) and Cloudflare DNS updater (`cloudflare.js`).
+- `src/index.ts`, `src/config.ts`, `src/types.ts`: Worker entrypoint (`fetch` router, `scheduled` cron), threshold defaults, and shared domain/env types.
+- `src/state.ts`, `src/failover.ts`: `FailoverState` Durable Object and failover/failback state machine.
+- `src/clients/`: GCE OAuth/instance control (`gcp.ts`) and Cloudflare DNS updater (`cloudflare.ts`).
 - `src/discord/`, `src/lib/`: Discord Interactions bot/embeds and shared auth/formatting helpers.
 
 ## Discord Bot (`/torii`)
@@ -86,12 +86,14 @@ pnpm run deploy
 - `pnpm run deploy:dry-run` validates the upload without deploying.
 - `pnpm run build` builds the worker locally via the Vite pipeline.
 
-## Testing
+## Testing and Typechecking
 
-Run the unit tests with Node's built-in test runner:
+Run the strict TypeScript check and unit tests with Node's built-in test runner:
 
 ```sh
-pnpm test   # node --test test/failover.test.js
+pnpm run types      # regenerate .cloudflare/types/index.d.ts from cloudflare.config.ts
+pnpm run typecheck  # tsc --noEmit
+pnpm test           # node --test test/failover.test.ts
 ```
 
 ## References

@@ -4,7 +4,7 @@ export default defineConfig({
   worker: {
     name: "torii-chan-failover",
     compatibilityDate: "2026-01-01",
-    entrypoint: "src/index.js",
+    entrypoint: "src/index.ts",
     domains: ["099102.xyz"],
     triggers: [
       triggers.scheduled({
