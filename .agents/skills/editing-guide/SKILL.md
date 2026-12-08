@@ -31,6 +31,8 @@ description: パッケージ，モジュール，サービス，プロファイ�
 - `home/` (Home Manager) と `nixos/` の関心事を明確に分離する．`home/` はユーザー環境の GUI アプリ・ツールやユーザー設定，`nixos/` (特に `nixos/services/`) はシステムサービス・`/etc` 設定 (`networking.hosts` 等)・カーネル連携を定義する (双方にまたがる場合はランチャー本体を home，hosts ルールを nixos/services に置くなど役割を分担する)．
 - 新機能は既存の関連カテゴリ (例: ゲーム関連なら [nixos/services/desktop/gaming.nix](../../../nixos/services/desktop/gaming.nix) や [home/desktop/gaming.nix](../../../home/desktop/gaming.nix)) への統合を優先し，単独ファイルの新設は独立管理すべき大規模機能に限定する．
 - 新規スクリプト (`scripts/` や運用ツール等) は `ysh` スキルに従い原則として YSH (`.ysh`) で作成し，ネイティブ JSON やデータ構造を用いて `jq` や文字列操作ハックを排除する (インストーラ ISO やレスキュー環境等の最小構成向けのみ例外)．Nix 内のスクリプト生成には `pkgs.writeYshApplication` (`runtimeInputs` による PATH 注入対応) や `pkgs.writeYsh` / `pkgs.writeYshBin` を使用する (ビルド時に `ysh -n` で構文検証が行われる)．
+- XDG ベースディレクトリ (`XDG_*_HOME`) は [nixos/base/default.nix](../../../nixos/base/default.nix) の `xdg.directories` で全ホスト共通に定義しているため，個別モジュールで環境変数を重複定義しない．`.desktop` エントリの追加・上書きは `xdg.dataFile` へ手書きせず，Home Manager の `xdg.desktopEntries` を使用する (追加キーは廃止済みの `extraConfig` ではなく `settings` に記述する)．
+- NixOS / Home Manager 26.11 の規約に合わせ，`home.pointerCursor.enable = true` を明示し，`programs.fzf` のウィジェットコマンドは `fileWidget.command`・`changeDirWidget.command`・`historyWidget.command` のネスト形式で記述する．
 
 ## 新プロファイルを追加するとき
 
