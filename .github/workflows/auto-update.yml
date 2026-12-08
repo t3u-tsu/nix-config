@@ -45,8 +45,14 @@ jobs:
           SSHCONF
 
       - name: Run nvfetcher
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          nix run nixpkgs#nvfetcher
+          KEYFILE="$(mktemp "${RUNNER_TEMP:-/tmp}/nvfetcher-keyfile.XXXXXX.toml")"
+          trap 'rm -f "$KEYFILE"' EXIT
+          chmod 600 "$KEYFILE"
+          printf '[keys]\ngithub = "%s"\n' "$GITHUB_TOKEN" > "$KEYFILE"
+          nix run nixpkgs#nvfetcher -- -k "$KEYFILE"
 
       - name: Nix Flake Update
         run: nix flake update
