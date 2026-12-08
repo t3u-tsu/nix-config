@@ -82,6 +82,7 @@ in
 
     home = {
       pointerCursor = {
+        enable = true;
         package = pkgs.bibata-cursors;
         name = cfg.cursor.name;
         size = cfg.cursor.size;

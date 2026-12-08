@@ -2,7 +2,7 @@
 
 [![Nix Flake Check](https://github.com/t3u-tsu/nix-config/actions/workflows/nix-check.yml/badge.svg)](https://github.com/t3u-tsu/nix-config/actions/workflows/nix-check.yml)
 [![Scheduled Auto Update](https://github.com/t3u-tsu/nix-config/actions/workflows/auto-update.yml/badge.svg)](https://github.com/t3u-tsu/nix-config/actions/workflows/auto-update.yml)
-![NixOS](https://img.shields.io/badge/NixOS-26.05-blue.svg?logo=NixOS&logoColor=white)
+![NixOS](https://img.shields.io/badge/NixOS-26.11-blue.svg?logo=NixOS&logoColor=white)
 ![Nix Flakes](https://img.shields.io/badge/Nix%20Flakes-Enabled-blueviolet.svg?logo=NixOS&logoColor=white)
 [![License](https://img.shields.io/github/license/t3u-tsu/nix-config)](https://github.com/t3u-tsu/nix-config/blob/main/LICENSE)
 
@@ -14,7 +14,7 @@ Nix Flakes でデスクトップ，サーバー群，ネットワークゲート
 
 | 構成要素 | 採用技術 |
 | :--- | :--- |
-| OS | NixOS 26.05 |
+| OS | NixOS 26.11 |
 | WM / コンポジタ | niri (Wayland) |
 | デスクトップシェル / バー | Noctalia |
 | シェル | zsh + pure + Atuin |

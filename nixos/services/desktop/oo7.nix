@@ -7,11 +7,6 @@
 
 let
   cfg = config.my.services.desktop.oo7;
-  # oo7-server 0.6.0 does not resolve /org/freedesktop/secrets/aliases/* in Unlock/Lock,
-  # which causes go-keyring clients (such as gh) to treat the default collection as locked.
-  oo7Server = pkgs.oo7-server.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ [ ./patches/oo7-resolve-alias-paths.patch ];
-  });
 
   oo7InitCredential = pkgs.writeYshApplication {
     name = "oo7-init-credential";
@@ -51,9 +46,17 @@ in
         gnome-keyring.enable = lib.mkForce false;
         gcr-ssh-agent.enable = lib.mkForce false;
       };
-      dbus.packages = [ oo7Server ];
+      dbus.packages = [ pkgs.oo7-server ];
     };
-    systemd.packages = [ oo7Server ];
+    systemd.packages = [ pkgs.oo7-server ];
+
+    # oo7-server 0.7.1's user unit executes /run/wrappers/bin/oo7-daemon.
+    security.wrappers.oo7-daemon = {
+      owner = "root";
+      group = "root";
+      capabilities = "cap_ipc_lock=ep";
+      source = "${pkgs.oo7-server}/libexec/oo7-daemon";
+    };
 
     # The packaged user unit must not be overridden here: the unit relies on
     # ExecStart and ImportCredential=oo7.keyring-encryption-password.

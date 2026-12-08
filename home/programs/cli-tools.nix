@@ -33,8 +33,10 @@
       enable = true;
       enableZshIntegration = true;
       defaultCommand = "fd --type f --strip-cwd-prefix --hidden --exclude .git";
-      fileWidgetCommand = "fd --type f --strip-cwd-prefix --hidden --exclude .git";
-      changeDirWidgetCommand = "fd --type d --strip-cwd-prefix --hidden --exclude .git";
+      fileWidget.command = "fd --type f --strip-cwd-prefix --hidden --exclude .git";
+      changeDirWidget.command = "fd --type d --strip-cwd-prefix --hidden --exclude .git";
+      # Atuin owns Ctrl-R in zsh; disable fzf's duplicate history widget binding.
+      historyWidget.command = "";
       defaultOptions = [
         "--height 40%"
         "--layout=reverse"
