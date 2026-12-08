@@ -1,11 +1,22 @@
-import { getGcpAccessToken, getGceInstance, postGceAction, waitForGce } from "./clients/gcp.js";
-import { prodDomains, updateDnsRecords } from "./clients/cloudflare.js";
-import { loadConfig } from "./config.js";
-import { COLOR_GREEN, COLOR_RED, notifyDiscord } from "./discord/embeds.js";
-import { formatDuration, isIpv4 } from "./lib/format.js";
-import { getFailoverStub } from "./state.js";
+import { getGcpAccessToken, getGceInstance, postGceAction, waitForGce } from "./clients/gcp.ts";
+import { prodDomains, updateDnsRecords } from "./clients/cloudflare.ts";
+import { loadConfig } from "./config.ts";
+import { COLOR_GREEN, COLOR_RED, notifyDiscord } from "./discord/embeds.ts";
+import { formatDuration, isIpv4 } from "./lib/format.ts";
+import { getFailoverStub } from "./state.ts";
+import type {
+  FailoverOutcome,
+  FailoverSnapshot,
+  FailoverStateMachine,
+  WorkerEnv,
+} from "./types.ts";
 
-export async function performFailover(env, stub, pingAgeMs, { dryRun, failoverAfterMs }) {
+export async function performFailover(
+  env: WorkerEnv,
+  stub: FailoverStateMachine,
+  pingAgeMs: number,
+  { dryRun, failoverAfterMs }: { dryRun: boolean; failoverAfterMs: number },
+): Promise<FailoverOutcome> {
   const pingAgeSec = Math.floor(pingAgeMs / 1000);
   if (dryRun) {
     return { action: "failover", dryRun: true, pingAgeSec };
@@ -81,14 +92,20 @@ export async function performFailover(env, stub, pingAgeMs, { dryRun, failoverAf
   }
 }
 
-export async function performFailback(env, stub, state, now, { dryRun }) {
+export async function performFailback(
+  env: WorkerEnv,
+  stub: FailoverStateMachine,
+  state: FailoverSnapshot,
+  now: number,
+  { dryRun }: { dryRun: boolean },
+): Promise<FailoverOutcome> {
   if (!state.sbcIp) {
     return { action: "noop", reason: "missing_sbc_ip", mode: state.mode, dryRun };
   }
   if (!isIpv4(state.sbcIp)) {
     return { action: "noop", reason: "invalid_sbc_ipv4", mode: state.mode, dryRun };
   }
-  const stableSec = Math.floor((now - state.recoveredSinceMs) / 1000);
+  const stableSec = Math.floor((now - (state.recoveredSinceMs ?? 0)) / 1000);
   if (dryRun) {
     return { action: "failback", dryRun: true, sbcIp: state.sbcIp, stableSec };
   }
@@ -141,7 +158,10 @@ export async function performFailback(env, stub, state, now, { dryRun }) {
   }
 }
 
-export async function evaluateFailover(env, { dryRun }) {
+export async function evaluateFailover(
+  env: WorkerEnv,
+  { dryRun }: { dryRun: boolean },
+): Promise<FailoverOutcome> {
   const { failoverAfterSec, failbackStableSec } = loadConfig(env);
   const failoverAfterMs = failoverAfterSec * 1000;
   const failbackStableMs = failbackStableSec * 1000;

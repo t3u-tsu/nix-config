@@ -1,11 +1,11 @@
-export function jsonResponse(body, status = 200) {
+export function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { "Content-Type": "application/json" },
   });
 }
 
-export async function isAuthorized(request, expectedToken) {
+export async function isAuthorized(request: Request, expectedToken: string | undefined): Promise<boolean> {
   const header = request.headers.get("Authorization") ?? "";
   if (!expectedToken || !header.startsWith("Bearer ")) return false;
 
@@ -18,6 +18,6 @@ export async function isAuthorized(request, expectedToken) {
   const a = new Uint8Array(actualHash);
   const b = new Uint8Array(expectedHash);
   let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  for (let i = 0; i < a.length; i++) diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
   return diff === 0;
 }

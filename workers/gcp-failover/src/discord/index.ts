@@ -1,7 +1,9 @@
-import { jsonResponse } from "../lib/auth.js";
-import { DISCORD_API_BASE, FETCH_TIMEOUT_MS } from "../config.js";
-import { editDiscordOriginalResponse } from "./api.js";
-import { buildConfirmResponse, handleDiscordComponent, TORII_COMMAND_DEF } from "./commands.js";
+import { jsonResponse } from "../lib/auth.ts";
+import { DISCORD_API_BASE, FETCH_TIMEOUT_MS } from "../config.ts";
+import type { DiscordInteraction, WorkerEnv } from "../types.ts";
+import { isRecord } from "../types.ts";
+import { editDiscordOriginalResponse } from "./api.ts";
+import { buildConfirmResponse, handleDiscordComponent, TORII_COMMAND_DEF } from "./commands.ts";
 import {
   buildFailoverEmbed,
   buildHelpEmbed,
@@ -9,14 +11,14 @@ import {
   buildStatusEmbed,
   buildSysEmbed,
   COLOR_RED,
-} from "./embeds.js";
+} from "./embeds.ts";
 
 const MAX_DISCORD_BODY_BYTES = 65536;
 const DISCORD_SIGNATURE_MAX_SKEW_SEC = 300;
 const DISCORD_SNOWFLAKE_RE = /^\d{17,20}$/;
 
-function hexToBytes(hex) {
-  if (typeof hex !== "string" || hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) {
+function hexToBytes(hex: string): Uint8Array | null {
+  if (hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) {
     return null;
   }
   const bytes = new Uint8Array(hex.length / 2);
@@ -26,7 +28,7 @@ function hexToBytes(hex) {
   return bytes;
 }
 
-function isAllowedDiscordUser(env, userId) {
+function isAllowedDiscordUser(env: WorkerEnv, userId: string | null): boolean {
   if (!userId || !env.DISCORD_ALLOWED_USER_IDS) return false;
   const allowed = env.DISCORD_ALLOWED_USER_IDS.split(",")
     .map((id) => id.trim())
@@ -34,7 +36,24 @@ function isAllowedDiscordUser(env, userId) {
   return allowed.includes(userId);
 }
 
-export async function verifyDiscordSignature(request, rawBody, publicKeyHex) {
+function isDiscordPing(value: unknown): boolean {
+  return isRecord(value) && value["type"] === 1;
+}
+
+function isDiscordInteraction(value: unknown): value is DiscordInteraction {
+  return (
+    isRecord(value) &&
+    typeof value["type"] === "number" &&
+    typeof value["application_id"] === "string" &&
+    typeof value["token"] === "string"
+  );
+}
+
+export async function verifyDiscordSignature(
+  request: Request,
+  rawBody: string,
+  publicKeyHex: string | undefined,
+): Promise<boolean> {
   const signatureHex = request.headers.get("X-Signature-Ed25519");
   const timestamp = request.headers.get("X-Signature-Timestamp");
   if (!signatureHex || !timestamp || !publicKeyHex) return false;
@@ -57,32 +76,35 @@ export async function verifyDiscordSignature(request, rawBody, publicKeyHex) {
   }
 }
 
-export async function handleDiscordSync(request, env) {
+export async function handleDiscordSync(request: Request, env: WorkerEnv): Promise<Response> {
   if (!env.DISCORD_BOT_TOKEN) {
     return jsonResponse({ error: "discord_bot_token_not_configured" }, 500);
   }
 
-  let body;
+  let body: unknown;
   try {
     body = await request.json();
   } catch {
     return jsonResponse({ error: "invalid_json" }, 400);
   }
-  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+  if (!isRecord(body)) {
     return jsonResponse({ error: "invalid_body" }, 400);
   }
 
-  const { applicationId, guildId } = body;
-  if (typeof applicationId !== "string" || !DISCORD_SNOWFLAKE_RE.test(applicationId)) {
+  const rawApplicationId = body["applicationId"];
+  if (typeof rawApplicationId !== "string" || !DISCORD_SNOWFLAKE_RE.test(rawApplicationId)) {
     return jsonResponse({ error: "invalid_application_id" }, 400);
   }
-  if (guildId !== undefined && guildId !== null && guildId !== "") {
-    if (typeof guildId !== "string" || !DISCORD_SNOWFLAKE_RE.test(guildId)) {
+  const applicationId = rawApplicationId;
+  const rawGuildId = body["guildId"];
+  let scopedGuildId: string | null = null;
+  if (rawGuildId !== undefined && rawGuildId !== null && rawGuildId !== "") {
+    if (typeof rawGuildId !== "string" || !DISCORD_SNOWFLAKE_RE.test(rawGuildId)) {
       return jsonResponse({ error: "invalid_guild_id" }, 400);
     }
+    scopedGuildId = rawGuildId;
   }
 
-  const scopedGuildId = guildId || null;
   const url = `${DISCORD_API_BASE}/applications/${applicationId}${scopedGuildId ? `/guilds/${scopedGuildId}` : ""}/commands`;
   const res = await fetch(url, {
     method: "POST",
@@ -93,23 +115,25 @@ export async function handleDiscordSync(request, env) {
     body: JSON.stringify(TORII_COMMAND_DEF),
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
-  const data = await res.json().catch(() => ({}));
+  const data: unknown = await res.json().catch(() => ({}));
   if (!res.ok) {
-    return jsonResponse(
-      { error: "discord_api_error", status: res.status, message: data.message ?? "unknown" },
-      502,
-    );
+    const message = isRecord(data) && typeof data["message"] === "string" ? data["message"] : "unknown";
+    return jsonResponse({ error: "discord_api_error", status: res.status, message }, 502);
   }
 
   return jsonResponse({
     ok: true,
-    id: data.id,
-    name: data.name,
+    id: isRecord(data) && typeof data["id"] === "string" ? data["id"] : undefined,
+    name: isRecord(data) && typeof data["name"] === "string" ? data["name"] : undefined,
     scope: scopedGuildId ? "guild" : "global",
   });
 }
 
-export async function handleDiscord(request, env, ctx) {
+export async function handleDiscord(
+  request: Request,
+  env: WorkerEnv,
+  ctx: ExecutionContext,
+): Promise<Response> {
   const contentLength = Number(request.headers.get("Content-Length") ?? "0");
   if (Number.isFinite(contentLength) && contentLength > MAX_DISCORD_BODY_BYTES) {
     return jsonResponse({ error: "payload_too_large" }, 413);
@@ -122,17 +146,20 @@ export async function handleDiscord(request, env, ctx) {
     return jsonResponse({ error: "invalid_signature" }, 401);
   }
 
-  let interaction;
+  let rawInteraction: unknown;
   try {
-    interaction = JSON.parse(rawBody);
+    rawInteraction = JSON.parse(rawBody);
   } catch {
     return jsonResponse({ error: "invalid_json" }, 400);
   }
 
-  if (interaction.type === 1) {
+  if (isDiscordPing(rawInteraction)) {
     return jsonResponse({ type: 1 });
   }
-
+  if (!isDiscordInteraction(rawInteraction)) {
+    return jsonResponse({ error: "unsupported_interaction" }, 400);
+  }
+  const interaction = rawInteraction;
   if (interaction.type !== 2 && interaction.type !== 3) {
     return jsonResponse({ error: "unsupported_interaction" }, 400);
   }
@@ -181,7 +208,8 @@ export async function handleDiscord(request, env, ctx) {
   if (subName === "status" || subName === "sys" || subName === "failover") {
     const dryRunOpt = subOptions.find((o) => o.name === "dry_run");
     const dryRun = dryRunOpt !== undefined ? Boolean(dryRunOpt.value) : true;
-    const requestedHost = subOptions.find((o) => o.name === "host")?.value ?? null;
+    const rawHost = subOptions.find((o) => o.name === "host")?.value;
+    const requestedHost = typeof rawHost === "string" ? rawHost : null;
 
     if (subName === "failover" && !dryRun) {
       return buildConfirmResponse("failover");

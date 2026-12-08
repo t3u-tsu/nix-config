@@ -1,11 +1,12 @@
-import { jsonResponse } from "../lib/auth.js";
-import { getFailoverStub } from "../state.js";
-import { editDiscordOriginalResponse } from "./api.js";
-import { buildFailoverEmbed, COLOR_AMBER, COLOR_GREEN, COLOR_RED } from "./embeds.js";
+import { jsonResponse } from "../lib/auth.ts";
+import { getFailoverStub } from "../state.ts";
+import type { ConfirmAction, DiscordCommandDefinition, DiscordInteraction, WorkerEnv } from "../types.ts";
+import { editDiscordOriginalResponse } from "./api.ts";
+import { buildFailoverEmbed, COLOR_AMBER, COLOR_GREEN, COLOR_RED } from "./embeds.ts";
 
 const CONFIRM_TTL_SEC = 300;
 
-export const TORII_COMMAND_DEF = {
+export const TORII_COMMAND_DEF: DiscordCommandDefinition = {
   name: "torii",
   description: "Manage failover and inspect SBC status",
   options: [
@@ -70,9 +71,9 @@ export const TORII_COMMAND_DEF = {
   ],
 };
 
-export function buildConfirmResponse(action) {
+export function buildConfirmResponse(action: ConfirmAction): Response {
   const epochSec = Math.floor(Date.now() / 1000);
-  const prompts = {
+  const prompts: Record<ConfirmAction, string> = {
     auto_on: "Enable automatic failover?",
     auto_off: "Disable automatic failover?",
     failover: "Run live failover evaluation?",
@@ -105,14 +106,18 @@ export function buildConfirmResponse(action) {
   });
 }
 
-export async function handleDiscordComponent(interaction, env, ctx) {
+export async function handleDiscordComponent(
+  interaction: DiscordInteraction,
+  env: WorkerEnv,
+  ctx: ExecutionContext,
+): Promise<Response> {
   const customId = typeof interaction.data?.custom_id === "string" ? interaction.data.custom_id : "";
   const nowSec = Math.floor(Date.now() / 1000);
   const cancelMatch = /^cancel:(\d+)$/.exec(customId);
   const confirmMatch = /^confirm:(auto_on|auto_off|failover):(\d+)$/.exec(customId);
 
-  const ts = cancelMatch ? Number(cancelMatch[1]) : confirmMatch ? Number(confirmMatch[2]) : NaN;
-  if ((!cancelMatch && !confirmMatch) || !Number.isSafeInteger(ts) || Math.abs(nowSec - ts) > CONFIRM_TTL_SEC) {
+  const ts = cancelMatch !== null ? Number(cancelMatch[1]) : confirmMatch !== null ? Number(confirmMatch[2]) : NaN;
+  if ((cancelMatch === null && confirmMatch === null) || !Number.isSafeInteger(ts) || Math.abs(nowSec - ts) > CONFIRM_TTL_SEC) {
     return jsonResponse({
       type: 7,
       data: {
@@ -123,7 +128,7 @@ export async function handleDiscordComponent(interaction, env, ctx) {
     });
   }
 
-  if (cancelMatch) {
+  if (cancelMatch !== null) {
     return jsonResponse({
       type: 7,
       data: {
@@ -134,7 +139,7 @@ export async function handleDiscordComponent(interaction, env, ctx) {
     });
   }
 
-  const action = confirmMatch[1];
+  const action = confirmMatch?.[1];
 
   if (action === "auto_on" || action === "auto_off") {
     const enabled = action === "auto_on";

@@ -1,26 +1,68 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import { register } from "node:module";
+
+import { isRecord } from "../src/types.ts";
+import type { FailoverPatch, HostMetrics, WorkerEnv } from "../src/types.ts";
 
 register("./cf-loader.mjs", import.meta.url);
 
-function jsonRes(status, body) {
+interface MockCall {
+  target: string;
+  method: string;
+}
+
+interface FetchControl {
+  statusSequence: string[];
+  fixedStatus: string | null;
+  natIp: string;
+  stopStatus: number;
+}
+
+function asWorkerEnv(env: object): WorkerEnv {
+  return env as WorkerEnv;
+}
+
+function asDurableObjectState(ctx: object): DurableObjectState {
+  return ctx as DurableObjectState;
+}
+
+function asExecutionContext(ctx: object): ExecutionContext {
+  return ctx as ExecutionContext;
+}
+
+function asFailoverPatch(patch: object): FailoverPatch {
+  return patch as FailoverPatch;
+}
+
+async function jsonBody(res: Response): Promise<Record<string, unknown>> {
+  const parsed: unknown = await res.json();
+  assert.ok(isRecord(parsed));
+  return parsed;
+}
+
+function jsonRes(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-function gceBody(status, natIp = null) {
+function gceBody(status: string, natIp: string | null = null): object {
   return { status, networkInterfaces: natIp ? [{ accessConfigs: [{ natIP: natIp }] }] : [] };
 }
 
-function flushAsyncWork() {
-  return new Promise((resolve) => setImmediate(resolve));
+function flushAsyncWork(): Promise<void> {
+  return new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 (async () => {
-  const config = await import("../src/config.js");
-  const stateMod = await import("../src/state.js");
-  const failoverMod = await import("../src/failover.js");
-  const worker = (await import("../src/index.js")).default;
+  const config = await import("../src/config.ts");
+  const stateMod = await import("../src/state.ts");
+  const failoverMod = await import("../src/failover.ts");
+  const workerModule = await import("../src/index.ts");
+
+  const fetchHandler = workerModule.default.fetch;
+  assert.ok(fetchHandler !== undefined);
+  type FetchRequest = Parameters<typeof fetchHandler>[0];
 
   const GCE_ENV = {
     GCP_PROJECT_ID: "test-project",
@@ -28,13 +70,16 @@ function flushAsyncWork() {
     GCP_INSTANCE: "torii-chan-gcp",
   };
 
-  async function generateTestSaKey() {
-    const keyPair = await crypto.subtle.generateKey(
+  async function generateTestSaKey(): Promise<string> {
+    const generated = await crypto.subtle.generateKey(
       { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
       true,
       ["sign", "verify"],
     );
-    const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keyPair.privateKey));
+    assert.ok(typeof generated === "object" && "privateKey" in generated && "publicKey" in generated);
+    const exported = await crypto.subtle.exportKey("pkcs8", generated.privateKey);
+    assert.ok(exported instanceof ArrayBuffer);
+    const pkcs8 = new Uint8Array(exported);
     let binary = "";
     for (const byte of pkcs8) binary += String.fromCharCode(byte);
     const b64 = btoa(binary).replace(/(.{64})/g, "$1\n");
@@ -46,29 +91,29 @@ function flushAsyncWork() {
     private_key: await generateTestSaKey(),
   });
 
-  function newDurableObject(env = {}) {
-    const storageMap = new Map();
+  function newDurableObject(env: Record<string, unknown> = {}) {
+    const storageMap = new Map<string, unknown>();
     const ctx = {
       storage: {
-        get: async (key) => storageMap.get(key),
-        put: async (key, value) => {
+        get: async (key: string) => storageMap.get(key),
+        put: async (key: string, value: unknown) => {
           storageMap.set(key, value);
         },
-        delete: async (key) => {
+        delete: async (key: string) => {
           storageMap.delete(key);
         },
       },
     };
-    return new stateMod.FailoverState(ctx, env);
+    return new stateMod.FailoverState(asDurableObjectState(ctx), asWorkerEnv(env));
   }
 
-  async function seededStub(initialPatch = {}) {
+  async function seededStub(initialPatch: Record<string, unknown> = {}) {
     const stub = newDurableObject();
-    await stub.patchState(initialPatch);
+    await stub.patchState(asFailoverPatch(initialPatch));
     return stub;
   }
 
-  function workerEnv({ stub, overrides = {} } = {}) {
+  function workerEnv({ stub, overrides = {} }: { stub?: object; overrides?: Record<string, unknown> } = {}) {
     const doStub = stub ?? newDurableObject();
     return {
       HEARTBEAT_TOKEN: "heartbeat-token",
@@ -88,28 +133,44 @@ function flushAsyncWork() {
     return { waitUntil() {} };
   }
 
-  function workerRequest(path, { method = "POST", token, body, headers = {} } = {}) {
-    const requestHeaders = { ...headers };
-    if (token) requestHeaders.Authorization = `Bearer ${token}`;
+  function workerRequest(
+    path: string,
+    {
+      method = "POST",
+      token,
+      body,
+      headers = {},
+    }: { method?: string; token?: string; body?: unknown; headers?: Record<string, string> } = {},
+  ): FetchRequest {
+    const requestHeaders: Record<string, string> = { ...headers };
+    if (token) requestHeaders["Authorization"] = `Bearer ${token}`;
     return new Request(`https://worker.example.test${path}`, {
       method,
       headers: requestHeaders,
       ...(body !== undefined ? { body: typeof body === "string" ? body : JSON.stringify(body) } : {}),
-    });
+    }) as FetchRequest;
   }
 
-  function mockGcpCloudflareFetch(t, controlOverrides = {}) {
-    const control = {
+  function fetchMethod(init: unknown): string {
+    if (isRecord(init)) {
+      const method = init["method"];
+      if (typeof method === "string") return method;
+    }
+    return "GET";
+  }
+
+  function mockGcpCloudflareFetch(t: TestContext, controlOverrides: Partial<FetchControl> = {}) {
+    const control: FetchControl = {
       statusSequence: [],
       fixedStatus: null,
       natIp: "203.0.113.5",
       stopStatus: 200,
       ...controlOverrides,
     };
-    const calls = [];
-    t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    const calls: MockCall[] = [];
+    t.mock.method(globalThis, "fetch", async (url: unknown, init: unknown = {}): Promise<Response> => {
       const target = String(url);
-      const method = init.method ?? "GET";
+      const method = fetchMethod(init);
       calls.push({ target, method });
       if (target.startsWith("https://oauth2.googleapis.com/token")) {
         return jsonRes(200, { access_token: "test-access-token" });
@@ -122,7 +183,9 @@ function flushAsyncWork() {
       }
       if (target.includes("/instances/torii-chan-gcp")) {
         const status =
-          control.statusSequence.length > 0 ? control.statusSequence.shift() : (control.fixedStatus ?? "RUNNING");
+          control.statusSequence.length > 0
+            ? (control.statusSequence.shift() ?? "")
+            : (control.fixedStatus ?? "RUNNING");
         return jsonRes(200, gceBody(status, status === "RUNNING" ? control.natIp : null));
       }
       if (target.startsWith("https://api.cloudflare.com/client/v4/zones?")) {
@@ -137,7 +200,7 @@ function flushAsyncWork() {
   }
 
   test("loadConfig applies defaults and rejects invalid thresholds", () => {
-    assert.deepEqual(config.loadConfig({}), {
+    assert.deepEqual(config.loadConfig(asWorkerEnv({})), {
       failoverAfterSec: config.FAILOVER_AFTER_SEC,
       failbackStableSec: config.FAILBACK_STABLE_SEC,
     });
@@ -147,60 +210,60 @@ function flushAsyncWork() {
     assert.equal(config.FETCH_TIMEOUT_MS, 10000);
     assert.equal(config.PING_MIN_INTERVAL_MS, 5000);
 
-    assert.deepEqual(config.loadConfig({ FAILOVER_AFTER_SEC: "60", FAILBACK_STABLE_SEC: 45 }), {
+    assert.deepEqual(config.loadConfig(asWorkerEnv({ FAILOVER_AFTER_SEC: "60", FAILBACK_STABLE_SEC: 45 })), {
       failoverAfterSec: 60,
       failbackStableSec: 45,
     });
-    assert.deepEqual(config.loadConfig({ FAILOVER_AFTER_SEC: "" }), {
+    assert.deepEqual(config.loadConfig(asWorkerEnv({ FAILOVER_AFTER_SEC: "" })), {
       failoverAfterSec: 180,
       failbackStableSec: 300,
     });
 
     for (const bad of ["abc", "0", "-5", "NaN", Number.NaN, Number.POSITIVE_INFINITY, {}, []]) {
-      assert.throws(() => config.loadConfig({ FAILOVER_AFTER_SEC: bad }), /FAILOVER_AFTER_SEC/);
-      assert.throws(() => config.loadConfig({ FAILBACK_STABLE_SEC: bad }), /FAILBACK_STABLE_SEC/);
+      assert.throws(() => config.loadConfig(asWorkerEnv({ FAILOVER_AFTER_SEC: bad })), /FAILOVER_AFTER_SEC/);
+      assert.throws(() => config.loadConfig(asWorkerEnv({ FAILBACK_STABLE_SEC: bad })), /FAILBACK_STABLE_SEC/);
     }
   });
 
   test("POST /torii-chan/ping accepts only HEARTBEAT_TOKEN", async () => {
     const env = workerEnv();
-    const withMetricsToken = await worker.fetch(
+    const withMetricsToken = await fetchHandler(
       workerRequest("/torii-chan/ping", { token: env.METRICS_TOKEN }),
-      env,
-      workerCtx(),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
     );
     assert.equal(withMetricsToken.status, 401);
 
-    const withHeartbeat = await worker.fetch(
+    const withHeartbeat = await fetchHandler(
       workerRequest("/torii-chan/ping", { token: env.HEARTBEAT_TOKEN }),
-      env,
-      workerCtx(),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
     );
     assert.equal(withHeartbeat.status, 200);
-    assert.equal((await withHeartbeat.json()).ok, true);
+    assert.equal((await jsonBody(withHeartbeat))["ok"], true);
   });
 
   test("POST /torii-chan/metrics honors METRICS_TOKEN separation", async () => {
     const env = workerEnv();
-    const withHeartbeatToken = await worker.fetch(
+    const withHeartbeatToken = await fetchHandler(
       workerRequest("/torii-chan/metrics", { token: env.HEARTBEAT_TOKEN }),
-      env,
-      workerCtx(),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
     );
     assert.equal(withHeartbeatToken.status, 401);
 
-    const withMetricsToken = await worker.fetch(
+    const withMetricsToken = await fetchHandler(
       workerRequest("/torii-chan/metrics", { token: env.METRICS_TOKEN }),
-      env,
-      workerCtx(),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
     );
     assert.equal(withMetricsToken.status, 200);
 
     const legacyEnv = workerEnv({ overrides: { METRICS_TOKEN: undefined } });
-    const legacyFallback = await worker.fetch(
+    const legacyFallback = await fetchHandler(
       workerRequest("/torii-chan/metrics", { token: legacyEnv.HEARTBEAT_TOKEN }),
-      legacyEnv,
-      workerCtx(),
+      asWorkerEnv(legacyEnv),
+      asExecutionContext(workerCtx()),
     );
     assert.equal(legacyFallback.status, 200);
   });
@@ -208,40 +271,40 @@ function flushAsyncWork() {
   test("GET /torii-chan/status reports metricsTokenDedicated", async (t) => {
     mockGcpCloudflareFetch(t);
     const dedicatedEnv = workerEnv();
-    const dedicated = await worker.fetch(
+    const dedicated = await fetchHandler(
       workerRequest("/torii-chan/status", { method: "GET", token: dedicatedEnv.ADMIN_TOKEN }),
-      dedicatedEnv,
-      workerCtx(),
+      asWorkerEnv(dedicatedEnv),
+      asExecutionContext(workerCtx()),
     );
     assert.equal(dedicated.status, 200);
-    assert.equal((await dedicated.json()).metricsTokenDedicated, true);
+    assert.equal((await jsonBody(dedicated))["metricsTokenDedicated"], true);
 
     const sharedEnv = workerEnv({ overrides: { METRICS_TOKEN: undefined } });
-    const shared = await worker.fetch(
+    const shared = await fetchHandler(
       workerRequest("/torii-chan/status", { method: "GET", token: sharedEnv.ADMIN_TOKEN }),
-      sharedEnv,
-      workerCtx(),
+      asWorkerEnv(sharedEnv),
+      asExecutionContext(workerCtx()),
     );
-    assert.equal((await shared.json()).metricsTokenDedicated, false);
+    assert.equal((await jsonBody(shared))["metricsTokenDedicated"], false);
   });
 
   test("POST /torii-chan/ping enforces per-DO rate limit", async () => {
     const stub = newDurableObject();
     const env = workerEnv({ stub });
-    const first = await worker.fetch(
+    const first = await fetchHandler(
       workerRequest("/torii-chan/ping", { token: env.HEARTBEAT_TOKEN }),
-      env,
-      workerCtx(),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
     );
     assert.equal(first.status, 200);
 
-    const second = await worker.fetch(
+    const second = await fetchHandler(
       workerRequest("/torii-chan/ping", { token: env.HEARTBEAT_TOKEN }),
-      env,
-      workerCtx(),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
     );
     assert.equal(second.status, 429);
-    assert.equal((await second.json()).error, "rate_limited");
+    assert.equal((await jsonBody(second))["error"], "rate_limited");
 
     const state = await stub.getState();
     assert.ok(state.lastPingMs !== null);
@@ -260,11 +323,11 @@ function flushAsyncWork() {
     assert.equal(stolen.ok, false);
     assert.equal(stolen.state.transition, "failing_over");
 
-    await stub.patchState({ transitionLockUntilMs: Date.now() - 1_000 });
+    await stub.patchState(asFailoverPatch({ transitionLockUntilMs: Date.now() - 1_000 }));
     const reentered = await stub.tryStartTransition("NORMAL", "failing_over");
     assert.equal(reentered.ok, true);
 
-    await stub.patchState({ transition: null, mode: "FAILOVER" });
+    await stub.patchState(asFailoverPatch({ transition: null, mode: "FAILOVER" }));
     const wrongMode = await stub.tryStartTransition("NORMAL", "failing_over");
     assert.equal(wrongMode.ok, false);
     assert.equal(wrongMode.state.mode, "FAILOVER");
@@ -278,7 +341,7 @@ function flushAsyncWork() {
     const { calls } = mockGcpCloudflareFetch(t);
     const stub = await seededStub({ mode: "NORMAL", transition: "failing_back" });
 
-    const result = await failoverMod.performFailover(workerEnv({ stub }), stub, 200_000, {
+    const result = await failoverMod.performFailover(asWorkerEnv(workerEnv({ stub })), stub, 200_000, {
       dryRun: false,
       failoverAfterMs: 180_000,
     });
@@ -300,9 +363,13 @@ function flushAsyncWork() {
       recoveredSinceMs: Date.now() - 400_000,
     });
 
-    const result = await failoverMod.performFailback(workerEnv({ stub }), stub, await stub.getState(), Date.now(), {
-      dryRun: false,
-    });
+    const result = await failoverMod.performFailback(
+      asWorkerEnv(workerEnv({ stub })),
+      stub,
+      await stub.getState(),
+      Date.now(),
+      { dryRun: false },
+    );
     assert.deepEqual(result, {
       action: "noop",
       reason: "transition_in_progress",
@@ -317,7 +384,7 @@ function flushAsyncWork() {
     const now = Date.now();
     const stub = await seededStub({ mode: "NORMAL", lastPingMs: now - 5_000 });
 
-    const result = await failoverMod.performFailover(workerEnv({ stub }), stub, 200_000, {
+    const result = await failoverMod.performFailover(asWorkerEnv(workerEnv({ stub })), stub, 200_000, {
       dryRun: false,
       failoverAfterMs: 180_000,
     });
@@ -328,7 +395,7 @@ function flushAsyncWork() {
     assert.equal(state.transition, null);
     assert.equal(state.transitionLockUntilMs, null);
     assert.equal(state.gcpMetrics, null);
-    assert.equal(state.events[0].type, "abort_failover");
+    assert.equal(state.events[0]?.type, "abort_failover");
     assert.ok(calls.some((c) => c.method === "POST" && c.target.includes("/instances/torii-chan-gcp/stop")));
     assert.ok(calls.every((c) => !c.target.includes("/dns_records")));
   });
@@ -337,12 +404,12 @@ function flushAsyncWork() {
     const { calls } = mockGcpCloudflareFetch(t, { statusSequence: ["TERMINATED"] });
     const stub = await seededStub({ mode: "NORMAL", lastPingMs: Date.now() - 200_000 });
 
-    const result = await failoverMod.performFailover(workerEnv({ stub }), stub, 200_000, {
+    const result = await failoverMod.performFailover(asWorkerEnv(workerEnv({ stub })), stub, 200_000, {
       dryRun: false,
       failoverAfterMs: 180_000,
     });
 
-    assert.equal(result.action, "failover");
+    assert.ok(result.action === "failover" && result.dryRun === false);
     assert.equal(result.gceIp, "203.0.113.5");
     const state = await stub.getState();
     assert.equal(state.mode, "FAILOVER");
@@ -360,7 +427,7 @@ function flushAsyncWork() {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     let pendingSettled = false;
     const pendingPromise = failoverMod
-      .performFailover(workerEnv({ stub }), stub, 200_000, {
+      .performFailover(asWorkerEnv(workerEnv({ stub })), stub, 200_000, {
         dryRun: false,
         failoverAfterMs: 180_000,
       })
@@ -368,13 +435,13 @@ function flushAsyncWork() {
         pendingSettled = true;
       });
     while (!pendingSettled) {
-      await new Promise((resolve) => setImmediate(resolve));
+      await flushAsyncWork();
       t.mock.timers.tick(2000);
     }
     const pending = await pendingPromise;
     t.mock.timers.reset();
 
-    assert.equal(pending.action, "failover_pending");
+    assert.ok(pending.action === "failover_pending" && pending.dryRun === false);
     assert.equal(pending.gceStatus, "PROVISIONING");
     const pendingState = await stub.getState();
     assert.equal(pendingState.mode, "NORMAL");
@@ -382,12 +449,12 @@ function flushAsyncWork() {
     assert.equal(pendingState.transitionLockUntilMs, null);
 
     control.fixedStatus = null;
-    const completed = await failoverMod.performFailover(workerEnv({ stub }), stub, 200_000, {
+    const completed = await failoverMod.performFailover(asWorkerEnv(workerEnv({ stub })), stub, 200_000, {
       dryRun: false,
       failoverAfterMs: 180_000,
     });
 
-    assert.equal(completed.action, "failover");
+    assert.ok(completed.action === "failover" && completed.dryRun === false);
     assert.equal(completed.gceIp, "203.0.113.5");
     const finalState = await stub.getState();
     assert.equal(finalState.mode, "FAILOVER");
@@ -411,18 +478,18 @@ function flushAsyncWork() {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     let pendingSettled = false;
     const pendingPromise = failoverMod
-      .performFailback(workerEnv({ stub }), stub, await stub.getState(), Date.now(), { dryRun: false })
+      .performFailback(asWorkerEnv(workerEnv({ stub })), stub, await stub.getState(), Date.now(), { dryRun: false })
       .finally(() => {
         pendingSettled = true;
       });
     while (!pendingSettled) {
-      await new Promise((resolve) => setImmediate(resolve));
+      await flushAsyncWork();
       t.mock.timers.tick(2000);
     }
     const pending = await pendingPromise;
     t.mock.timers.reset();
 
-    assert.equal(pending.action, "failback_pending");
+    assert.ok(pending.action === "failback_pending" && pending.dryRun === false);
     assert.equal(pending.gceStatus, "RUNNING");
     const pendingState = await stub.getState();
     assert.equal(pendingState.mode, "FAILOVER");
@@ -431,14 +498,14 @@ function flushAsyncWork() {
 
     control.fixedStatus = "TERMINATED";
     const completed = await failoverMod.performFailback(
-      workerEnv({ stub }),
+      asWorkerEnv(workerEnv({ stub })),
       stub,
       await stub.getState(),
       Date.now(),
       { dryRun: false },
     );
 
-    assert.equal(completed.action, "failback");
+    assert.ok(completed.action === "failback" && completed.dryRun === false);
     assert.equal(completed.sbcIp, "203.0.113.10");
     const finalState = await stub.getState();
     assert.equal(finalState.mode, "NORMAL");
@@ -457,21 +524,21 @@ function flushAsyncWork() {
     control.stopStatus = 500;
     const stub = await seededStub({ mode: "NORMAL", lastPingMs: Date.now() - 5_000 });
 
-    const first = await failoverMod.performFailover(workerEnv({ stub }), stub, 200_000, {
+    const first = await failoverMod.performFailover(asWorkerEnv(workerEnv({ stub })), stub, 200_000, {
       dryRun: false,
       failoverAfterMs: 180_000,
     });
 
-    assert.equal(first.action, "failover_pending");
+    assert.ok(first.action === "failover_pending" && first.dryRun === false);
     assert.equal(first.gceStatus, "RUNNING");
     const retained = await stub.getState();
     assert.equal(retained.mode, "NORMAL");
     assert.equal(retained.transition, "failing_over");
     assert.equal(retained.transitionLockUntilMs, null);
-    assert.equal(retained.events[0].type, "abort_failover");
+    assert.equal(retained.events[0]?.type, "abort_failover");
 
     control.stopStatus = 200;
-    const second = await failoverMod.performFailover(workerEnv({ stub }), stub, 200_000, {
+    const second = await failoverMod.performFailover(asWorkerEnv(workerEnv({ stub })), stub, 200_000, {
       dryRun: false,
       failoverAfterMs: 180_000,
     });
@@ -489,34 +556,46 @@ function flushAsyncWork() {
     const stub = newDurableObject();
     const env = workerEnv({ stub });
 
-    const invalidIp = await worker.fetch(
+    const invalidIp = await fetchHandler(
       workerRequest("/torii-chan/mode", { token: env.ADMIN_TOKEN, body: { mode: "FAILOVER", gceIp: "999.1.1.1" } }),
-      env,
-      workerCtx(),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
     );
     assert.equal(invalidIp.status, 400);
-    assert.equal((await invalidIp.json()).error, "invalid_gce_ip");
+    assert.equal((await jsonBody(invalidIp))["error"], "invalid_gce_ip");
 
-    await worker.fetch(
+    await fetchHandler(
       workerRequest("/torii-chan/mode", { token: env.ADMIN_TOKEN, body: { mode: "FAILOVER", gceIp: "203.0.113.9" } }),
-      env,
-      workerCtx(),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
     );
     assert.equal((await stub.getState()).gceIp, "203.0.113.9");
 
-    const explicitNull = await worker.fetch(
+    const explicitNull = await fetchHandler(
       workerRequest("/torii-chan/mode", { token: env.ADMIN_TOKEN, body: { mode: "FAILOVER", gceIp: null } }),
-      env,
-      workerCtx(),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
     );
     assert.equal(explicitNull.status, 200);
     assert.equal((await stub.getState()).gceIp, null);
 
-    await stub.patchState({ gcpMetrics: { host: "gcp", uptimeSec: 60 }, gceIp: "203.0.113.9" });
-    await worker.fetch(
+    const seededMetrics: HostMetrics = {
+      host: "gcp",
+      uptimeSec: 60,
+      load: [0.1, 0.2, 0.3],
+      memTotalMb: 1024,
+      memAvailMb: 512,
+      diskUsedPct: 20,
+      cpuTempC: 42,
+      services: { nginx: "active" },
+      reportedAtIso: new Date().toISOString(),
+    };
+    await stub.patchState(asFailoverPatch({ gcpMetrics: seededMetrics, gceIp: "203.0.113.9" }));
+    assert.ok((await stub.getState()).gcpMetrics !== null);
+    await fetchHandler(
       workerRequest("/torii-chan/mode", { token: env.ADMIN_TOKEN, body: { mode: "NORMAL" } }),
-      env,
-      workerCtx(),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
     );
     const cleared = await stub.getState();
     assert.equal(cleared.mode, "NORMAL");
@@ -525,15 +604,44 @@ function flushAsyncWork() {
     assert.equal(cleared.transitionLockUntilMs, null);
   });
 
+  test("POST /torii-chan/mode rejects autoResumeSec values that overflow the resume timestamp", async () => {
+    const stub = newDurableObject();
+    const env = workerEnv({ stub });
+
+    const overflow = await fetchHandler(
+      workerRequest("/torii-chan/mode", {
+        token: env.ADMIN_TOKEN,
+        body: { autoFailover: false, autoResumeSec: Number.MAX_SAFE_INTEGER },
+      }),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(overflow.status, 400);
+    assert.equal((await jsonBody(overflow))["error"], "invalid_auto_resume_sec");
+
+    const valid = await fetchHandler(
+      workerRequest("/torii-chan/mode", {
+        token: env.ADMIN_TOKEN,
+        body: { autoFailover: false, autoResumeSec: 3600 },
+      }),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(valid.status, 200);
+    const state = await stub.getState();
+    assert.ok(state.autoResumeAtMs !== null);
+    assert.ok(state.autoResumeAtMs > Date.now());
+  });
+
   test("invalid FAILOVER_AFTER_SEC fails closed instead of silently disabling failover", async () => {
     const env = workerEnv({ overrides: { FAILOVER_AFTER_SEC: "abc" } });
-    const res = await worker.fetch(
+    const res = await fetchHandler(
       workerRequest("/torii-chan/trigger", { token: env.ADMIN_TOKEN }),
-      env,
-      workerCtx(),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
     );
     assert.equal(res.status, 500);
-    assert.equal((await res.json()).error, "internal_error");
+    assert.equal((await jsonBody(res))["error"], "internal_error");
   });
 
   test("parseOptionalPingMetrics measures UTF-8 byte length", async () => {
@@ -553,7 +661,84 @@ function flushAsyncWork() {
       }),
       Date.now(),
     );
+    assert.ok(valid !== null);
     assert.equal(valid.uptimeSec, 60);
     assert.equal(valid.cpuTempC, 42);
+  });
+
+  test("sanitizeMetrics rejects malformed payloads and clamps service maps", () => {
+    assert.equal(stateMod.sanitizeMetrics(null, Date.now()), null);
+    assert.equal(stateMod.sanitizeMetrics("load: 1", Date.now()), null);
+    assert.equal(stateMod.sanitizeMetrics([1, 2, 3], Date.now()), null);
+
+    const overflowed = stateMod.sanitizeMetrics(
+      {
+        uptimeSec: -5,
+        diskUsedPct: 250,
+        cpuTempC: 1000,
+        load: [1, 2, 3, 4],
+        services: { nginx: "active", sshd: 123 },
+      },
+      Date.now(),
+    );
+    assert.ok(overflowed !== null);
+    assert.equal(overflowed.uptimeSec, null);
+    assert.equal(overflowed.diskUsedPct, null);
+    assert.equal(overflowed.cpuTempC, null);
+    assert.deepEqual(overflowed.load, [1, 2, 3]);
+    assert.deepEqual(overflowed.services, { nginx: "active" });
+
+    const booleanServices = stateMod.sanitizeMetrics({ services: { a: true, b: false } }, Date.now());
+    assert.ok(booleanServices !== null);
+    assert.deepEqual(booleanServices.services, { a: true, b: false });
+  });
+
+  test("sanitizeMetrics drops unsafe prototype-polluting service keys", () => {
+    const sanitized = stateMod.sanitizeMetrics(
+      {
+        services: {
+          ["__proto__"]: "polluted",
+          ["constructor"]: "active",
+          ["prototype"]: "active",
+          nginx: "active",
+        },
+      },
+      Date.now(),
+    );
+    assert.ok(sanitized !== null);
+    assert.ok(sanitized.services !== null);
+    assert.deepEqual(sanitized.services, { nginx: "active" });
+    assert.deepEqual(Object.keys(sanitized.services), ["nginx"]);
+  });
+
+  test("getState fails closed on corrupted persisted metrics", async () => {
+    const stub = await seededStub({
+      sbcMetrics: { host: "sbc", uptimeSec: "not-a-number", reportedAtIso: "not-a-date" },
+      gcpMetrics: "corrupted",
+    });
+
+    const state = await stub.getState();
+    assert.equal(state.sbcMetrics, null);
+    assert.equal(state.gcpMetrics, null);
+  });
+
+  test("getState migrates a sound legacy persisted metrics entry", async () => {
+    const legacyMetrics: HostMetrics = {
+      host: "sbc",
+      uptimeSec: 60,
+      load: [0.4, 0.5, 0.6],
+      memTotalMb: 1024,
+      memAvailMb: 512,
+      diskUsedPct: 30,
+      cpuTempC: 42,
+      services: { nginx: "active" },
+      reportedAtIso: "2026-01-01T00:00:00.000Z",
+    };
+    const stub = await seededStub({ metrics: legacyMetrics });
+
+    const state = await stub.getState();
+    assert.ok(state.sbcMetrics !== null);
+    assert.equal(state.sbcMetrics.uptimeSec, 60);
+    assert.equal(state.sbcMetrics.cpuTempC, 42);
   });
 })();

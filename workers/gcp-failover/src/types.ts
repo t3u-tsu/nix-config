@@ -1,0 +1,204 @@
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export interface WorkerEnv extends Env {
+  GCP_PROJECT_ID: string;
+  GCP_SA_KEY: string;
+  CF_API_TOKEN: string;
+  HEARTBEAT_TOKEN: string;
+  METRICS_TOKEN?: string;
+  ADMIN_TOKEN: string;
+  DISCORD_PUBLIC_KEY?: string;
+  DISCORD_BOT_TOKEN?: string;
+  DISCORD_NOTIFY_CHANNEL_ID?: string;
+  DISCORD_ALLOWED_USER_IDS?: string;
+  AGENT_URL?: string;
+  AGENT_TOKEN?: string;
+}
+
+export type FailoverMode = "NORMAL" | "FAILOVER";
+export type TransitionKind = "failing_over" | "failing_back";
+export type TransitionState = TransitionKind | null;
+
+export interface HostMetrics {
+  host: string | null;
+  uptimeSec: number | null;
+  load: number[] | string | null;
+  memTotalMb: number | null;
+  memAvailMb: number | null;
+  diskUsedPct: number | null;
+  cpuTempC: number | null;
+  services: Record<string, string | boolean> | null;
+  reportedAtIso: string;
+}
+
+export interface EventEntry {
+  ts: number;
+  type: string;
+  detail: string;
+}
+
+export interface FailoverSnapshot {
+  mode: FailoverMode;
+  modeChangedAtMs: number | null;
+  transition: TransitionState;
+  transitionLockUntilMs: number | null;
+  autoFailover: boolean;
+  autoResumeAtMs: number | null;
+  lastPingMs: number | null;
+  recoveredSinceMs: number | null;
+  sbcIp: string | null;
+  sbcSyncedIp: string | null;
+  prodSyncedIp: string | null;
+  gceIp: string | null;
+  lastDnsErrorNotifyMs: number | null;
+  sbcMetrics: HostMetrics | null;
+  gcpMetrics: HostMetrics | null;
+  lastAction: string | null;
+  lastActionAt: string | null;
+  events: EventEntry[];
+}
+
+export type FailoverPatch = Partial<FailoverSnapshot>;
+
+export interface PingRecord {
+  now: number;
+  connectingIp: string | null;
+  metrics: HostMetrics | null;
+}
+
+export interface PingResult {
+  state: FailoverSnapshot;
+  needSbcSync: boolean;
+  needProdSync: boolean;
+}
+
+export interface TransitionGuardResult {
+  ok: boolean;
+  state: FailoverSnapshot;
+}
+
+export interface FailoverStateMachine {
+  getState(): Promise<FailoverSnapshot>;
+  patchState(patch: FailoverPatch): Promise<FailoverSnapshot>;
+  tryStartTransition(
+    expectedMode: FailoverMode,
+    transition: TransitionKind,
+    lockTtlMs?: number,
+  ): Promise<TransitionGuardResult>;
+  recordPing(ping: PingRecord): Promise<PingResult>;
+  recordGcpMetrics(metrics: HostMetrics): Promise<FailoverSnapshot>;
+  appendEvent(type: string, detail: string): Promise<EventEntry[]>;
+}
+
+export interface FailoverConfig {
+  failoverAfterSec: number;
+  failbackStableSec: number;
+}
+
+export type FailoverOutcome =
+  | { action: "failover"; dryRun: true; pingAgeSec: number }
+  | { action: "failover"; dryRun: false; gceIp: string }
+  | { action: "failback"; dryRun: true; sbcIp: string; stableSec: number }
+  | { action: "failback"; dryRun: false; sbcIp: string }
+  | { action: "abort_failover"; dryRun: boolean; pingAgeSec?: number }
+  | { action: "failover_pending"; dryRun: false; gceStatus: string }
+  | { action: "failback_pending"; dryRun: false; gceStatus: string }
+  | {
+      action: "noop";
+      dryRun: boolean;
+      mode?: FailoverMode;
+      reason?: string;
+      autoFailover?: boolean;
+      pingAgeSec?: number;
+    };
+
+export interface DiscordEmbedField {
+  name: string;
+  value: string;
+  inline: boolean;
+}
+
+export interface DiscordEmbed {
+  title: string;
+  description?: string;
+  color: number;
+  fields?: DiscordEmbedField[];
+  timestamp?: string;
+  footer?: { text: string };
+}
+
+export interface DiscordNotification {
+  title: string;
+  description: string | null;
+  color?: number;
+  fields?: DiscordEmbedField[];
+}
+
+export interface DiscordInteractionOption {
+  name: string;
+  value?: unknown;
+  options?: DiscordInteractionOption[];
+}
+
+export interface DiscordInteractionData {
+  name?: string;
+  custom_id?: string;
+  options?: DiscordInteractionOption[];
+}
+
+export interface DiscordInteraction {
+  type: number;
+  application_id: string;
+  token: string;
+  data?: DiscordInteractionData;
+  member?: { user?: { id?: string } };
+  user?: { id?: string };
+}
+
+export interface DiscordCommandChoice {
+  name: string;
+  value: string;
+}
+
+export interface DiscordCommandOption {
+  type: number;
+  name: string;
+  description: string;
+  required?: boolean;
+  choices?: DiscordCommandChoice[];
+  options?: DiscordCommandOption[];
+}
+
+export interface DiscordCommandDefinition {
+  name: string;
+  description: string;
+  options: DiscordCommandOption[];
+}
+
+export interface DiscordWebhookEditPayload {
+  content?: string;
+  embeds?: DiscordEmbed[];
+  components?: unknown[];
+}
+
+export type ConfirmAction = "auto_on" | "auto_off" | "failover";
+
+export interface GcpServiceAccountKey {
+  client_email: string;
+  private_key: string;
+}
+
+export interface GceInstance {
+  status: string;
+  externalIp: string | null;
+}
+
+export function isGcpServiceAccountKey(value: unknown): value is GcpServiceAccountKey {
+  return (
+    isRecord(value) &&
+    typeof value["client_email"] === "string" &&
+    typeof value["private_key"] === "string"
+  );
+}
