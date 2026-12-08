@@ -165,7 +165,7 @@ export async function buildSysEmbed(env: WorkerEnv, requestedHost: string | null
     ],
     color: source === "Live" ? COLOR_GREEN : COLOR_BLUE,
     footer: { text: source },
-    timestamp: metrics.reportedAtIso ?? new Date().toISOString(),
+    timestamp: metrics.reportedAtIso,
   };
 }
 

@@ -85,6 +85,7 @@ function isEventEntry(value: unknown): value is EventEntry {
   return (
     isRecord(value) &&
     typeof value["ts"] === "number" &&
+    Number.isFinite(value["ts"]) &&
     typeof value["type"] === "string" &&
     typeof value["detail"] === "string"
   );
@@ -111,7 +112,7 @@ function optString(value: unknown): string | null {
 }
 
 function readSnapshot(stored: unknown): FailoverSnapshot {
-  if (!isRecord(stored)) return { ...DEFAULT_STATE };
+  if (!isRecord(stored)) return { ...DEFAULT_STATE, events: [] };
   return {
     mode: stored["mode"] === "FAILOVER" ? "FAILOVER" : "NORMAL",
     modeChangedAtMs: optNumber(stored["modeChangedAtMs"]),
@@ -150,6 +151,8 @@ function sanitizeLoad(value: unknown): number[] | string | null {
   return null;
 }
 
+const UNSAFE_SERVICE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function sanitizeServices(value: unknown): Record<string, string | boolean> | null {
   if (!isRecord(value)) return null;
   const result: Record<string, string | boolean> = {};
@@ -157,7 +160,7 @@ function sanitizeServices(value: unknown): Record<string, string | boolean> | nu
   for (const [k, v] of Object.entries(value)) {
     if (count >= 20) break;
     const key = k.trim().slice(0, 64);
-    if (!key) continue;
+    if (!key || UNSAFE_SERVICE_KEYS.has(key)) continue;
     if (typeof v === "boolean" || typeof v === "string") {
       result[key] = typeof v === "string" ? v.trim().slice(0, 64) : v;
       count++;

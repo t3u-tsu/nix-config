@@ -50,7 +50,12 @@ function parseGceInstance(data: unknown): GceInstance {
 }
 
 export async function getGcpAccessToken(env: WorkerEnv): Promise<string> {
-  const saKey: unknown = JSON.parse(env.GCP_SA_KEY);
+  let saKey: unknown;
+  try {
+    saKey = JSON.parse(env.GCP_SA_KEY);
+  } catch {
+    throw new Error("Invalid GCP_SA_KEY JSON");
+  }
   if (!isGcpServiceAccountKey(saKey)) {
     throw new Error("GCP_SA_KEY is not a valid service account key JSON");
   }
@@ -111,7 +116,7 @@ export async function getGceInstance(env: WorkerEnv, token: string): Promise<Gce
   return parseGceInstance(data);
 }
 
-export async function postGceAction(env: WorkerEnv, token: string, action: string): Promise<void> {
+export async function postGceAction(env: WorkerEnv, token: string, action: "start" | "stop"): Promise<void> {
   const res = await fetch(`${gceInstanceUrl(env)}/${action}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },

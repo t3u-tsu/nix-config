@@ -11,7 +11,6 @@ import type {
   FailoverMode,
   FailoverPatch,
   FailoverSnapshot,
-  HostMetrics,
   WorkerEnv,
 } from "./types.ts";
 import { isRecord } from "./types.ts";
@@ -19,6 +18,7 @@ import { isRecord } from "./types.ts";
 export { FailoverState } from "./state.ts";
 
 const DNS_ERROR_NOTIFY_COOLDOWN_MS = 1800_000;
+const MAX_AUTO_RESUME_SEC = 31_536_000;
 
 function normalizePathname(pathname: string): string {
   if (pathname === "/torii-chan") return "/";
@@ -209,7 +209,7 @@ function parseModeRequestBody(raw: unknown): ModeBodyParse {
       typeof sec !== "number" ||
       !Number.isFinite(sec) ||
       sec <= 0 ||
-      !Number.isSafeInteger(Date.now() + sec * 1000)
+      sec > MAX_AUTO_RESUME_SEC
     ) {
       return { ok: false, error: "invalid_auto_resume_sec" };
     }

@@ -579,12 +579,19 @@ function flushAsyncWork(): Promise<void> {
     assert.equal(explicitNull.status, 200);
     assert.equal((await stub.getState()).gceIp, null);
 
-    await stub.patchState(
-      asFailoverPatch({
-        gcpMetrics: { host: "gcp", uptimeSec: 60, reportedAtIso: new Date().toISOString() },
-        gceIp: "203.0.113.9",
-      }),
-    );
+    const seededMetrics: HostMetrics = {
+      host: "gcp",
+      uptimeSec: 60,
+      load: [0.1, 0.2, 0.3],
+      memTotalMb: 1024,
+      memAvailMb: 512,
+      diskUsedPct: 20,
+      cpuTempC: 42,
+      services: { nginx: "active" },
+      reportedAtIso: new Date().toISOString(),
+    };
+    await stub.patchState(asFailoverPatch({ gcpMetrics: seededMetrics, gceIp: "203.0.113.9" }));
+    assert.ok((await stub.getState()).gcpMetrics !== null);
     await fetchHandler(
       workerRequest("/torii-chan/mode", { token: env.ADMIN_TOKEN, body: { mode: "NORMAL" } }),
       asWorkerEnv(env),
@@ -684,6 +691,24 @@ function flushAsyncWork(): Promise<void> {
     const booleanServices = stateMod.sanitizeMetrics({ services: { a: true, b: false } }, Date.now());
     assert.ok(booleanServices !== null);
     assert.deepEqual(booleanServices.services, { a: true, b: false });
+  });
+
+  test("sanitizeMetrics drops unsafe prototype-polluting service keys", () => {
+    const sanitized = stateMod.sanitizeMetrics(
+      {
+        services: {
+          ["__proto__"]: "polluted",
+          ["constructor"]: "active",
+          ["prototype"]: "active",
+          nginx: "active",
+        },
+      },
+      Date.now(),
+    );
+    assert.ok(sanitized !== null);
+    assert.ok(sanitized.services !== null);
+    assert.deepEqual(sanitized.services, { nginx: "active" });
+    assert.deepEqual(Object.keys(sanitized.services), ["nginx"]);
   });
 
   test("getState fails closed on corrupted persisted metrics", async () => {
