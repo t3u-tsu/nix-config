@@ -57,6 +57,13 @@ jobs:
       - name: Nix Flake Update
         run: nix flake update
 
+      - name: Update Worker Dependencies
+        run: |
+          nix shell --inputs-from . nixpkgs#nodejs nixpkgs#pnpm -c sh -c '
+            pnpm --dir workers/gcp-failover update --ignore-scripts
+            pnpm --dir workers/gcp-failover test
+          '
+
       - name: Validate Changes
         run: nix flake check --show-trace --accept-flake-config --all-systems
 
