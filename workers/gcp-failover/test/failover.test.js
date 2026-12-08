@@ -1,11 +1,8 @@
-"use strict";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { register } from "node:module";
 
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { register } = require("node:module");
-const { pathToFileURL } = require("node:url");
-
-register("./cf-loader.mjs", pathToFileURL(__filename).href);
+register("./cf-loader.mjs", import.meta.url);
 
 function jsonRes(status, body) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });

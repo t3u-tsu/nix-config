@@ -13,6 +13,11 @@ flake *inputs:
 nvfetcher *pkgs:
     nvfetcher -c nvfetcher.toml -o _sources "$@"
 
+# Update Cloudflare Worker pnpm dependencies and run unit tests.
+worker:
+    pnpm --dir workers/gcp-failover update
+    pnpm --dir workers/gcp-failover test
+
 # Backward-compatibility alias for nvfetcher.
 [private]
 sources *pkgs:

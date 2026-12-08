@@ -1,0 +1,6 @@
+allowBuilds:
+  workerd: true
+minimumReleaseAgeExclude:
+  - '@cloudflare/*'
+  - cf
+  - miniflare
