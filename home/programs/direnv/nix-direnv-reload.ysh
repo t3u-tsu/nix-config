@@ -32,7 +32,9 @@ if (len(ARGV) >= 4 and ARGV[0] === '--run') {
   }
   if failed {
     var code = _error.code
-    try { notify-send -u critical -a direnv 'nix-direnv' "reload failed: $workdir (journalctl --user -u $unit)" }
+    if (code !== 143) {
+      try { notify-send -u critical -a direnv 'nix-direnv' "reload failed: $workdir (journalctl --user -u $unit)" }
+    }
     exit $code
   }
   try { notify-send -u normal -a direnv 'nix-direnv' "reload finished: $workdir" }
@@ -51,10 +53,44 @@ var workdir = ARGV[2]
 if test -e $profile_rc && test -x $reload_bin {
   var escaped = $(systemd-escape -p $workdir)
   var unit = "nix-direnv-reload-$escaped"
+  var watches = get(ENV, 'DIRENV_WATCHES', '')
+  var runtime_dir = get(ENV, 'XDG_RUNTIME_DIR', '')
+  var state_file = "$runtime_dir/$unit.watches" if (runtime_dir !== '') else ''
+
+  try { systemctl --user is-active --quiet $unit }
+  if (_error.code === 0) {
+    var prev_watches = ''
+    if (state_file !== '') {
+      if test -e $state_file {
+        try { read --all (&prev_watches) < $state_file }
+      }
+    }
+    if (watches !== '' and prev_watches === watches) {
+      print_notice 'already reloading in background' "unit: $unit  (ndr-ps / ndr-log)"
+      exit 0
+    }
+    print_notice 'restarting background reload' "unit: $unit  (ndr-ps / ndr-log)"
+    try { systemctl --user stop $unit >/dev/null 2>&1 }
+  } else {
+    print_notice 'reloading in background' "unit: $unit  (ndr-ps / ndr-log)"
+  }
+
   try { systemctl --user reset-failed $unit >/dev/null 2>&1 }
-  print_notice 'reloading in background' "unit: $unit  (ndr-ps / ndr-log)"
-  systemd-run --user --quiet --unit=$unit --description='nix-direnv reload' \
-    $0 --run $reload_bin $unit $workdir
+  if (state_file !== '') {
+    try { write --end '' -- $watches > $state_file }
+  }
+  try {
+    systemd-run --user --quiet --unit=$unit --description='nix-direnv reload' \
+      $0 --run $reload_bin $unit $workdir
+  }
+  if failed {
+    var code = _error.code
+    try { systemctl --user is-active --quiet $unit }
+    if (_error.code === 0) {
+      exit 0
+    }
+    exit $code
+  }
 } elif test -x $reload_bin {
   print_notice 'building initial cache in foreground' "dir: $workdir"
   $reload_bin
