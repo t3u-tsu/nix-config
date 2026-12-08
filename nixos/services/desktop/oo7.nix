@@ -50,6 +50,14 @@ in
     };
     systemd.packages = [ pkgs.oo7-server ];
 
+    # oo7-server 0.7.1's user unit executes /run/wrappers/bin/oo7-daemon.
+    security.wrappers.oo7-daemon = {
+      owner = "root";
+      group = "root";
+      capabilities = "cap_ipc_lock=ep";
+      source = "${pkgs.oo7-server}/libexec/oo7-daemon";
+    };
+
     # The packaged user unit must not be overridden here: the unit relies on
     # ExecStart and ImportCredential=oo7.keyring-encryption-password.
     systemd.user = {
