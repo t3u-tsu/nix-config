@@ -68,14 +68,14 @@ just gcp down --skip-dns
 # 現在のモードと autoFailover スイッチの確認
 just gcp auto status
 
-# 一時停止・再開 (wrangler deploy 不要で即時反映)
+# 一時停止・再開 (cf deploy 不要で即時反映)
 just gcp auto off
 just gcp auto on
 ```
 
 - `just gcp auto` / `up` / `down` / `deploy-image` は環境変数 `ADMIN_TOKEN` または [secrets/master/services/heartbeat/admin_token.env.age](../../secrets/master/services/heartbeat/admin_token.env.age) から管理トークンを読み込む．
 - 対話端末では Bitwarden のロック解除プロンプトを表示するため，事前の `just secret unlock` は不要 (非対話環境では `ADMIN_TOKEN` または `BW_SESSION` を指定する)．
-- Worker 側にも `wrangler secret put ADMIN_TOKEN` で同一トークンを設定しておく．
+- Worker 側にも `cf workers secrets update ADMIN_TOKEN` で同一トークンを設定しておく．
 - Discord Bot (`/torii`) のスラッシュコマンド登録・更新手順は [workers/gcp-failover/README.md](../../workers/gcp-failover/README.md) を参照する．
 
 ## Worker パラメータ

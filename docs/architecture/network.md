@@ -78,7 +78,7 @@ Nebula ファイアウォールは `mgmt` (全ノードの基本管理) と `app
 | :--- | :--- | :--- |
 | `torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk` | ゲートウェイ入口・Minecraft 公開 (TTL 60s の A レコード) | Worker / `just gcp` |
 | `torii-chan-sbc.t3u.uk` | 物理 SBC の現在 WAN IPv4 追跡 (切り戻しの参照元) | Worker |
-| `099102.xyz` | 死活監視ハートビートと管理 API (Worker Custom Domain) | 静的 ([workers/gcp-failover/wrangler.toml](../../workers/gcp-failover/wrangler.toml)) |
+| `099102.xyz` | 死活監視ハートビートと管理 API (Worker Custom Domain) | 静的 ([workers/gcp-failover/cloudflare.config.ts](../../workers/gcp-failover/cloudflare.config.ts)) |
 | `<hostname>.099102.xyz` | 非常用 Cloudflare Tunnel SSH (サーバー 4 台，帯域外管理層) | 各サーバーの `cloudflared` |
 
 本公開トラフィック (`t3u.uk`) と管理プレーン (`099102.xyz`) を別ドメインへ分離する．監視 Worker のエンドポイントと非常用 SSH の名前空間を本番ドメインから独立させることで，Worker まわりの設定変更・障害が本公開系の名前解決へ波及しない．`torii-chan-sbc.t3u.uk` はフェイルオーバー中も SBC の WAN IPv4 を追跡し続け，切り戻し時の DNS 復元値の参照元となる．

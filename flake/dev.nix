@@ -14,6 +14,67 @@ in
     }:
     let
       pkgsYsh = pkgs.extend flakeConfig.flake.overlays.default;
+      # npm-installed workerd links against /lib64/ld-linux-x86-64.so.2; copy and patchelf
+      # into a user cache so pnpm's content-addressable store stays untouched.
+      nixWorkerd = pkgsYsh.writeYshApplication {
+        name = "nix-workerd";
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.findutils
+          pkgs.patchelf
+        ];
+        text = ''
+          shopt --unset verbose_errexit
+          var src = ""
+          var dir = $(pwd)
+          while (dir !== "/" and dir !== "") {
+            var candidate = ""
+            if test -d $"''${dir}/node_modules/.pnpm" {
+              try {
+                setvar candidate = $(find $"''${dir}/node_modules/.pnpm" -maxdepth 6 -path "*/@cloudflare+workerd-linux-*/node_modules/@cloudflare/workerd-linux-*/bin/workerd" -type f 2>/dev/null | head -n 1)
+              }
+            }
+            if (candidate !== "") {
+              setvar src = candidate
+              break
+            }
+            var parent = $(dirname $dir)
+            if (parent === dir) { break }
+            setvar dir = parent
+          }
+          if (src === "") {
+            try {
+              setvar src = $(find "${pkgsYsh.unstable.cf}/lib/cf/node_modules/.pnpm" -maxdepth 6 -path "*/@cloudflare+workerd-linux-*/node_modules/@cloudflare/workerd-linux-*/bin/workerd" -type f 2>/dev/null | head -n 1)
+            }
+            if (src === "") {
+              echo "nix-workerd: workerd binary not found" >&2
+              exit 1
+            }
+            exec $src @ARGV
+          }
+          var hash = $(sha256sum $src | cut -d ' ' -f 1)
+          var cache_root = get(ENV, 'XDG_CACHE_HOME', "")
+          if (cache_root === "") {
+            var home = get(ENV, 'HOME', "")
+            if (home === "") {
+              echo "nix-workerd: XDG_CACHE_HOME or HOME must be set" >&2
+              exit 1
+            }
+            setvar cache_root = $"''${home}/.cache"
+          }
+          var cache_dir = $"''${cache_root}/nix-workerd"
+          var cached = $"''${cache_dir}/workerd-''${hash}"
+          if ! test -x $cached {
+            mkdir -p $cache_dir
+            var tmp = $(mktemp $"''${cached}.tmp.XXXXXX")
+            cp -f $src $tmp
+            chmod u+w,u+x $tmp
+            patchelf --set-interpreter "${pkgs.stdenv.cc.bintools.dynamicLinker}" $tmp
+            mv -f $tmp $cached
+          }
+          exec $cached @ARGV
+        '';
+      };
     in
     {
       formatter = pkgs.nixfmt;
@@ -151,6 +212,7 @@ in
           pkgs.nh
           pkgs.nil
           pkgs.nix-tree
+          pkgs.nodejs
           pkgs.nvfetcher
           pkgsYsh.oils-for-unix
           pkgs.opentofu
@@ -158,9 +220,10 @@ in
           pkgs.openssl
           pkgs.perl
           pkgs.perlnavigator
+          pkgs.pnpm
           pkgs.ssh-to-age
-          pkgs.wrangler
         ];
+        MINIFLARE_WORKERD_PATH = "${nixWorkerd}/bin/nix-workerd";
         inputsFrom = [ config.pre-commit.devShell ];
       };
 

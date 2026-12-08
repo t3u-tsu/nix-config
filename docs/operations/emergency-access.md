@@ -123,6 +123,7 @@ reboot
 
 - LAN 内の別ホストや `ping 10.0.0.X` で対象機の電源と LAN 到達性を確認する．
 - 別ホストの `ssh <hostname>-cf` が通る場合は接続元の問題，全滅の場合はエッジ側または対象機の `cloudflared` (トークン失効等) を疑い，対象機のコンソールまたは他経路で状態を確認する．
+- エッジ側の Tunnel 状態とコネクタは管理端末から `cf tunnels list` で確認し，トークン失効時は `cf tunnels token get <UUID>` で再取得する．
 
 ```bash
 sudo systemctl status cloudflared-emergency-ssh.service
@@ -150,7 +151,7 @@ journalctl -u cloudflared-emergency-ssh.service -n 50
 ## 新規ホストへの導入とトークン更新
 
 1. Cloudflare Zero Trust ダッシュボード (Networks → Tunnels) で対象ホスト用の Tunnel を作成し，Public Hostname に `<hostname>.099102.xyz` (サービス `SSH -> localhost:22`) を設定する．
-2. 発行された Tunnel Token を [シークレット & 鍵運用](secrets.md) の手順でシークレットへ登録する．
+2. 発行された Tunnel Token を [シークレット & 鍵運用](secrets.md) の手順でシークレットへ登録する．既存 Tunnel の Token は `cf tunnels list` で UUID を確認したうえで `cf tunnels token get <UUID>` から取得できる．
 
 ```bash
 # 既存トークンの更新 (新規登録時は .secrets-staging/ 経由で取り込む)

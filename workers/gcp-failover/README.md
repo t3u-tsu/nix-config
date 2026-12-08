@@ -1,6 +1,8 @@
 # GCP Auto-Failover Worker (`workers/gcp-failover/`)
 
-Zero-dependency Cloudflare Worker (`torii-chan-failover`) backed by a SQLite Durable Object (`FailoverState`). It monitors heartbeats and optional system metrics from the primary SBC gateway (`torii-chan`), acts as the single DDNS updater with automatic retry on failure, manages GCE failover/failback, exposes a public health endpoint for UptimeFlare, and provides a Discord Interactions slash-command bot and event notifier.
+Zero-runtime-dependency Cloudflare Worker (`torii-chan-failover`) backed by a SQLite Durable Object (`FailoverState`). It monitors heartbeats and optional system metrics from the primary SBC gateway (`torii-chan`), acts as the single DDNS updater with automatic retry on failure, manages GCE failover/failback, exposes a public health endpoint for UptimeFlare, and provides a Discord Interactions slash-command bot and event notifier.
+
+Build and deploy tooling is managed with pnpm. `vite`, `@cloudflare/vite-plugin`, and the `cf` CLI are devDependencies ([package.json](package.json)); worker configuration lives in [cloudflare.config.ts](cloudflare.config.ts) (entrypoint, routes, cron trigger, env bindings) and [vite.config.ts](vite.config.ts) (`@cloudflare/vite-plugin`).
 
 ## Routing and Endpoints
 
@@ -52,7 +54,7 @@ Omit `guildId` for global registration. Set the Discord Application's **Interact
 
 ## Secrets and State
 
-State is stored in the SQLite-backed Durable Object binding `FAILOVER_DO` (`class_name = "FailoverState"`, `new_sqlite_classes` migration `v1`, Cloudflare Free Plan compatible). Non-sensitive defaults live in [wrangler.toml](wrangler.toml) (`[vars]`).
+State is stored in the SQLite-backed Durable Object binding `FAILOVER_DO`, exported via `exports.durableObject({ storage: "sqlite" })` in [cloudflare.config.ts](cloudflare.config.ts) (Cloudflare Free Plan compatible). Non-sensitive defaults live in the `env` bindings of [cloudflare.config.ts](cloudflare.config.ts).
 
 | Secret | Required | Description |
 | :--- | :--- | :--- |
@@ -72,19 +74,24 @@ State is stored in the SQLite-backed Durable Object binding `FAILOVER_DO` (`clas
 ## Deployment
 
 ```sh
-# Register the required (and any optional) secrets listed above:
-wrangler secret put GCP_PROJECT_ID
-wrangler secret put CF_API_TOKEN
+pnpm install
 
-wrangler deploy
+# Register the required (and any optional) secrets listed above:
+pnpm exec cf workers secrets update GCP_PROJECT_ID
+pnpm exec cf workers secrets update CF_API_TOKEN
+
+pnpm run deploy
 ```
+
+- `pnpm run deploy:dry-run` validates the upload without deploying.
+- `pnpm run build` builds the worker locally via the Vite pipeline.
 
 ## Testing
 
 Run the unit tests with Node's built-in test runner:
 
 ```sh
-node --test test/failover.test.js
+pnpm test   # node --test test/failover.test.js
 ```
 
 ## References
