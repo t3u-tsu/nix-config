@@ -22,10 +22,10 @@
   };
   codewhale = {
     pname = "codewhale";
-    version = "v0.10.4";
+    version = "v0.10.5";
     src = fetchurl {
-      url = "https://github.com/Hmbown/Codewhale/releases/download/v0.10.4/codewhale-linux-x64";
-      sha256 = "sha256-gdgqFc7CZepy92UV+ZHO0Hqj++N3qj37U7cP5OowzmA=";
+      url = "https://github.com/Hmbown/Codewhale/releases/download/v0.10.5/codewhale-linux-x64";
+      sha256 = "sha256-qa5pCa6VNbm5A1I3X2OWfbjoLRNfwfRblNjZPXQlr10=";
     };
   };
   danime-plus = {
@@ -44,10 +44,10 @@
   };
   gsit = {
     pname = "gsit";
-    version = "3.8.0";
+    version = "3.9.0";
     src = fetchurl {
-      url = "https://github.com/Gecolay/GSit/releases/download/3.8.0/GSit-3.8.0.jar";
-      sha256 = "sha256-ZpggtCBH6sR27HVBQsaC3KTzluC4TxeOeVnPI25kzEo=";
+      url = "https://github.com/Gecolay/GSit/releases/download/3.9.0/GSit-3.9.0.jar";
+      sha256 = "sha256-rsiExpWtpNhYYSnVt8VbEbxpnv14L+LBcJHi/JfqqKY=";
     };
   };
   hush = {
