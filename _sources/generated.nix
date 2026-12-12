@@ -72,30 +72,30 @@
   };
   superpowers = {
     pname = "superpowers";
-    version = "22f0b463e7a5e579904dd6211a520321035526f7";
+    version = "522986dabe61efd8bee711a6ffe30df679cf6195";
     src = fetchFromGitHub {
       owner = "obra";
       repo = "superpowers";
-      rev = "22f0b463e7a5e579904dd6211a520321035526f7";
+      rev = "522986dabe61efd8bee711a6ffe30df679cf6195";
       fetchSubmodules = false;
-      sha256 = "sha256-rP5YsyGuPd9YSW/Fj3aukrq1bLuV+nwwQMK4JaZQgkI=";
+      sha256 = "sha256-uAzQlxQtuWLyT1XQqm/NOSzkT5TXpQgWLH+tUWMiXSM=";
     };
-    date = "2026-11-03";
+    date = "2026-12-11";
   };
   viabackwards = {
     pname = "viabackwards";
-    version = "5.12.3";
+    version = "5.13.0";
     src = fetchurl {
-      url = "https://github.com/ViaVersion/ViaBackwards/releases/download/5.12.3/ViaBackwards-5.12.3.jar";
-      sha256 = "sha256-GB86rb0XLdwYGeIRTQwq7MxkDy8a322SFEv77fGpboM=";
+      url = "https://github.com/ViaVersion/ViaBackwards/releases/download/5.13.0/ViaBackwards-5.13.0.jar";
+      sha256 = "sha256-Kb8qGepMsyApaUBTZG+09gzd9xmHOUwf1uSERIVLwL8=";
     };
   };
   viaversion = {
     pname = "viaversion";
-    version = "5.12.3";
+    version = "5.13.0";
     src = fetchurl {
-      url = "https://github.com/ViaVersion/ViaVersion/releases/download/5.12.3/ViaVersion-5.12.3.jar";
-      sha256 = "sha256-9+4uT1vJ/T+pP09a5+iiKS64rfig+9v/v4gIM7tNclk=";
+      url = "https://github.com/ViaVersion/ViaVersion/releases/download/5.13.0/ViaVersion-5.13.0.jar";
+      sha256 = "sha256-7nAcUYMd9qPkSPy9JVJMRKkf2g9c5DsFzE/jhMRPDG8=";
     };
   };
 }
