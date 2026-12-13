@@ -116,8 +116,39 @@ in
       };
     };
 
-    # Noctalia lock screen hardcodes the "login" PAM service and drives fprintd
-    # directly over D-Bus, so strip pam_fprintd here to prevent duplicate prompts.
-    security.pam.services.login.fprintAuth = false;
+    security.pam.services = {
+      # NixOS 26.11 delegates greetd to `substack login`, but `login` disables
+      # pam_fprintd below. Replace only greetd's auth stack when fprintd is
+      # enabled so empty/wrong passwords fall through to fingerprint auth.
+      greetd = lib.mkIf config.services.fprintd.enable {
+        rules.auth = {
+          login.enable = false;
+          unix = {
+            order = 11700;
+            control = "sufficient";
+            modulePath = config.security.pam.pam_unixModulePath;
+            settings = {
+              likeauth = true;
+              nullok = true;
+              try_first_pass = true;
+            };
+          };
+          fprintd = {
+            order = 11710;
+            control = "sufficient";
+            modulePath = "${config.services.fprintd.package}/lib/security/pam_fprintd.so";
+          };
+          deny = {
+            order = 12500;
+            control = "required";
+            modulePath = "${pkgs.pam}/lib/security/pam_deny.so";
+          };
+        };
+      };
+
+      # Noctalia lock screen hardcodes the "login" PAM service and drives fprintd
+      # directly over D-Bus, so strip pam_fprintd here to prevent duplicate prompts.
+      login.fprintAuth = false;
+    };
   };
 }
