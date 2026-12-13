@@ -82,6 +82,17 @@
     };
     date = "2026-12-11";
   };
+  throttled = {
+    pname = "throttled";
+    version = "v0.14";
+    src = fetchFromGitHub {
+      owner = "erpalma";
+      repo = "throttled";
+      rev = "v0.14";
+      fetchSubmodules = false;
+      sha256 = "sha256-zeGmj9TyefMxsmpniMU/bqIzHKKhHz8QriVvo7D2pn8=";
+    };
+  };
   viabackwards = {
     pname = "viabackwards";
     version = "5.13.0";
