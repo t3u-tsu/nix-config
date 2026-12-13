@@ -1,6 +1,24 @@
 _:
 
 {
+  # nixpkgs still ships throttled 0.13, which omits Whiskey Lake-U (8086:3e34)
+  # from its MCHBAR allowlist and lacks the sysfs backend added in v0.14.
+  nixpkgs.overlays = [
+    (_final: prev: {
+      throttled = prev.throttled.overrideAttrs (
+        finalAttrs: _prevAttrs: {
+          version = "0.14";
+          src = prev.fetchFromGitHub {
+            owner = "erpalma";
+            repo = "throttled";
+            tag = "v${finalAttrs.version}";
+            hash = "sha256-zeGmj9TyefMxsmpniMU/bqIzHKKhHz8QriVvo7D2pn8=";
+          };
+        }
+      );
+    })
+  ];
+
   services = {
     # nixos-hardware pulls TLP in via common/pc/laptop, which excludes
     # power-profiles-daemon and tuned.
@@ -20,9 +38,10 @@ _:
         # XanMod builds with CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y.
         # Under intel_pstate (active mode), governor "performance" forces EPP
         # to "performance" and rejects EPP writes with EBUSY. Setting "powersave"
-        # on both AC and BAT allows HWP to follow EPP hints properly.
+        # across all profiles allows HWP to follow EPP hints properly.
         CPU_SCALING_GOVERNOR_ON_AC = "powersave";
         CPU_SCALING_GOVERNOR_ON_BAT = "powersave";
+        CPU_SCALING_GOVERNOR_ON_SAV = "powersave";
         CPU_ENERGY_PERF_POLICY_ON_AC = "balance_performance";
         CPU_ENERGY_PERF_POLICY_ON_BAT = "balance_power";
         CPU_ENERGY_PERF_POLICY_ON_SAV = "power";
@@ -30,27 +49,30 @@ _:
         # Dynamic boost raises performance on AC during sudden load spikes.
         CPU_HWP_DYN_BOOST_ON_AC = 1;
         CPU_HWP_DYN_BOOST_ON_BAT = 0;
+        CPU_HWP_DYN_BOOST_ON_SAV = 0;
 
-        # Keep AC fan curve gentle by default; Noctalia's widget can lift it to performance.
-        PLATFORM_PROFILE_ON_AC = "balanced";
-        PLATFORM_PROFILE_ON_BAT = "low-power";
+        # TLP 1.10+ maps tlp-pd profiles PRF/BAL/SAV directly to ON_AC/ON_BAT/ON_SAV.
+        PLATFORM_PROFILE_ON_AC = "performance";
+        PLATFORM_PROFILE_ON_BAT = "balanced";
         PLATFORM_PROFILE_ON_SAV = "low-power";
 
         PCIE_ASPM_ON_BAT = "powersave";
+        PCIE_ASPM_ON_SAV = "powersave";
 
         # Synaptics fingerprint reader protocol timeouts on autosuspend.
         USB_DENYLIST = "06cb:00bd";
       };
     };
 
-    # Restart throttled.service after editing these: Nix store paths never
-    # change mtimes, so Autoreload never triggers. Full rationale lives in
-    # docs/hardware/x1c7.md.
+    # Use the sysfs backend (intel-rapl/intel-rapl-mmio + tcc_offset) so XanMod's
+    # CONFIG_IO_STRICT_DEVMEM=y cannot block MMIO writes; undervolt is BIOS-locked
+    # on Whiskey Lake anyway (details in docs/hardware/x1c7.md).
     throttled.extraConfig = ''
       [GENERAL]
       Enabled: True
       Sysfs_Power_Path: /sys/class/power_supply/AC*/online
-      Autoreload: True
+      Autoreload: False
+      Backend: sysfs
 
       [AC]
       Update_Rate_s: 5

@@ -30,6 +30,10 @@
 
   networking.hostName = "x1c7";
 
+  # Elan TrackPoint does not expose Synaptics serio attributes; disable the
+  # dead udev rules enabled by nixos-hardware's thinkpad module.
+  hardware.trackpoint.enable = false;
+
   # Power and thermal management lives in services/power.nix.
   services = {
     logind.settings.Login.HandleLidSwitchExternalPower = "lock";
