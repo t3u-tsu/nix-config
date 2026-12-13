@@ -126,6 +126,27 @@
         },
         "version": "522986dabe61efd8bee711a6ffe30df679cf6195"
     },
+    "throttled": {
+        "cargoLock": null,
+        "date": null,
+        "extract": null,
+        "name": "throttled",
+        "passthru": null,
+        "pinned": false,
+        "src": {
+            "deepClone": false,
+            "fetchSubmodules": false,
+            "leaveDotGit": false,
+            "name": null,
+            "owner": "erpalma",
+            "repo": "throttled",
+            "rev": "v0.14",
+            "sha256": "sha256-zeGmj9TyefMxsmpniMU/bqIzHKKhHz8QriVvo7D2pn8=",
+            "sparseCheckout": [],
+            "type": "github"
+        },
+        "version": "v0.14"
+    },
     "viabackwards": {
         "cargoLock": null,
         "date": null,

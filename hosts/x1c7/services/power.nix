@@ -1,21 +1,28 @@
-_:
+{ lib, ... }:
 
 {
   # nixpkgs still ships throttled 0.13, which omits Whiskey Lake-U (8086:3e34)
-  # from its MCHBAR allowlist and lacks the sysfs backend added in v0.14.
+  # from its MCHBAR allowlist and lacks Backend: sysfs. Fall back to nixpkgs
+  # automatically once it catches up to the nvfetcher version (see #236).
   nixpkgs.overlays = [
     (_final: prev: {
-      throttled = prev.throttled.overrideAttrs (
-        finalAttrs: _prevAttrs: {
-          version = "0.14";
-          src = prev.fetchFromGitHub {
-            owner = "erpalma";
-            repo = "throttled";
-            tag = "v${finalAttrs.version}";
-            hash = "sha256-zeGmj9TyefMxsmpniMU/bqIzHKKhHz8QriVvo7D2pn8=";
-          };
-        }
-      );
+      throttled =
+        let
+          sources = prev.callPackage ../../../_sources/generated.nix { };
+          nvVersion = lib.removePrefix "v" sources.throttled.version;
+        in
+        if lib.versionOlder prev.throttled.version nvVersion then
+          prev.throttled.overrideAttrs (
+            _finalAttrs: prevAttrs: {
+              version = nvVersion;
+              inherit (sources.throttled) src;
+              meta = prevAttrs.meta // {
+                changelog = "https://github.com/erpalma/throttled/releases/tag/${sources.throttled.version}";
+              };
+            }
+          )
+        else
+          prev.throttled;
     })
   ];
 

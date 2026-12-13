@@ -31,6 +31,10 @@ fetch.git = "https://github.com/hamachi25/dAnimePlus.git"
 src.github = "Hmbown/CodeWhale"
 fetch.url = "https://github.com/Hmbown/Codewhale/releases/download/$ver/codewhale-linux-x64"
 
+[throttled]
+src.github = "erpalma/throttled"
+fetch.github = "erpalma/throttled"
+
 # Agent skills
 [hush]
 src.git = "https://github.com/ro80t/hush.git"
