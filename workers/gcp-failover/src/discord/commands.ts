@@ -145,6 +145,7 @@ export async function handleDiscordComponent(
     const enabled = action === "auto_on";
     const stub = getFailoverStub(env);
     await stub.patchState({ autoFailover: enabled, autoResumeAtMs: null });
+    await stub.syncAlarm();
     await stub.appendEvent("auto", enabled ? "Enabled (Discord)" : "Disabled (Discord)").catch(() => {});
     return jsonResponse({
       type: 7,

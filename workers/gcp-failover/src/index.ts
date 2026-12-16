@@ -1,12 +1,11 @@
-import { prodDomains, updateDnsRecords } from "./clients/cloudflare.ts";
-import { getGcpAccessToken, getGceInstance } from "./clients/gcp.ts";
 import { loadConfig, PING_MIN_INTERVAL_MS } from "./config.ts";
-import { COLOR_AMBER, COLOR_RED, notifyDiscord } from "./discord/embeds.ts";
+import { COLOR_RED, notifyDiscord } from "./discord/embeds.ts";
 import { handleDiscord, handleDiscordSync } from "./discord/index.ts";
-import { evaluateFailover } from "./failover.ts";
+import { evaluateFailover, syncSbcDdns } from "./failover.ts";
 import { isAuthorized, jsonResponse } from "./lib/auth.ts";
 import { formatDuration, isIpv4 } from "./lib/format.ts";
 import { getFailoverStub, parseOptionalPingMetrics } from "./state.ts";
+import { collectLiveStatus, computeSbcLiveness, resolveActiveHost } from "./status.ts";
 import type {
   FailoverMode,
   FailoverPatch,
@@ -17,7 +16,6 @@ import { isRecord } from "./types.ts";
 
 export { FailoverState } from "./state.ts";
 
-const DNS_ERROR_NOTIFY_COOLDOWN_MS = 1800_000;
 const MAX_AUTO_RESUME_SEC = 31_536_000;
 
 function normalizePathname(pathname: string): string {
@@ -27,14 +25,11 @@ function normalizePathname(pathname: string): string {
 }
 
 async function handleHealth(env: WorkerEnv): Promise<Response> {
-  const state = await getFailoverStub(env).getState();
-  const pingAgeSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
-  const { failoverAfterSec } = loadConfig(env);
-  const healthy =
-    state.transition === null &&
-    state.mode === "NORMAL" &&
-    pingAgeSec !== null &&
-    pingAgeSec < failoverAfterSec;
+  const stub = getFailoverStub(env);
+  const [state, sbcConn] = await Promise.all([stub.getState(), stub.getAgentConnection("sbc")]);
+  const now = Date.now();
+  const liveness = computeSbcLiveness(state, sbcConn.connected, now, loadConfig(env));
+  const healthy = state.mode === "NORMAL" && state.transition === null && liveness.status === "online";
 
   const status =
     state.transition === "failing_over"
@@ -47,31 +42,39 @@ async function handleHealth(env: WorkerEnv): Promise<Response> {
             ? "healthy"
             : "degraded";
 
-  const activeHost =
-    state.transition === "failing_over"
-      ? "sbc->gcp"
-      : state.transition === "failing_back"
-        ? "gcp->sbc"
-        : state.mode === "FAILOVER"
-          ? "gcp"
-          : "sbc";
-
   const uptime =
     state.modeChangedAtMs !== null
-      ? formatDuration(Math.max(0, Math.floor((Date.now() - state.modeChangedAtMs) / 1000)))
+      ? formatDuration(Math.max(0, Math.floor((now - state.modeChangedAtMs) / 1000)))
       : null;
 
   const body = {
     status,
-    active_host: activeHost,
+    active_host: resolveActiveHost(state),
+    sbc_status: liveness.status,
+    ...(liveness.failoverInSec !== null ? { failover_in_sec: liveness.failoverInSec } : {}),
     uptime,
-    last_heartbeat_ago: pingAgeSec !== null ? formatDuration(pingAgeSec) : null,
+    last_heartbeat_ago: liveness.ageSec !== null ? formatDuration(liveness.ageSec) : null,
     auto_failover: Boolean(state.autoFailover),
   };
   return new Response(`${JSON.stringify(body, null, 2)}\n`, {
     status: healthy ? 200 : 503,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+async function handleWebSocketUpgrade(request: Request, url: URL, env: WorkerEnv): Promise<Response> {
+  if ((request.headers.get("Upgrade") ?? "").toLowerCase() !== "websocket") {
+    return jsonResponse({ error: "upgrade_required" }, 426);
+  }
+  const role = url.searchParams.get("role");
+  if (role !== "sbc" && role !== "gcp") {
+    return jsonResponse({ error: "invalid_role" }, 400);
+  }
+  const expectedToken = role === "sbc" ? env.HEARTBEAT_TOKEN : (env.METRICS_TOKEN ?? env.HEARTBEAT_TOKEN);
+  if (!(await isAuthorized(request, expectedToken))) {
+    return jsonResponse({ error: "unauthorized" }, 401);
+  }
+  return await getFailoverStub(env).fetch(request);
 }
 
 async function handlePing(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
@@ -85,55 +88,14 @@ async function handlePing(request: Request, env: WorkerEnv, ctx: ExecutionContex
   const metrics = await parseOptionalPingMetrics(request, now);
   const { state, needSbcSync, needProdSync } = await stub.recordPing({ now, connectingIp, metrics });
 
-  let dnsSynced: string[] = [];
-  let dnsSyncError: string | null = null;
-  if (connectingIp !== null && (needSbcSync || needProdSync)) {
-    const domainsToSync = [
-      ...(needSbcSync && env.SBC_DNS_HOST ? [env.SBC_DNS_HOST] : []),
-      ...(needProdSync ? prodDomains(env) : []),
-    ];
-    try {
-      dnsSynced = await updateDnsRecords(env, domainsToSync, connectingIp);
-      const latest = await stub.getState();
-      if (needProdSync && latest.mode === "FAILOVER") {
-        // Cron failover won the race while DDNS was in flight; restore prod DNS to GCE.
-        if (latest.gceIp) {
-          await updateDnsRecords(env, prodDomains(env), latest.gceIp);
-        }
-        if (needSbcSync) {
-          await stub.patchState({ sbcSyncedIp: connectingIp });
-        }
-      } else {
-        const syncPatch: FailoverPatch = { lastDnsErrorNotifyMs: null };
-        if (needSbcSync) syncPatch.sbcSyncedIp = connectingIp;
-        if (needProdSync) syncPatch.prodSyncedIp = connectingIp;
-        await stub.patchState(syncPatch);
-        if (dnsSynced.length > 0) {
-          await stub.appendEvent("ddns", `${dnsSynced.join(", ")} -> ${connectingIp}`).catch(() => {});
-        }
-      }
-    } catch (err) {
-      // Leave sbcSyncedIp/prodSyncedIp unchanged so the next heartbeat retries DDNS automatically.
-      dnsSyncError = err instanceof Error ? err.message : String(err);
-      await stub.appendEvent("dns_error", dnsSyncError).catch(() => {});
-      const shouldNotify =
-        current.lastDnsErrorNotifyMs === null || now - current.lastDnsErrorNotifyMs >= DNS_ERROR_NOTIFY_COOLDOWN_MS;
-      if (shouldNotify) {
-        await stub.patchState({ lastDnsErrorNotifyMs: now });
-        ctx.waitUntil(
-          notifyDiscord(env, {
-            title: "DDNS Sync Failed",
-            description: dnsSyncError,
-            color: COLOR_AMBER,
-            fields: [
-              { name: "Target IP", value: connectingIp, inline: true },
-              { name: "Domains", value: domainsToSync.join(", ") || "none", inline: false },
-            ],
-          }),
-        );
-      }
-    }
-  }
+  const { dnsSynced, dnsSyncError } = await syncSbcDdns(env, stub, {
+    connectingIp,
+    now,
+    needSbcSync,
+    needProdSync,
+    lastDnsErrorNotifyMs: current.lastDnsErrorNotifyMs,
+    schedule: (promise) => ctx.waitUntil(promise),
+  });
 
   return jsonResponse({
     ok: true,
@@ -155,28 +117,22 @@ async function handleMetrics(request: Request, env: WorkerEnv): Promise<Response
 }
 
 async function handleStatus(env: WorkerEnv): Promise<Response> {
-  const state = await getFailoverStub(env).getState();
-  const token = await getGcpAccessToken(env);
-  const gce = await getGceInstance(env, token);
-  const ageSec = state.lastPingMs !== null ? Math.floor((Date.now() - state.lastPingMs) / 1000) : null;
+  const { report, state } = await collectLiveStatus(env);
   return jsonResponse({
-    mode: state.mode,
-    autoFailover: Boolean(state.autoFailover),
-    autoResumeAtIso: state.autoResumeAtMs !== null ? new Date(state.autoResumeAtMs).toISOString() : null,
-    lastPingIso: state.lastPingMs !== null ? new Date(state.lastPingMs).toISOString() : null,
-    ageSec,
-    sbcIp: state.sbcIp,
+    ...report,
+    lastPingIso: report.sbc.lastPingIso,
+    ageSec: report.sbc.ageSec,
+    sbcIp: report.sbc.ip,
     sbcSyncedIp: state.sbcSyncedIp,
     prodSyncedIp: state.prodSyncedIp,
-    gceStatus: gce.status,
-    gceIp: gce.externalIp,
-    sbcMetrics: state.sbcMetrics,
-    gcpMetrics: state.gcpMetrics,
-    metrics: state.mode === "FAILOVER" ? state.gcpMetrics : state.sbcMetrics,
+    gceStatus: report.gcp.gceStatus,
+    gceIp: report.gcp.gceIp,
+    sbcMetrics: report.sbc.metrics,
+    gcpMetrics: report.gcp.metrics,
+    metrics: report.mode === "FAILOVER" ? report.gcp.metrics : report.sbc.metrics,
     metricsTokenDedicated: Boolean(env.METRICS_TOKEN),
     lastAction: state.lastAction,
     lastActionAt: state.lastActionAt,
-    events: state.events,
   });
 }
 
@@ -293,6 +249,7 @@ async function handleMode(request: Request, env: WorkerEnv): Promise<Response> {
     patch.gceIp = body.gceIp;
   }
   const next = await stub.patchState(patch);
+  await stub.syncAlarm();
   if (modeChanged) {
     await stub.appendEvent("mode", `${state.mode} -> ${mode}`).catch(() => {});
   }
@@ -315,6 +272,9 @@ const worker: ExportedHandler<WorkerEnv> = {
     try {
       if (route === "GET /health") {
         return await handleHealth(env);
+      }
+      if (route === "GET /ws") {
+        return await handleWebSocketUpgrade(request, url, env);
       }
       if (route === "POST /discord") {
         return await handleDiscord(request, env, ctx);

@@ -8,6 +8,16 @@ import type { FailoverPatch, HostMetrics, WorkerEnv } from "../src/types.ts";
 
 register("./cf-loader.mjs", import.meta.url);
 
+interface FakeWsHandle extends WebSocket {
+  sent: string[];
+  closed: boolean;
+  closeCode: number | null;
+  closeReason: string | null;
+  peer: FakeWsHandle | null;
+  _onSend: ((text: string) => void) | null;
+  _onClose: ((ws: FakeWsHandle, code: number, reason: string) => void) | null;
+}
+
 interface MockCall {
   target: string;
   method: string;
@@ -18,6 +28,7 @@ interface FetchControl {
   fixedStatus: string | null;
   natIp: string;
   stopStatus: number;
+  dnsRecords: Record<string, string | null>;
 }
 
 function asWorkerEnv(env: object): WorkerEnv {
@@ -58,6 +69,7 @@ function flushAsyncWork(): Promise<void> {
   const config = await import("../src/config.ts");
   const stateMod = await import("../src/state.ts");
   const failoverMod = await import("../src/failover.ts");
+  const embedsMod = await import("../src/discord/embeds.ts");
   const workerModule = await import("../src/index.ts");
 
   const fetchHandler = workerModule.default.fetch;
@@ -91,8 +103,12 @@ function flushAsyncWork(): Promise<void> {
     private_key: await generateTestSaKey(),
   });
 
-  function newDurableObject(env: Record<string, unknown> = {}) {
+  function createDoHarness(env: Record<string, unknown> = {}) {
     const storageMap = new Map<string, unknown>();
+    const accepted = new Map<FakeWsHandle, string[]>();
+    const pendingWaitUntil: Promise<unknown>[] = [];
+    let alarmMs: number | null = null;
+
     const ctx = {
       storage: {
         get: async (key: string) => storageMap.get(key),
@@ -102,9 +118,49 @@ function flushAsyncWork(): Promise<void> {
         delete: async (key: string) => {
           storageMap.delete(key);
         },
+        getAlarm: async () => alarmMs,
+        setAlarm: async (scheduledTime: number | Date) => {
+          alarmMs = scheduledTime instanceof Date ? scheduledTime.getTime() : scheduledTime;
+        },
+        deleteAlarm: async () => {
+          alarmMs = null;
+        },
+      },
+      acceptWebSocket: (ws: FakeWsHandle, tags: string[] = []) => {
+        accepted.set(ws, [...tags]);
+        ws._onClose = (closedWs) => {
+          accepted.delete(closedWs);
+        };
+      },
+      getWebSockets: (tag?: string): FakeWsHandle[] => {
+        const list: FakeWsHandle[] = [];
+        for (const [ws, tags] of accepted.entries()) {
+          if (tag === undefined || tags.includes(tag)) {
+            list.push(ws);
+          }
+        }
+        return list;
+      },
+      waitUntil: (promise: Promise<unknown>) => {
+        pendingWaitUntil.push(promise);
       },
     };
-    return new stateMod.FailoverState(asDurableObjectState(ctx), asWorkerEnv(env));
+    const stub = new stateMod.FailoverState(asDurableObjectState(ctx), asWorkerEnv(env));
+    return {
+      stub,
+      getAlarm: () => alarmMs,
+      getWebSockets: (tag?: string) => ctx.getWebSockets(tag),
+      flushWaitUntil: async () => {
+        while (pendingWaitUntil.length > 0) {
+          const batch = pendingWaitUntil.splice(0, pendingWaitUntil.length);
+          await Promise.allSettled(batch);
+        }
+      },
+    };
+  }
+
+  function newDurableObject(env: Record<string, unknown> = {}) {
+    return createDoHarness(env).stub;
   }
 
   async function seededStub(initialPatch: Record<string, unknown> = {}) {
@@ -113,19 +169,37 @@ function flushAsyncWork(): Promise<void> {
     return stub;
   }
 
-  function workerEnv({ stub, overrides = {} }: { stub?: object; overrides?: Record<string, unknown> } = {}) {
-    const doStub = stub ?? newDurableObject();
-    return {
+  function workerEnv({
+    stub,
+    overrides = {},
+  }: { stub?: object; overrides?: Record<string, unknown> } = {}) {
+    const baseEnv: Record<string, unknown> = {
       HEARTBEAT_TOKEN: "heartbeat-token",
       METRICS_TOKEN: "metrics-token",
       ADMIN_TOKEN: "admin-token",
       CF_API_TOKEN: "cf-token",
       CF_ZONE_NAME: "example.test",
+      SBC_DNS_HOST: "sbc.example.test",
       PROD_DOMAINS: "app.example.test",
       GCP_SA_KEY: TEST_GCP_SA_KEY,
-      FAILOVER_DO: { idFromName: () => "torii-chan", get: () => doStub },
       ...GCE_ENV,
       ...overrides,
+    };
+    const doStub = stub ?? newDurableObject(baseEnv);
+    baseEnv["FAILOVER_DO"] = { idFromName: () => "torii-chan", get: () => doStub };
+    return baseEnv as {
+      HEARTBEAT_TOKEN: string;
+      METRICS_TOKEN: string | undefined;
+      ADMIN_TOKEN: string;
+      CF_API_TOKEN: string;
+      CF_ZONE_NAME: string;
+      SBC_DNS_HOST: string;
+      PROD_DOMAINS: string;
+      GCP_SA_KEY: string;
+      FAILOVER_DO: { idFromName: () => string; get: () => object };
+      GCP_PROJECT_ID: string;
+      GCP_ZONE: string;
+      GCP_INSTANCE: string;
     };
   }
 
@@ -165,6 +239,7 @@ function flushAsyncWork(): Promise<void> {
       fixedStatus: null,
       natIp: "203.0.113.5",
       stopStatus: 200,
+      dnsRecords: {},
       ...controlOverrides,
     };
     const calls: MockCall[] = [];
@@ -192,6 +267,13 @@ function flushAsyncWork(): Promise<void> {
         return jsonRes(200, { success: true, result: [{ id: "zone-123" }] });
       }
       if (target.includes("/dns_records")) {
+        if (method === "GET") {
+          const name = new URL(target).searchParams.get("name");
+          const ip = name !== null ? control.dnsRecords[name] : undefined;
+          if (typeof ip === "string") {
+            return jsonRes(200, { success: true, result: [{ id: `rec-${name}`, name, content: ip }] });
+          }
+        }
         return jsonRes(200, { success: true, result: [] });
       }
       return jsonRes(200, { success: true, result: null });
@@ -204,7 +286,7 @@ function flushAsyncWork(): Promise<void> {
       failoverAfterSec: config.FAILOVER_AFTER_SEC,
       failbackStableSec: config.FAILBACK_STABLE_SEC,
     });
-    assert.equal(config.FAILOVER_AFTER_SEC, 180);
+    assert.equal(config.FAILOVER_AFTER_SEC, 90);
     assert.equal(config.FAILBACK_STABLE_SEC, 300);
     assert.equal(config.DISCORD_API_BASE, "https://discord.com/api/v10");
     assert.equal(config.FETCH_TIMEOUT_MS, 10000);
@@ -215,7 +297,7 @@ function flushAsyncWork(): Promise<void> {
       failbackStableSec: 45,
     });
     assert.deepEqual(config.loadConfig(asWorkerEnv({ FAILOVER_AFTER_SEC: "" })), {
-      failoverAfterSec: 180,
+      failoverAfterSec: 90,
       failbackStableSec: 300,
     });
 
@@ -740,5 +822,450 @@ function flushAsyncWork(): Promise<void> {
     assert.ok(state.sbcMetrics !== null);
     assert.equal(state.sbcMetrics.uptimeSec, 60);
     assert.equal(state.sbcMetrics.cpuTempC, 42);
+  });
+
+  function createWsEnv(overrides: Record<string, unknown> = {}) {
+    const baseOverrides: Record<string, unknown> = {
+      HEARTBEAT_TOKEN: "heartbeat-token",
+      METRICS_TOKEN: "metrics-token",
+      ADMIN_TOKEN: "admin-token",
+      CF_API_TOKEN: "cf-token",
+      CF_ZONE_NAME: "example.test",
+      SBC_DNS_HOST: "sbc.example.test",
+      PROD_DOMAINS: "app.example.test",
+      GCP_SA_KEY: TEST_GCP_SA_KEY,
+      ...GCE_ENV,
+      ...overrides,
+    };
+    const harness = createDoHarness(baseOverrides);
+    baseOverrides["FAILOVER_DO"] = { idFromName: () => "torii-chan", get: () => harness.stub };
+    return { harness, env: asWorkerEnv(baseOverrides) };
+  }
+
+  function wsUpgradeRequest(
+    role: string,
+    { token, ip = "203.0.113.10", upgrade = true }: { token?: string; ip?: string; upgrade?: boolean } = {},
+  ): FetchRequest {
+    const headers: Record<string, string> = {};
+    if (upgrade) headers["Upgrade"] = "websocket";
+    if (ip) headers["CF-Connecting-IP"] = ip;
+    return workerRequest(`/torii-chan/ws?role=${encodeURIComponent(role)}`, {
+      method: "GET",
+      token,
+      headers,
+    });
+  }
+
+  test("GET /torii-chan/ws enforces Upgrade header, role validation, and token separation", async (t) => {
+    mockGcpCloudflareFetch(t);
+    const { harness, env } = createWsEnv();
+
+    const noUpgrade = await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "heartbeat-token", upgrade: false }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(noUpgrade.status, 426);
+
+    const badRole = await fetchHandler(
+      wsUpgradeRequest("invalid", { token: "heartbeat-token" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(badRole.status, 400);
+
+    const sbcWrongToken = await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "metrics-token" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(sbcWrongToken.status, 401);
+
+    const gcpWrongToken = await fetchHandler(
+      wsUpgradeRequest("gcp", { token: "heartbeat-token" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(gcpWrongToken.status, 401);
+
+    const sbcOk = await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "heartbeat-token", ip: "203.0.113.10" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(sbcOk.status, 101);
+    assert.ok(sbcOk.webSocket !== null && sbcOk.webSocket !== undefined);
+    await harness.flushWaitUntil();
+
+    const firstServerWs = harness.getWebSockets("sbc")[0];
+    assert.ok(firstServerWs !== undefined);
+
+    const sbcReplaced = await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "heartbeat-token", ip: "203.0.113.11" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(sbcReplaced.status, 101);
+    assert.equal(firstServerWs.closed, true);
+    assert.equal(firstServerWs.closeCode, 1000);
+    assert.equal(firstServerWs.closeReason, "replaced");
+    assert.equal(harness.getWebSockets("sbc").length, 1);
+
+    const gcpOk = await fetchHandler(
+      wsUpgradeRequest("gcp", { token: "metrics-token", ip: "198.51.100.5" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(gcpOk.status, 101);
+    assert.equal(harness.getWebSockets("gcp").length, 1);
+
+    const legacy = createWsEnv({ METRICS_TOKEN: undefined });
+    const gcpFallback = await fetchHandler(
+      wsUpgradeRequest("gcp", { token: "heartbeat-token", ip: "198.51.100.6" }),
+      legacy.env,
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(gcpFallback.status, 101);
+  });
+
+  test("WebSocket ping replies pong, updates lastPingMs, and refreshes Watchdog Alarm", async (t) => {
+    mockGcpCloudflareFetch(t);
+    const { harness, env } = createWsEnv();
+
+    const res = await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "heartbeat-token", ip: "203.0.113.20" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(res.status, 101);
+    await harness.flushWaitUntil();
+
+    const serverWs = harness.getWebSockets("sbc")[0];
+    assert.ok(serverWs !== undefined);
+    const alarmBefore = harness.getAlarm();
+    assert.ok(alarmBefore !== null);
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await harness.stub.webSocketMessage(serverWs, "ping");
+
+    assert.equal(serverWs.sent.at(-1), "pong");
+    const alarmAfter = harness.getAlarm();
+    assert.ok(alarmAfter !== null && alarmAfter >= alarmBefore);
+    const state = await harness.stub.getState();
+    assert.equal(state.sbcIp, "203.0.113.20");
+    assert.equal(state.sbcDisconnectedAtMs, null);
+    assert.ok(state.lastPingMs !== null);
+  });
+
+  test("requestLiveMetrics performs sys_req/sys_res RPC and never falls back to stale cache", async (t) => {
+    mockGcpCloudflareFetch(t);
+    const { harness, env } = createWsEnv();
+
+    const staleMetrics: HostMetrics = {
+      host: "sbc",
+      uptimeSec: 12,
+      load: [9.9, 9.9, 9.9],
+      memTotalMb: 1024,
+      memAvailMb: 100,
+      diskUsedPct: 99,
+      cpuTempC: 88,
+      services: { nginx: "active" },
+      reportedAtIso: "2020-01-01T00:00:00.000Z",
+    };
+    await harness.stub.patchState(asFailoverPatch({ sbcMetrics: staleMetrics }));
+
+    const offlineReport = await harness.stub.requestLiveMetrics("sbc", 50);
+    assert.equal(offlineReport.connected, false);
+    assert.equal(offlineReport.metrics, null);
+
+    await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "heartbeat-token", ip: "203.0.113.30" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    await harness.flushWaitUntil();
+
+    const serverWs = harness.getWebSockets("sbc")[0];
+    assert.ok(serverWs !== undefined);
+
+    serverWs._onSend = (raw: string) => {
+      const msg: unknown = JSON.parse(raw);
+      if (isRecord(msg) && msg["type"] === "sys_req" && typeof msg["id"] === "string") {
+        void harness.stub.webSocketMessage(
+          serverWs,
+          JSON.stringify({
+            type: "sys_res",
+            id: msg["id"],
+            metrics: {
+              host: "sbc-live",
+              uptimeSec: 420,
+              load: [0.2, 0.3, 0.4],
+              memTotalMb: 4096,
+              memAvailMb: 2048,
+              diskUsedPct: 35,
+              cpuTempC: 44.5,
+              services: { "torii-agent": "active" },
+            },
+          }),
+        );
+      }
+    };
+
+    const liveReport = await harness.stub.requestLiveMetrics("sbc", 500);
+    assert.equal(liveReport.connected, true);
+    assert.equal(liveReport.ip, "203.0.113.30");
+    assert.ok(liveReport.metrics !== null);
+    assert.equal(liveReport.metrics.host, "sbc-live");
+    assert.equal(liveReport.metrics.uptimeSec, 420);
+    assert.equal(liveReport.timedOut, undefined);
+
+    serverWs._onSend = null;
+    const timedOutReport = await harness.stub.requestLiveMetrics("sbc", 30);
+    assert.equal(timedOutReport.connected, true);
+    assert.equal(timedOutReport.metrics, null);
+    assert.equal(timedOutReport.timedOut, true);
+  });
+
+  test("alarm() sweeps half-open sockets after heartbeat timeout", async (t) => {
+    mockGcpCloudflareFetch(t);
+    const { harness, env } = createWsEnv({ FAILOVER_AFTER_SEC: "60" });
+
+    await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "heartbeat-token", ip: "203.0.113.40" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    await harness.flushWaitUntil();
+
+    const serverWs = harness.getWebSockets("sbc")[0];
+    assert.ok(serverWs !== undefined);
+
+    const staleTime = Date.now() - 120_000;
+    serverWs.serializeAttachment({
+      role: "sbc",
+      ip: "203.0.113.40",
+      connectedAtMs: staleTime,
+      lastSeenMs: staleTime,
+    });
+    await harness.stub.patchState(asFailoverPatch({ lastPingMs: staleTime, autoFailover: false }));
+
+    await harness.stub.alarm();
+
+    assert.equal(serverWs.closed, true);
+    assert.equal(serverWs.closeCode, 1011);
+    assert.equal(serverWs.closeReason, "heartbeat_timeout");
+    const state = await harness.stub.getState();
+    assert.ok(state.sbcDisconnectedAtMs !== null);
+    assert.equal(harness.getWebSockets("sbc").length, 0);
+  });
+
+  test("WS disconnect returns /health 503 immediately, schedules grace alarm, and triggers failover", async (t) => {
+    const { calls } = mockGcpCloudflareFetch(t, { statusSequence: ["TERMINATED"], natIp: "198.51.100.77" });
+    const { harness, env } = createWsEnv({ FAILOVER_AFTER_SEC: "90" });
+
+    await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "heartbeat-token", ip: "203.0.113.50" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    await harness.flushWaitUntil();
+
+    const healthyRes = await fetchHandler(
+      workerRequest("/torii-chan/health", { method: "GET" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(healthyRes.status, 200);
+    assert.equal((await jsonBody(healthyRes))["status"], "healthy");
+
+    const serverWs = harness.getWebSockets("sbc")[0];
+    assert.ok(serverWs !== undefined);
+    const lastPingBefore = Date.now() - 20_000;
+    await harness.stub.patchState(asFailoverPatch({ lastPingMs: lastPingBefore }));
+    await harness.stub.webSocketClose(serverWs, 1006, "network_drop", false);
+
+    const stateAfterDisconnect = await harness.stub.getState();
+    assert.ok(stateAfterDisconnect.sbcDisconnectedAtMs !== null);
+    const scheduledAlarm = harness.getAlarm();
+    assert.equal(scheduledAlarm, lastPingBefore + 90_000);
+    assert.equal(await harness.stub.syncAlarm(), lastPingBefore + 90_000);
+
+    const degradedRes = await fetchHandler(
+      workerRequest("/torii-chan/health", { method: "GET" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(degradedRes.status, 503);
+    const degradedBody = await jsonBody(degradedRes);
+    assert.equal(degradedBody["status"], "degraded");
+    assert.equal(degradedBody["sbc_status"], "disconnected");
+    assert.equal(typeof degradedBody["failover_in_sec"], "number");
+
+    await harness.stub.patchState(asFailoverPatch({ lastPingMs: Date.now() - 95_000 }));
+    await harness.stub.alarm();
+
+    const afterFailover = await harness.stub.getState();
+    assert.equal(afterFailover.mode, "FAILOVER");
+    assert.equal(afterFailover.gceIp, "198.51.100.77");
+    assert.ok(calls.some((c) => c.method === "POST" && c.target.includes("/instances/torii-chan-gcp/start")));
+  });
+
+  test("SBC reconnect in FAILOVER sets recoveredSinceMs and alarm() completes failback after stable window", async (t) => {
+    const { calls } = mockGcpCloudflareFetch(t, { fixedStatus: "TERMINATED" });
+    const { harness, env } = createWsEnv({ FAILOVER_AFTER_SEC: "90", FAILBACK_STABLE_SEC: "300" });
+
+    await harness.stub.patchState(
+      asFailoverPatch({
+        mode: "FAILOVER",
+        sbcIp: "203.0.113.60",
+        gceIp: "198.51.100.88",
+        lastPingMs: Date.now() - 600_000,
+      }),
+    );
+
+    await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "heartbeat-token", ip: "203.0.113.60" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    await harness.flushWaitUntil();
+
+    const recoveringState = await harness.stub.getState();
+    assert.equal(recoveringState.mode, "FAILOVER");
+    assert.ok(recoveringState.recoveredSinceMs !== null);
+
+    await harness.stub.patchState(asFailoverPatch({ recoveredSinceMs: Date.now() - 310_000 }));
+    await harness.stub.alarm();
+
+    const afterFailback = await harness.stub.getState();
+    assert.equal(afterFailback.mode, "NORMAL");
+    assert.equal(afterFailback.gceIp, null);
+    assert.equal(afterFailback.prodSyncedIp, "203.0.113.60");
+    assert.ok(calls.some((c) => c.method === "POST" && c.target.includes("/dns_records")));
+  });
+
+  test("GET /torii-chan/status and Discord embeds report live DNS and no stale metrics on disconnect", async (t) => {
+    mockGcpCloudflareFetch(t, {
+      fixedStatus: "TERMINATED",
+      dnsRecords: {
+        "app.example.test": "203.0.113.70",
+        "sbc.example.test": "203.0.113.70",
+      },
+    });
+    const { harness, env } = createWsEnv();
+
+    await harness.stub.patchState(
+      asFailoverPatch({
+        mode: "NORMAL",
+        sbcIp: "203.0.113.70",
+        lastPingMs: Date.now() - 10_000,
+        sbcDisconnectedAtMs: Date.now() - 5_000,
+        sbcMetrics: {
+          host: "stale-sbc",
+          uptimeSec: 999,
+          load: [1, 1, 1],
+          memTotalMb: 1024,
+          memAvailMb: 512,
+          diskUsedPct: 50,
+          cpuTempC: 50,
+          services: { nginx: "active" },
+          reportedAtIso: "2020-01-01T00:00:00.000Z",
+        },
+      }),
+    );
+
+    const statusRes = await fetchHandler(
+      workerRequest("/torii-chan/status", { method: "GET", token: "admin-token" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(statusRes.status, 200);
+    const body = await jsonBody(statusRes);
+    assert.equal(body["mode"], "NORMAL");
+    assert.equal(body["activeHost"], "sbc");
+    assert.equal(body["sbcMetrics"], null);
+    assert.equal(body["metrics"], null);
+    assert.ok(isRecord(body["sbc"]));
+    assert.equal(body["sbc"]["status"], "disconnected");
+    assert.equal(body["sbc"]["metrics"], null);
+    assert.ok(isRecord(body["dns"]));
+    assert.equal(body["dns"]["prodSynced"], true);
+    assert.equal(body["dns"]["sbcSynced"], true);
+
+    const statusEmbed = await embedsMod.buildStatusEmbed(env);
+    const sbcField = statusEmbed.fields?.find((f) => f.name === "SBC");
+    const dnsField = statusEmbed.fields?.find((f) => f.name === "DNS");
+    assert.ok(sbcField !== undefined && sbcField.value.includes("Disconnected (failover in"));
+    assert.ok(dnsField !== undefined && dnsField.value.includes("Synced"));
+
+    const sysEmbed = await embedsMod.buildSysEmbed(env, "sbc");
+    const sysStatusField = sysEmbed.fields?.find((f) => f.name === "Status");
+    assert.ok(sysStatusField !== undefined && sysStatusField.value.includes("Disconnected (failover in"));
+    assert.equal(sysEmbed.fields?.find((f) => f.name === "Uptime"), undefined);
+  });
+
+  test("WS ping retries DDNS sync after transient Cloudflare API failure on connect", async (t) => {
+    let failDns = true;
+    t.mock.method(globalThis, "fetch", async (url: unknown, init: unknown = {}): Promise<Response> => {
+      const target = String(url);
+      const method = fetchMethod(init);
+      if (target.startsWith("https://api.cloudflare.com/client/v4/zones?")) {
+        return jsonRes(200, { success: true, result: [{ id: "zone-123" }] });
+      }
+      if (target.includes("/dns_records")) {
+        if (failDns && method !== "GET") {
+          return jsonRes(500, { success: false, errors: [{ message: "transient cf error" }] });
+        }
+        return jsonRes(200, { success: true, result: [] });
+      }
+      return jsonRes(200, { success: true, result: null });
+    });
+
+    const { harness, env } = createWsEnv();
+    await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "heartbeat-token", ip: "203.0.113.80" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    await harness.flushWaitUntil();
+
+    const afterConnect = await harness.stub.getState();
+    assert.equal(afterConnect.sbcSyncedIp, null);
+    assert.equal(afterConnect.prodSyncedIp, null);
+
+    failDns = false;
+    const serverWs = harness.getWebSockets("sbc")[0];
+    assert.ok(serverWs !== undefined);
+    await harness.stub.webSocketMessage(serverWs, "ping");
+    await harness.flushWaitUntil();
+
+    const afterPing = await harness.stub.getState();
+    assert.equal(afterPing.sbcSyncedIp, "203.0.113.80");
+    assert.equal(afterPing.prodSyncedIp, "203.0.113.80");
+  });
+
+  test("in-flight requestLiveMetrics resolves immediately when socket closes", async (t) => {
+    mockGcpCloudflareFetch(t);
+    const { harness, env } = createWsEnv();
+
+    await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "heartbeat-token", ip: "203.0.113.90" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    await harness.flushWaitUntil();
+
+    const serverWs = harness.getWebSockets("sbc")[0];
+    assert.ok(serverWs !== undefined);
+
+    const startedAt = Date.now();
+    const pendingPromise = harness.stub.requestLiveMetrics("sbc", 2_500);
+    await harness.stub.webSocketClose(serverWs, 1006, "abrupt_drop", false);
+
+    const report = await pendingPromise;
+    const elapsedMs = Date.now() - startedAt;
+    assert.equal(report.metrics, null);
+    assert.equal(report.timedOut, undefined);
+    assert.ok(elapsedMs < 500, `Expected immediate resolution, took ${elapsedMs}ms`);
   });
 })();

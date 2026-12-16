@@ -21,34 +21,46 @@
     };
 
     heartbeat = {
-      enable = lib.mkEnableOption "SBC liveness heartbeat timer (physical SBC only; never enable on GCP standby)";
+      enable = lib.mkEnableOption "SBC liveness WebSocket agent (physical SBC only; never enable on GCP standby)";
 
       url = lib.mkOption {
         type = lib.types.str;
         default = "https://099102.xyz/torii-chan/ping";
-        description = "Heartbeat Worker endpoint URL";
+        description = "Heartbeat Worker HTTP endpoint URL (used to derive wsUrl when wsUrl is null)";
+      };
+
+      wsUrl = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Explicit WebSocket endpoint URL for the SBC agent; derived from url when null";
       };
 
       interval = lib.mkOption {
         type = lib.types.str;
         default = "30s";
-        description = "Systemd timer interval between heartbeat pings";
+        description = "WebSocket ping interval for the SBC agent";
       };
     };
 
     metrics = {
-      enable = lib.mkEnableOption "GCP standby metrics reporter (sends system metrics only; never affects failover liveness)";
+      enable = lib.mkEnableOption "GCP standby WebSocket agent (reports metrics on demand; never affects failover liveness)";
 
       url = lib.mkOption {
         type = lib.types.str;
         default = "https://099102.xyz/torii-chan/metrics";
-        description = "Standby metrics Worker endpoint URL";
+        description = "Standby metrics Worker HTTP endpoint URL (used to derive wsUrl when wsUrl is null)";
+      };
+
+      wsUrl = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Explicit WebSocket endpoint URL for the GCP agent; derived from url when null";
       };
 
       interval = lib.mkOption {
         type = lib.types.str;
         default = "30s";
-        description = "Systemd timer interval between metrics reports";
+        description = "WebSocket ping interval for the GCP agent";
       };
     };
   };

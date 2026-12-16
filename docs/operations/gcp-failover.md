@@ -15,7 +15,8 @@ OpenTofu のリソース定義と初期構築は [terraform/README.md](../../ter
 just gcp status
 ```
 
-- GCE インスタンスの状態・エフェメラル IP と，本番 DNS (`torii-chan.t3u.uk`, `mc.t3u.uk`, `torii-chan-sbc.t3u.uk`) の解決結果を一覧表示する．
+- `ADMIN_TOKEN` が利用可能な場合は，Worker の統合リアルタイムビュー (SBC / GCP のライブメトリクス，Cloudflare DNS 同期状態，切替・復帰カウントダウン，直近イベント) に加えて公開 DNS (`1.1.1.1`) の解決結果を一覧表示する．
+- 未認証時は `gcloud` による GCE インスタンス状態・エフェメラル IP と公開 DNS (`torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk`, `torii-chan-sbc.t3u.uk`) の解決結果のみを表示する．
 - フェイルオーバー後と切り戻し後の双方で実行し，インスタンス状態と解決先 IP の整合を確認する．
 
 ## 手動フェイルオーバー
@@ -84,12 +85,11 @@ just gcp auto on
 
 | 項目 | 設定値 | 挙動 |
 | :--- | :--- | :--- |
-| ハートビート送信 | `30s` | SBC の `torii-chan-heartbeat.timer` が送信 (`my.services.gateway.heartbeat.interval`) |
-| GCP メトリクス送信 | `30s` | `torii-chan-gcp` の `torii-chan-metrics.timer` が稼働中のみ送信 (死活判定・DDNS 非関与) |
-| Worker 監視周期 | Cron `* * * * *` (1 分) | 死活状態と復帰条件を評価 |
-| 障害判定 | `FAILOVER_AFTER_SEC = 180` (3 分) | ハートビート途絶で `FAILOVER` へ移行し，GCE VM を起動して本番 A レコードを切替 |
-| 復帰判定 | `FAILBACK_STABLE_SEC = 300` (5 分) | `FAILOVER` 中の継続受信で GCE VM を停止し，本番 A レコードを SBC IP へ復元して `NORMAL` へ復帰 |
-| 自動実行スイッチ | `autoFailover` (既定 `true`) | `false` 中は Cron の閾値判定を停止し，`just gcp auto on\|off` や `/torii auto <enabled>` で即時切替 (`autoResumeSec` 指定時は期限後に自動復帰) |
+| エージェント常駐接続 | `30s` ping/pong | `torii-chan-agent.service` が Worker へ常駐 WSS 接続を維持 (`my.services.gateway.heartbeat.interval` / `metrics.interval`)．SBC (`role=sbc`) は死活・DDNS・メトリクス応答，GCP (`role=gcp`) は稼働中のみメトリクス応答し死活・DDNS 非関与 |
+| Worker 監視周期 | DO Alarm Watchdog + Cron `* * * * *` (1 分) | 切断検知・閾値到達時に Durable Object Alarm で評価し，遷移中は 15 秒間隔で再試行 (1 分 Cron はフォールバック) |
+| 障害判定 | `FAILOVER_AFTER_SEC = 90` (90 秒) | SBC の WebSocket 切断・無応答が 90 秒継続すると `FAILOVER` へ移行し，GCE VM を起動して本番 A レコードを切替 |
+| 復帰判定 | `FAILBACK_STABLE_SEC = 300` (5 分) | `FAILOVER` 中に SBC 接続が 5 分間継続すると GCE VM を停止し，本番 A レコードを SBC IP へ復元して `NORMAL` へ復帰 |
+| 自動実行スイッチ | `autoFailover` (既定 `true`) | `false` 中は Alarm と Cron の閾値判定を停止し，`just gcp auto on\|off` や `/torii auto <enabled>` で即時切替 (`autoResumeSec` 指定時は期限後に自動復帰) |
 
 ## 運用上の注意
 
