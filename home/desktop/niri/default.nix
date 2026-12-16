@@ -19,12 +19,19 @@ let
     home-directory = config.home.homeDirectory;
     cursor-theme = config.my.home.desktop.theme.cursor.name;
     cursor-size = toString config.my.home.desktop.theme.cursor.size;
+    tablet-default-mapping =
+      if cfg.defaultTabletOutput != null then
+        ''map-to-output "${cfg.defaultTabletOutput}"''
+      else
+        "map-to-focused-output";
   };
   templateVarNames = builtins.attrNames templateVars;
   placeholders = map (name: "@${name}@") templateVarNames;
   replacements = map (name: templateVars.${name}) templateVarNames;
 in
 {
+  imports = [ ./tablet.nix ];
+
   options.my.home.desktop.niri = {
     enable = lib.mkEnableOption "Niri scrollable-tiling Wayland compositor";
   };

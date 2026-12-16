@@ -23,6 +23,7 @@ in
     ./chromium.nix
     ./bitwarden.nix
     ./oo7.nix
+    ./tablet
   ];
 
   options.my.services.desktop = {
@@ -51,6 +52,7 @@ in
         chromium.enable = lib.mkDefault true;
         bitwarden.enable = lib.mkDefault true;
         oo7.enable = lib.mkDefault true;
+        tablet.enable = lib.mkDefault true;
 
         gaming.enable = lib.mkDefault cfg.full.enable;
         unity.enable = lib.mkDefault cfg.full.enable;

@@ -1,0 +1,203 @@
+const DEFAULT_OUTPUT = '@default-output@'
+const FLASH_COLOR = '@flash-color@'
+
+func defaultOutput() {
+  # Split the placeholder literal so Nix replaceStrings only substitutes DEFAULT_OUTPUT.
+  if (DEFAULT_OUTPUT === '' or DEFAULT_OUTPUT === '@' ++ 'default-output@') {
+    return ('')
+  }
+  return (DEFAULT_OUTPUT)
+}
+
+func flashColor() {
+  if (FLASH_COLOR === '' or FLASH_COLOR === '@' ++ 'flash-color@') {
+    return ('#ffc799')
+  }
+  return (FLASH_COLOR)
+}
+
+func configDir() {
+  var xdg = get(ENV, 'XDG_CONFIG_HOME', '')
+  if (xdg !== '') {
+    return (xdg)
+  }
+  return ("$[ENV.HOME]/.config")
+}
+
+func tabletConfigPath() {
+  return ("$[configDir()]/niri/tablet.kdl")
+}
+
+proc flashOutput(output_name) {
+  if (output_name === '') {
+    return
+  }
+  var color = flashColor()
+  fork {
+    shopt --unset verbose_errexit {
+      try { niri-output-flash $output_name $color </dev/null >/dev/null 2>&1 }
+    }
+  }
+}
+
+proc focusedOutputName(; out) {
+  var focused = null
+  shopt --unset verbose_errexit {
+    try { niri msg -j focused-output | json read (&focused) }
+  }
+  if (focused !== null) {
+    call out->setValue(get(focused, 'name', ''))
+    return
+  }
+  call out->setValue('')
+}
+
+proc writeTabletConfig(output_name) {
+  var target = tabletConfigPath()
+  var dir = "$[configDir()]/niri"
+  mkdir -p $dir
+
+  var tmp = $(mktemp "$dir/.tablet.kdl.XXXXXX")
+  write -- \
+    'input {' \
+    '    tablet {' \
+    "        map-to-output \"$output_name\"" \
+    '    }' \
+    '}' > $tmp
+  mv -f $tmp $target
+}
+
+proc mapOutput(; argv) {
+  var target_out = null
+  if (len(argv) >= 2) {
+    var name = argv[1]
+    var outputs = null
+    niri msg -j outputs | json read (&outputs)
+    setvar target_out = get(outputs, name, null)
+    if (target_out === null) {
+      echo "niri-tablet-output: output not found: $name" >&2
+      exit 1
+    }
+  } else {
+    niri msg -j focused-output | json read (&target_out)
+    if (target_out === null) {
+      echo 'niri-tablet-output: no focused output' >&2
+      exit 1
+    }
+  }
+
+  var output_name = target_out.name
+  writeTabletConfig $output_name
+  niri msg action load-config-file
+  flashOutput $output_name
+  echo $output_name
+}
+
+proc currentOutput(; out) {
+  var path = tabletConfigPath()
+  if test -f $path {
+    var content = ''
+    read --all (&content) < $path
+    for raw_line in (split(content, u'\n')) {
+      var line = raw_line.trim()
+      if (line.startsWith('map-to-output "') and line.endsWith('"')) {
+        var name = line[len('map-to-output "'):len(line) - 1]
+        if (name !== '') {
+          call out->setValue(name)
+          return
+        }
+      }
+    }
+  }
+
+  var fallback = defaultOutput()
+  if (fallback !== '') {
+    call out->setValue(fallback)
+    return
+  }
+
+  var focused_name = ''
+  focusedOutputName (&focused_name)
+  call out->setValue(focused_name)
+}
+
+proc toggleOutput {
+  var outputs = null
+  niri msg -j outputs | json read (&outputs)
+
+  var raw_names = []
+  for name, _ in (outputs) {
+    call raw_names->append(name)
+  }
+  if (len(raw_names) === 0) {
+    echo 'niri-tablet-output: no outputs found' >&2
+    exit 1
+  }
+
+  var names = @(write -- @raw_names | LC_ALL=C sort)
+  var cur = ''
+  currentOutput (&cur)
+
+  var idx = names.indexOf(cur)
+  var next_idx = 0
+  if (idx >= 0) {
+    setvar next_idx = (idx + 1) % len(names)
+  }
+
+  var next_name = names[next_idx]
+  writeTabletConfig $next_name
+  niri msg action load-config-file
+  flashOutput $next_name
+  echo $next_name
+}
+
+proc resetOutput {
+  rm -f $[tabletConfigPath()]
+  niri msg action load-config-file
+  var fallback = defaultOutput()
+  if (fallback !== '') {
+    flashOutput $fallback
+    echo $fallback
+  } else {
+    var focused_name = ''
+    focusedOutputName (&focused_name)
+    flashOutput $focused_name
+    echo 'default'
+  }
+}
+
+proc printStatus {
+  var cur = ''
+  currentOutput (&cur)
+  if (cur !== '') {
+    echo $cur
+  } else {
+    echo 'default'
+  }
+}
+
+proc main(; argv) {
+  var cmd = 'toggle'
+  if (len(argv) >= 1) {
+    setvar cmd = argv[0]
+  }
+
+  case (cmd) {
+    ('toggle') { toggleOutput }
+    ('output') { mapOutput (argv) }
+    ('reset') { resetOutput }
+    ('status') { printStatus }
+    ('-h') | ('--help') {
+      echo 'Usage: niri-tablet-output [toggle | output [NAME] | reset | status]'
+    }
+    (else) {
+      echo "niri-tablet-output: unknown command: $cmd" >&2
+      echo 'Usage: niri-tablet-output [toggle | output [NAME] | reset | status]' >&2
+      exit 2
+    }
+  }
+}
+
+if is-main {
+  main (ARGV)
+}
