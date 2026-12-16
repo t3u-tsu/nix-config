@@ -470,11 +470,11 @@
     "nix-config-private": {
       "flake": false,
       "locked": {
-        "lastModified": 1795157381,
-        "narHash": "sha256-VxSebYtpNDzBwYlygtljVtVFEuskxLEcM/Olx+0qduw=",
+        "lastModified": 1797437248,
+        "narHash": "sha256-/guAmg/ALBob1NlOiPxun7xZzXXiqzbK9Gh4Il1PqYQ=",
         "ref": "refs/heads/main",
-        "rev": "5dfe8883d15ebece61878acdd14fcb72cb885e43",
-        "revCount": 11,
+        "rev": "28429e92dae0001e89a5116adbcc380561e9e79e",
+        "revCount": 12,
         "type": "git",
         "url": "ssh://git@github-nix-config-private/t3u-tsu/nix-config-private"
       },
