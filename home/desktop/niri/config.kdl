@@ -49,6 +49,9 @@ input {
         scroll-method "on-button-down"
         scroll-button 274
     }
+    tablet {
+        @tablet-default-mapping@
+    }
 }
 screenshot-path "@home-directory@/Pictures/Screenshots/%Y-%m-%d %H-%M-%S.png"
 prefer-no-csd
@@ -223,6 +226,8 @@ binds {
     Mod+Alt+D { set-dynamic-cast-monitor; }
     Mod+Alt+S { set-dynamic-cast-window; }
     Mod+Alt+X { clear-dynamic-cast-target; }
+    Mod+T repeat=false { spawn "niri-tablet-output" "reset"; }
+    Mod+Alt+T repeat=false { spawn "niri-tablet-output" "toggle"; }
     XF86AudioLowerVolume { spawn "noctalia" "msg" "volume-down"; }
     XF86AudioMute { spawn "noctalia" "msg" "volume-mute"; }
     XF86AudioRaiseVolume { spawn "noctalia" "msg" "volume-up"; }
@@ -292,3 +297,4 @@ layer-rule {
     place-within-backdrop true
 }
 debug { honor-xdg-activation-with-invalid-serial true; }
+include optional=true "@home-directory@/.config/niri/tablet.kdl"

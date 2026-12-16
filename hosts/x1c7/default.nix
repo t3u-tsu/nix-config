@@ -116,6 +116,7 @@
     # so agenix needs that public key, not the host key.
     age.rekey.hostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDcgVKvJVkA7KBmdO7ogwb5v9f1qUGOCiKu1CHpOLjYU";
     my.home.desktop = {
+      niri.defaultTabletOutput = "eDP-1";
       noctalia.wallpaperPreset = "minimal";
 
       media.enable = true;
