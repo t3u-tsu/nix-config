@@ -79,10 +79,6 @@ in
 
       profiles.${osConfig.my.user.name} =
         let
-          homeSpace = "584791db-f69b-40d0-a048-9023a9f98606";
-          schoolSpace = "113f65ea-4930-4b92-b06a-d4ba2a80f5c4";
-          devSpace = "15c09d3d-9c81-4945-988d-130f2bca1fd1";
-
           spaceRoutes = import (inputs.nix-config-private + "/zen/space-routes.nix");
 
           spaceTheme =
@@ -237,13 +233,11 @@ in
 
           spaces = {
             "Home" = {
-              id = homeSpace;
               position = 1000;
               icon = "🏠";
               theme = spaceTheme palette.bg2 0.0;
             };
             "School" = {
-              id = schoolSpace;
               position = 2000;
               icon = "🎓";
               container = 2;
@@ -251,7 +245,6 @@ in
               theme = spaceTheme palette.link 0.12;
             };
             "Dev" = {
-              id = devSpace;
               position = 3000;
               icon = "💻";
               theme = spaceTheme palette.primary 0.12;
@@ -259,7 +252,8 @@ in
           };
 
           # Links opened from outside Zen with no matching route land in Home.
-          spaceRouting.defaultExternalRoute = homeSpace;
+          spaceRouting.defaultExternalRoute =
+            config.programs.zen-browser.profiles.${osConfig.my.user.name}.spaces."Home".id;
 
           pins = import (inputs.nix-config-private + "/zen/pins.nix") { };
 
