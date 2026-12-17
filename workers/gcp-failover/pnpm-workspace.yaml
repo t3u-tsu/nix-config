@@ -4,3 +4,4 @@ minimumReleaseAgeExclude:
   - '@cloudflare/*'
   - cf
   - miniflare
+  - workerd@1.20261216.1
