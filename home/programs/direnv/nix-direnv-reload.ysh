@@ -1,14 +1,19 @@
+const CYAN = u'\u{1b}[1;36m'
+const BOLD = u'\u{1b}[1m'
+const DIM = u'\u{1b}[2m'
+const RESET = u'\u{1b}[0m'
+
 proc emit_notice (out, title, ...details; colored) {
   redir > $out {
     if (colored) {
-      printf '\033[1;36m[direnv]\033[0m \033[1m%s\033[0m\n' $title
+      write -- "${CYAN}[direnv]${RESET} ${BOLD}${title}${RESET}"
       for line in (details) {
-        printf '  \033[2m%s\033[0m\n' $line
+        write -- "  ${DIM}${line}${RESET}"
       }
     } else {
-      printf '[direnv] %s\n' $title
+      write -- "[direnv] $title"
       for line in (details) {
-        printf '  %s\n' $line
+        write -- "  $line"
       }
     }
   }
@@ -24,11 +29,7 @@ proc print_notice (title, ...details) {
   }
 }
 
-if (len(ARGV) >= 4 and ARGV[0] === '--run') {
-  var reload_bin = ARGV[1]
-  var unit = ARGV[2]
-  var workdir = ARGV[3]
-
+proc run_reload(reload_bin, unit, workdir) {
   try { $reload_bin }
   if failed {
     var code = _error.code
@@ -41,59 +42,67 @@ if (len(ARGV) >= 4 and ARGV[0] === '--run') {
   exit 0
 }
 
-if (len(ARGV) < 3) {
-  print_notice 'invalid arguments' 'expected: <profile_rc> <reload_bin> <workdir>'
-  exit 1
-}
-
-var profile_rc = ARGV[0]
-var reload_bin = ARGV[1]
-var workdir = ARGV[2]
-
-if test -e $profile_rc && test -x $reload_bin {
-  var escaped = $(systemd-escape -p $workdir)
-  var unit = "nix-direnv-reload-$escaped"
-  var watches = get(ENV, 'DIRENV_WATCHES', '')
-  var runtime_dir = get(ENV, 'XDG_RUNTIME_DIR', '')
-  var state_file = "$runtime_dir/$unit.watches" if (runtime_dir !== '') else ''
-
-  try { systemctl --user is-active --quiet $unit }
-  if ! failed {
-    var prev_watches = ''
-    if (state_file !== '') {
-      if test -e $state_file {
-        try { read --all (&prev_watches) < $state_file }
-      }
-    }
-    if (watches !== '' and prev_watches === watches) {
-      print_notice 'already reloading in background' "unit: $unit  (ndr-ps / ndr-log)"
-      exit 0
-    }
-    print_notice 'restarting background reload' "unit: $unit  (ndr-ps / ndr-log)"
-    try { systemctl --user stop $unit >/dev/null 2>&1 }
-  } else {
-    print_notice 'reloading in background' "unit: $unit  (ndr-ps / ndr-log)"
+proc main(; argv) {
+  if (len(argv) >= 4 and argv[0] === '--run') {
+    run_reload $[argv[1]] $[argv[2]] $[argv[3]]
   }
 
-  try { systemctl --user reset-failed $unit >/dev/null 2>&1 }
-  if (state_file !== '') {
-    try { write --end '' -- $watches > $state_file }
+  if (len(argv) < 3) {
+    print_notice 'invalid arguments' 'expected: <profile_rc> <reload_bin> <workdir>'
+    exit 1
   }
-  try {
-    systemd-run --user --quiet --unit=$unit --description='nix-direnv reload' \
-      $0 --run $reload_bin $unit $workdir
-  }
-  if failed {
-    var code = _error.code
+
+  var profile_rc = argv[0]
+  var reload_bin = argv[1]
+  var workdir = argv[2]
+
+  if test -e $profile_rc && test -x $reload_bin {
+    var escaped = $(systemd-escape -p $workdir)
+    var unit = "nix-direnv-reload-$escaped"
+    var watches = get(ENV, 'DIRENV_WATCHES', '')
+    var runtime_dir = get(ENV, 'XDG_RUNTIME_DIR', '')
+    var state_file = "$runtime_dir/$unit.watches" if (runtime_dir !== '') else ''
+
     try { systemctl --user is-active --quiet $unit }
     if ! failed {
-      exit 0
+      var prev_watches = ''
+      if (state_file !== '') {
+        if test -e $state_file {
+          try { read --all (&prev_watches) < $state_file }
+        }
+      }
+      if (watches !== '' and prev_watches === watches) {
+        print_notice 'already reloading in background' "unit: $unit  (ndr-ps / ndr-log)"
+        exit 0
+      }
+      print_notice 'restarting background reload' "unit: $unit  (ndr-ps / ndr-log)"
+      try { systemctl --user stop $unit >/dev/null 2>&1 }
+    } else {
+      print_notice 'reloading in background' "unit: $unit  (ndr-ps / ndr-log)"
     }
-    exit $code
+
+    try { systemctl --user reset-failed $unit >/dev/null 2>&1 }
+    if (state_file !== '') {
+      try { write --end '' -- $watches > $state_file }
+    }
+    try {
+      ... systemd-run --user --quiet --unit=$unit --description='nix-direnv reload'
+        $0 --run $reload_bin $unit $workdir
+    }
+    if failed {
+      var code = _error.code
+      try { systemctl --user is-active --quiet $unit }
+      if ! failed {
+        exit 0
+      }
+      exit $code
+    }
+  } elif test -x $reload_bin {
+    print_notice 'building initial cache in foreground' "dir: $workdir"
+    $reload_bin
+  } else {
+    print_notice 'cache does not exist' "run 'direnv reload' to build"
   }
-} elif test -x $reload_bin {
-  print_notice 'building initial cache in foreground' "dir: $workdir"
-  $reload_bin
-} else {
-  print_notice 'cache does not exist' "run 'direnv reload' to build"
 }
+
+if is-main { main (ARGV) }

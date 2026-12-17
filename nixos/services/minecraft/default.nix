@@ -9,6 +9,23 @@
 let
   cfg = config.my.services.minecraft;
   secretsDir = "/var/lib/minecraft/secrets";
+  minecraftSecretsInit = pkgs.writeYshApplication {
+    name = "minecraft-secrets-init";
+    runtimeInputs = [ pkgs.openssl ];
+    text = ''
+      proc generate(path) {
+        if ! test -s $path {
+          forkwait {
+            umask 0027
+            openssl rand -hex 32 > $path
+          }
+        }
+      }
+
+      generate ${lib.escapeShellArg cfg.forwardingSecretPath}
+      generate ${lib.escapeShellArg cfg.rconSecretPath}
+    '';
+  };
 in
 {
   imports = [
@@ -59,18 +76,8 @@ in
           RemainAfterExit = true;
           User = "minecraft";
           Group = "minecraft";
+          ExecStart = lib.getExe minecraftSecretsInit;
         };
-
-        script = ''
-          generate() {
-            if [ ! -s "$1" ]; then
-              (umask 0027; ${pkgs.openssl}/bin/openssl rand -hex 32 > "$1")
-            fi
-          }
-
-          generate "${cfg.forwardingSecretPath}"
-          generate "${cfg.rconSecretPath}"
-        '';
       };
     }
     // lib.mapAttrs' (

@@ -57,12 +57,14 @@ proc writeTabletConfig(output_name) {
 
   var tmp = $(mktemp "$dir/.tablet.kdl.XXXXXX")
   try {
-    write -- \
-      'input {' \
-      '    tablet {' \
-      "        map-to-output \"$output_name\"" \
-      '    }' \
-      '}' > $tmp
+    var content = """
+      input {
+          tablet {
+              map-to-output "$output_name"
+          }
+      }
+      """
+    write --end '' -- $content > $tmp
     mv -f $tmp $target
   }
   if failed {
@@ -100,17 +102,14 @@ proc mapOutput(; argv) {
 
 proc currentOutput(; out) {
   var path = tabletConfigPath()
-  if test -f $path {
+  if test --file $path {
     var content = ''
     read --all (&content) < $path
     for raw_line in (content.lines()) {
       var line = raw_line.trim()
-      if (line.startsWith('map-to-output "') and line.endsWith('"')) {
-        var name = line[len('map-to-output "'):len(line) - 1]
-        if (name !== '') {
-          call out->setValue(name)
-          return
-        }
+      if (line ~ / %start 'map-to-output "' <capture !['"']+ as name> '"' %end /) {
+        call out->setValue(_group('name'))
+        return
       }
     }
   }
