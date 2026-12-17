@@ -151,21 +151,6 @@ if source-guard worker.ysh {
     return ($"${secs}s")
   }
 
-  func worker_fmt_bool(v) {
-    if (type(v) === 'Bool') {
-      if (v) { return ('yes') }
-      return ('no')
-    }
-    return ('(unknown)')
-  }
-
-  func worker_first_non_null(values) {
-    for v in (values) {
-      if (type(v) !== 'Null') { return (v) }
-    }
-    return (null)
-  }
-
   func worker_get_non_null(d, keys) {
     if (type(d) !== 'Dict') { return (null) }
     var v = null
@@ -177,8 +162,6 @@ if source-guard worker.ysh {
   }
 
   func worker_fmt_event_time(ev) {
-    var iso = worker_get_non_null(ev, ['tsIso', 'time'])
-    if (type(iso) === 'Str' and iso !== '') { return (iso) }
     var ts = get(ev, 'ts', null)
     if (type(ts) === 'Int' or type(ts) === 'Float') {
       var sec = int(ts)
@@ -191,52 +174,25 @@ if source-guard worker.ysh {
     return ('(unknown)')
   }
 
-  func worker_derive_active_host(st) {
-    var active = worker_get_non_null(st, ['activeHost', 'active_host'])
-    if (type(active) === 'Str' and active !== '') { return (active) }
-    var tr = get(st, 'transition', null)
-    if (tr === 'failing_over') { return ('sbc->gcp') }
-    if (tr === 'failing_back') { return ('gcp->sbc') }
-    var mode = get(st, 'mode', null)
-    if (mode === 'FAILOVER') { return ('gcp') }
-    if (mode === 'NORMAL') { return ('sbc') }
-    return ('(unknown)')
-  }
-
   func worker_fmt_next_action(st) {
     var next = get(st, 'nextAction', null)
-    if (type(next) === 'Str' and next !== '') { return (next) }
-    if (type(next) === 'Dict') {
-      var label = worker_get_non_null(next, ['label', 'text'])
-      if (type(label) === 'Str' and label !== '') { return (label) }
-      var kind = worker_get_non_null(next, ['action', 'kind', 'type'])
-      var in_sec = worker_get_non_null(next, ['inSec', 'remainingSec', 'sec'])
-      if (type(kind) === 'Str' and kind !== '') {
-        if (kind === 'none') { return ('') }
-        if (kind === 'transition') {
-          var tr = worker_first_non_null([get(next, 'transition', null), get(st, 'transition', null)])
-          if (type(tr) === 'Str' and tr !== '') { return (tr) }
-        }
-        if (type(in_sec) === 'Int' or type(in_sec) === 'Float') {
-          return ($"${kind} in $[worker_fmt_duration(in_sec)]")
-        }
-        return (kind)
-      }
+    if (type(next) !== 'Dict') { return ('') }
+    var kind = get(next, 'kind', null)
+    if (type(kind) !== 'Str' or kind === '' or kind === 'none') { return ('') }
+    if (kind === 'transition') {
+      var tr = get(next, 'transition', null)
+      if (type(tr) === 'Str' and tr !== '') { return (tr) }
+      return (kind)
     }
-    var fo_in = get(st, 'failoverInSec', null)
-    if (type(fo_in) === 'Int' or type(fo_in) === 'Float') {
-      return ($"failover in $[worker_fmt_duration(fo_in)]")
+    var in_sec = get(next, 'inSec', null)
+    if (type(in_sec) === 'Int' or type(in_sec) === 'Float') {
+      return ($"${kind} in $[worker_fmt_duration(in_sec)]")
     }
-    var fb_in = get(st, 'failbackInSec', null)
-    if (type(fb_in) === 'Int' or type(fb_in) === 'Float') {
-      return ($"failback in $[worker_fmt_duration(fb_in)]")
-    }
-    return ('')
+    return (kind)
   }
 
   proc worker_print_metrics(; metrics; indent='  ') {
     if (type(metrics) !== 'Dict') { return }
-    if (get(metrics, 'stale', false) === true or get(metrics, 'live', true) === false) { return }
 
     var temp = get(metrics, 'cpuTempC', null)
     var temp_str = 'n/a'
@@ -274,10 +230,10 @@ if source-guard worker.ysh {
     }
   }
 
-  proc worker_print_dns_record(; domain, ip, ok, expected) {
+  proc worker_print_dns_record(; domain, ip, synced, expected) {
     var ip_str = worker_fmt_val(ip)
     var tag = '[MISMATCH]'
-    if (ok === true) {
+    if (synced === true) {
       setvar tag = '[OK]'
     } elif (type(expected) === 'Str' and expected !== '') {
       setvar tag = $"[MISMATCH expected=${expected}]"
@@ -287,7 +243,7 @@ if source-guard worker.ysh {
 
   proc worker_print_status(; st) {
     echo $"Worker URL     : $[worker_url()]"
-    echo $"Active Host    : $[worker_derive_active_host(st)]"
+    echo $"Active Host    : $[worker_fmt_val(get(st, 'activeHost', null))]"
     echo $"Mode           : $[worker_fmt_val(get(st, 'mode', null))]"
 
     var transition = get(st, 'transition', null)
@@ -310,98 +266,62 @@ if source-guard worker.ysh {
 
     echo '--- SBC ---'
     var sbc = get(st, 'sbc', null)
-    var sbc_has_obj = (type(sbc) === 'Dict')
-    var sbc_status = null
-    var sbc_countdown = null
-    var sbc_ws = null
-    var sbc_ip = null
-    var sbc_last_seen = null
-    var sbc_age = null
-    var sbc_metrics = null
-    var sbc_metrics_live = true
-    var sbc_metrics_timed_out = false
-    if (sbc_has_obj) {
-      setvar sbc_status = get(sbc, 'status', null)
-      setvar sbc_countdown = worker_get_non_null(sbc, ['countdownSec', 'failoverInSec', 'failbackInSec'])
-      setvar sbc_ws = worker_get_non_null(sbc, ['wsConnected', 'connected'])
-      setvar sbc_ip = worker_first_non_null([get(sbc, 'ip', null), get(st, 'sbcIp', null)])
-      setvar sbc_last_seen = worker_first_non_null([
-        worker_get_non_null(sbc, ['lastSeenIso', 'lastPingIso']),
-        get(st, 'lastPingIso', null),
-      ])
-      setvar sbc_age = worker_first_non_null([
-        worker_get_non_null(sbc, ['lastSeenAgoSec', 'lastSeenAgeSec', 'lastPingAgoSec', 'ageSec']),
-        get(st, 'ageSec', null),
-      ])
-      setvar sbc_metrics = get(sbc, 'metrics', null)
-      setvar sbc_metrics_live = get(sbc, 'metricsLive', true)
-      setvar sbc_metrics_timed_out = (get(sbc, 'metricsTimedOut', false) === true)
-    } else {
-      setvar sbc_status = get(st, 'sbcStatus', null)
-      setvar sbc_ws = worker_get_non_null(st, ['sbcWsConnected', 'sbcConnected'])
-      setvar sbc_ip = get(st, 'sbcIp', null)
-      setvar sbc_last_seen = get(st, 'lastPingIso', null)
-      setvar sbc_age = get(st, 'ageSec', null)
-      setvar sbc_metrics = get(st, 'sbcMetrics', null)
-    }
+    if (type(sbc) === 'Dict') {
+      var sbc_status = get(sbc, 'status', null)
+      var sbc_status_str = 'unknown'
+      if (type(sbc_status) === 'Str' and sbc_status !== '') {
+        setvar sbc_status_str = sbc_status
+      }
+      var fo_in = get(sbc, 'failoverInSec', null)
+      var fb_in = get(sbc, 'failbackInSec', null)
+      if (sbc_status_str === 'disconnected' and (type(fo_in) === 'Int' or type(fo_in) === 'Float')) {
+        setvar sbc_status_str = $"disconnected (failover in $[worker_fmt_duration(fo_in)])"
+      } elif (sbc_status_str === 'recovering' and (type(fb_in) === 'Int' or type(fb_in) === 'Float')) {
+        setvar sbc_status_str = $"recovering (failback in $[worker_fmt_duration(fb_in)])"
+      }
+      echo $"  Status         : ${sbc_status_str}"
+      echo $"  IP             : $[worker_fmt_val(get(sbc, 'ip', null))]"
 
-    var sbc_status_str = 'UNKNOWN'
-    if (type(sbc_status) === 'Str' and sbc_status !== '') {
-      setvar sbc_status_str = sbc_status
-    }
-    if (type(sbc_countdown) === 'Int' or type(sbc_countdown) === 'Float') {
-      setvar sbc_status_str = $"${sbc_status_str} ($[worker_fmt_duration(sbc_countdown)])"
-    }
-    echo $"  Status         : ${sbc_status_str}"
-    echo $"  WS Connected   : $[worker_fmt_bool(sbc_ws)]"
-    echo $"  IP             : $[worker_fmt_val(sbc_ip)]"
+      if (sbc_status !== 'online' and sbc_status !== 'recovering') {
+        var last_seen = worker_get_non_null(sbc, ['lastSeenIso', 'lastPingIso'])
+        var last_seen_str = worker_fmt_val(last_seen)
+        var sbc_age = get(sbc, 'ageSec', null)
+        if (type(sbc_age) === 'Int' or type(sbc_age) === 'Float') {
+          setvar last_seen_str = $"${last_seen_str} ($[worker_fmt_duration(sbc_age)] ago)"
+        }
+        echo $"  Last Seen      : ${last_seen_str}"
+      }
 
-    var last_seen_str = worker_fmt_val(sbc_last_seen)
-    if (type(sbc_age) === 'Int' or type(sbc_age) === 'Float') {
-      setvar last_seen_str = $"${last_seen_str} ($[worker_fmt_duration(sbc_age)] ago)"
-    }
-    echo $"  Last Seen      : ${last_seen_str}"
-    if (sbc_metrics_timed_out) {
-      echo '  Metrics        : (metrics timed out)'
-    } elif (sbc_metrics_live !== false and (not sbc_has_obj or sbc_ws !== false)) {
-      worker_print_metrics (sbc_metrics, indent='  ')
+      if (get(sbc, 'metricsTimedOut', false) === true) {
+        echo '  Metrics        : (metrics timed out)'
+      } elif (get(sbc, 'connected', false) === true) {
+        worker_print_metrics (get(sbc, 'metrics', null), indent='  ')
+      }
     }
 
     echo '--- GCP ---'
     var gcp = get(st, 'gcp', null)
-    var gcp_has_obj = (type(gcp) === 'Dict')
-    var gce_status = null
-    var gce_ip = null
-    var gcp_ws = null
-    var gcp_metrics = null
-    var gcp_metrics_live = true
-    var gcp_metrics_timed_out = false
-    if (gcp_has_obj) {
-      setvar gce_status = worker_first_non_null([
-        worker_get_non_null(gcp, ['gceStatus', 'status']),
-        get(st, 'gceStatus', null),
-      ])
-      setvar gce_ip = worker_first_non_null([
-        worker_get_non_null(gcp, ['gceIp', 'ip']),
-        get(st, 'gceIp', null),
-      ])
-      setvar gcp_ws = worker_get_non_null(gcp, ['wsConnected', 'connected'])
-      setvar gcp_metrics = get(gcp, 'metrics', null)
-      setvar gcp_metrics_live = get(gcp, 'metricsLive', true)
-      setvar gcp_metrics_timed_out = (get(gcp, 'metricsTimedOut', false) === true)
-    } else {
-      setvar gce_status = get(st, 'gceStatus', null)
-      setvar gce_ip = get(st, 'gceIp', null)
-      setvar gcp_ws = worker_get_non_null(st, ['gcpWsConnected', 'gcpConnected'])
-      setvar gcp_metrics = get(st, 'gcpMetrics', null)
-    }
-    echo $"  GCE Status     : $[worker_fmt_val(gce_status)]"
-    echo $"  GCE IP         : $[worker_fmt_val(gce_ip)]"
-    echo $"  WS Connected   : $[worker_fmt_bool(gcp_ws)]"
-    if (gcp_metrics_timed_out) {
-      echo '  Metrics        : (metrics timed out)'
-    } elif (gcp_metrics_live !== false and (not gcp_has_obj or gcp_ws !== false)) {
-      worker_print_metrics (gcp_metrics, indent='  ')
+    if (type(gcp) === 'Dict') {
+      var gce_status = get(gcp, 'gceStatus', null)
+      var gce_ip = get(gcp, 'gceIp', null)
+      var gcp_connected = (get(gcp, 'connected', false) === true)
+      echo $"  GCE Status     : $[worker_fmt_val(gce_status)]"
+      if (type(gce_ip) === 'Str' and gce_ip !== '') {
+        echo $"  GCE IP         : ${gce_ip}"
+      } elif (gce_status === 'RUNNING') {
+        echo '  GCE IP         : (none)'
+      }
+      var gcp_err = get(gcp, 'error', null)
+      if (type(gcp_err) === 'Str' and gcp_err !== '') {
+        echo $"  Error          : ${gcp_err}"
+      }
+      if (gcp_connected or gce_status === 'RUNNING') {
+        if (get(gcp, 'metricsTimedOut', false) === true) {
+          echo '  Metrics        : (metrics timed out)'
+        } else {
+          worker_print_metrics (get(gcp, 'metrics', null), indent='  ')
+        }
+      }
     }
 
     echo '--- DNS ---'
@@ -412,63 +332,27 @@ if source-guard worker.ysh {
 
   proc worker_print_dns_section(; st) {
     var dns = get(st, 'dns', null)
-    if (type(dns) !== 'Dict') {
-      var sbc_synced = get(st, 'sbcSyncedIp', null)
-      var prod_synced = get(st, 'prodSyncedIp', null)
-      echo $"  SBC Synced IP  : $[worker_fmt_val(sbc_synced)]"
-      echo $"  Prod Synced IP : $[worker_fmt_val(prod_synced)]"
-      return
-    }
+    if (type(dns) !== 'Dict') { return }
     var dns_err = get(dns, 'error', null)
     if (type(dns_err) === 'Str' and dns_err !== '') {
       echo $"  Error          : ${dns_err}"
     }
-    var default_expected = get(dns, 'expectedIp', null)
     var records = get(dns, 'records', null)
+    if (type(records) !== 'List') { return }
     var domain = ''
     var rec_ip = null
     var expected = null
-    var ok = null
-    if (type(records) === 'List') {
-      for rec in (records) {
-        if (type(rec) !== 'Dict') { continue }
-        setvar domain = worker_fmt_val(worker_get_non_null(rec, ['domain', 'name']))
-        setvar rec_ip = worker_get_non_null(rec, ['ip', 'content'])
-        setvar expected = worker_first_non_null([
-          worker_get_non_null(rec, ['expected', 'expectedIp']),
-          default_expected,
-        ])
-        setvar ok = worker_get_non_null(rec, ['synced', 'ok', 'match'])
-        if (type(ok) !== 'Bool') {
-          setvar ok = (type(rec_ip) === 'Str' and type(expected) === 'Str' and rec_ip === expected)
-        }
-        worker_print_dns_record (domain, rec_ip, ok, expected)
+    var synced = null
+    for rec in (records) {
+      if (type(rec) !== 'Dict') { continue }
+      setvar domain = worker_fmt_val(get(rec, 'name', null))
+      setvar rec_ip = get(rec, 'ip', null)
+      setvar expected = get(rec, 'expectedIp', null)
+      setvar synced = get(rec, 'synced', null)
+      if (type(synced) !== 'Bool') {
+        setvar synced = (type(rec_ip) === 'Str' and type(expected) === 'Str' and rec_ip === expected)
       }
-    } elif (type(records) === 'Dict') {
-      for k, rec in (records) {
-        setvar domain = k
-        setvar rec_ip = null
-        setvar expected = default_expected
-        setvar ok = null
-        if (type(rec) === 'Dict') {
-          setvar rec_ip = worker_get_non_null(rec, ['ip', 'content'])
-          setvar expected = worker_first_non_null([
-            worker_get_non_null(rec, ['expected', 'expectedIp']),
-            default_expected,
-          ])
-          setvar ok = worker_get_non_null(rec, ['synced', 'ok', 'match'])
-        } else {
-          setvar rec_ip = rec
-        }
-        if (type(ok) !== 'Bool') {
-          setvar ok = (type(rec_ip) === 'Str' and type(expected) === 'Str' and rec_ip === expected)
-        }
-        worker_print_dns_record (domain, rec_ip, ok, expected)
-      }
-    }
-    var sbc_rec_ip = worker_first_non_null([get(dns, 'sbcRecordIp', null), get(st, 'sbcSyncedIp', null)])
-    if (type(sbc_rec_ip) === 'Str' and sbc_rec_ip !== '') {
-      echo $"  SBC Record IP  : ${sbc_rec_ip}"
+      worker_print_dns_record (domain, rec_ip, synced, expected)
     }
   }
 

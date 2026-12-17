@@ -151,26 +151,12 @@ export interface FailoverSnapshot {
   prodSyncedIp: string | null;
   gceIp: string | null;
   lastDnsErrorNotifyMs: number | null;
-  sbcMetrics: HostMetrics | null;
-  gcpMetrics: HostMetrics | null;
   lastAction: string | null;
   lastActionAt: string | null;
   events: EventEntry[];
 }
 
 export type FailoverPatch = Partial<FailoverSnapshot>;
-
-export interface PingRecord {
-  now: number;
-  connectingIp: string | null;
-  metrics: HostMetrics | null;
-}
-
-export interface PingResult {
-  state: FailoverSnapshot;
-  needSbcSync: boolean;
-  needProdSync: boolean;
-}
 
 export interface TransitionGuardResult {
   ok: boolean;
@@ -186,8 +172,6 @@ export interface FailoverStateMachine {
     transition: TransitionKind,
     lockTtlMs?: number,
   ): Promise<TransitionGuardResult>;
-  recordPing(ping: PingRecord): Promise<PingResult>;
-  recordGcpMetrics(metrics: HostMetrics): Promise<FailoverSnapshot>;
   appendEvent(type: string, detail: string): Promise<EventEntry[]>;
   getAgentConnection(role: AgentRole): Promise<AgentConnectionInfo>;
   requestLiveMetrics(role: AgentRole, timeoutMs?: number): Promise<LiveAgentReport>;

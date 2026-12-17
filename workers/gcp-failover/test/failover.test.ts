@@ -4,7 +4,7 @@ import type { TestContext } from "node:test";
 import { register } from "node:module";
 
 import { isRecord } from "../src/types.ts";
-import type { FailoverPatch, HostMetrics, WorkerEnv } from "../src/types.ts";
+import type { FailoverPatch, WorkerEnv } from "../src/types.ts";
 
 register("./cf-loader.mjs", import.meta.url);
 
@@ -290,7 +290,6 @@ function flushAsyncWork(): Promise<void> {
     assert.equal(config.FAILBACK_STABLE_SEC, 300);
     assert.equal(config.DISCORD_API_BASE, "https://discord.com/api/v10");
     assert.equal(config.FETCH_TIMEOUT_MS, 10000);
-    assert.equal(config.PING_MIN_INTERVAL_MS, 5000);
 
     assert.deepEqual(config.loadConfig(asWorkerEnv({ FAILOVER_AFTER_SEC: "60", FAILBACK_STABLE_SEC: 45 })), {
       failoverAfterSec: 60,
@@ -307,89 +306,21 @@ function flushAsyncWork(): Promise<void> {
     }
   });
 
-  test("POST /torii-chan/ping accepts only HEARTBEAT_TOKEN", async () => {
+  test("legacy POST /torii-chan/ping and /torii-chan/metrics return 404", async () => {
     const env = workerEnv();
-    const withMetricsToken = await fetchHandler(
-      workerRequest("/torii-chan/ping", { token: env.METRICS_TOKEN }),
-      asWorkerEnv(env),
-      asExecutionContext(workerCtx()),
-    );
-    assert.equal(withMetricsToken.status, 401);
-
-    const withHeartbeat = await fetchHandler(
+    const pingRes = await fetchHandler(
       workerRequest("/torii-chan/ping", { token: env.HEARTBEAT_TOKEN }),
       asWorkerEnv(env),
       asExecutionContext(workerCtx()),
     );
-    assert.equal(withHeartbeat.status, 200);
-    assert.equal((await jsonBody(withHeartbeat))["ok"], true);
-  });
+    assert.equal(pingRes.status, 404);
 
-  test("POST /torii-chan/metrics honors METRICS_TOKEN separation", async () => {
-    const env = workerEnv();
-    const withHeartbeatToken = await fetchHandler(
-      workerRequest("/torii-chan/metrics", { token: env.HEARTBEAT_TOKEN }),
-      asWorkerEnv(env),
-      asExecutionContext(workerCtx()),
-    );
-    assert.equal(withHeartbeatToken.status, 401);
-
-    const withMetricsToken = await fetchHandler(
+    const metricsRes = await fetchHandler(
       workerRequest("/torii-chan/metrics", { token: env.METRICS_TOKEN }),
       asWorkerEnv(env),
       asExecutionContext(workerCtx()),
     );
-    assert.equal(withMetricsToken.status, 200);
-
-    const legacyEnv = workerEnv({ overrides: { METRICS_TOKEN: undefined } });
-    const legacyFallback = await fetchHandler(
-      workerRequest("/torii-chan/metrics", { token: legacyEnv.HEARTBEAT_TOKEN }),
-      asWorkerEnv(legacyEnv),
-      asExecutionContext(workerCtx()),
-    );
-    assert.equal(legacyFallback.status, 200);
-  });
-
-  test("GET /torii-chan/status reports metricsTokenDedicated", async (t) => {
-    mockGcpCloudflareFetch(t);
-    const dedicatedEnv = workerEnv();
-    const dedicated = await fetchHandler(
-      workerRequest("/torii-chan/status", { method: "GET", token: dedicatedEnv.ADMIN_TOKEN }),
-      asWorkerEnv(dedicatedEnv),
-      asExecutionContext(workerCtx()),
-    );
-    assert.equal(dedicated.status, 200);
-    assert.equal((await jsonBody(dedicated))["metricsTokenDedicated"], true);
-
-    const sharedEnv = workerEnv({ overrides: { METRICS_TOKEN: undefined } });
-    const shared = await fetchHandler(
-      workerRequest("/torii-chan/status", { method: "GET", token: sharedEnv.ADMIN_TOKEN }),
-      asWorkerEnv(sharedEnv),
-      asExecutionContext(workerCtx()),
-    );
-    assert.equal((await jsonBody(shared))["metricsTokenDedicated"], false);
-  });
-
-  test("POST /torii-chan/ping enforces per-DO rate limit", async () => {
-    const stub = newDurableObject();
-    const env = workerEnv({ stub });
-    const first = await fetchHandler(
-      workerRequest("/torii-chan/ping", { token: env.HEARTBEAT_TOKEN }),
-      asWorkerEnv(env),
-      asExecutionContext(workerCtx()),
-    );
-    assert.equal(first.status, 200);
-
-    const second = await fetchHandler(
-      workerRequest("/torii-chan/ping", { token: env.HEARTBEAT_TOKEN }),
-      asWorkerEnv(env),
-      asExecutionContext(workerCtx()),
-    );
-    assert.equal(second.status, 429);
-    assert.equal((await jsonBody(second))["error"], "rate_limited");
-
-    const state = await stub.getState();
-    assert.ok(state.lastPingMs !== null);
+    assert.equal(metricsRes.status, 404);
   });
 
   test("tryStartTransition enforces single-flight CAS semantics", async () => {
@@ -476,7 +407,6 @@ function flushAsyncWork(): Promise<void> {
     assert.equal(state.mode, "NORMAL");
     assert.equal(state.transition, null);
     assert.equal(state.transitionLockUntilMs, null);
-    assert.equal(state.gcpMetrics, null);
     assert.equal(state.events[0]?.type, "abort_failover");
     assert.ok(calls.some((c) => c.method === "POST" && c.target.includes("/instances/torii-chan-gcp/stop")));
     assert.ok(calls.every((c) => !c.target.includes("/dns_records")));
@@ -594,7 +524,6 @@ function flushAsyncWork(): Promise<void> {
     assert.equal(finalState.transition, null);
     assert.equal(finalState.transitionLockUntilMs, null);
     assert.equal(finalState.gceIp, null);
-    assert.equal(finalState.gcpMetrics, null);
     assert.equal(finalState.prodSyncedIp, "203.0.113.10");
     assert.ok(calls.some((c) => c.method === "POST" && c.target.includes("/instances/torii-chan-gcp/stop")));
     assert.ok(calls.some((c) => c.method === "POST" && c.target.includes("/dns_records")));
@@ -630,7 +559,6 @@ function flushAsyncWork(): Promise<void> {
     assert.equal(finalState.mode, "NORMAL");
     assert.equal(finalState.transition, null);
     assert.equal(finalState.transitionLockUntilMs, null);
-    assert.equal(finalState.gcpMetrics, null);
     assert.ok(calls.every((c) => !c.target.includes("/dns_records")));
   });
 
@@ -661,19 +589,7 @@ function flushAsyncWork(): Promise<void> {
     assert.equal(explicitNull.status, 200);
     assert.equal((await stub.getState()).gceIp, null);
 
-    const seededMetrics: HostMetrics = {
-      host: "gcp",
-      uptimeSec: 60,
-      load: [0.1, 0.2, 0.3],
-      memTotalMb: 1024,
-      memAvailMb: 512,
-      diskUsedPct: 20,
-      cpuTempC: 42,
-      services: { nginx: "active" },
-      reportedAtIso: new Date().toISOString(),
-    };
-    await stub.patchState(asFailoverPatch({ gcpMetrics: seededMetrics, gceIp: "203.0.113.9" }));
-    assert.ok((await stub.getState()).gcpMetrics !== null);
+    await stub.patchState(asFailoverPatch({ gceIp: "203.0.113.9" }));
     await fetchHandler(
       workerRequest("/torii-chan/mode", { token: env.ADMIN_TOKEN, body: { mode: "NORMAL" } }),
       asWorkerEnv(env),
@@ -682,7 +598,6 @@ function flushAsyncWork(): Promise<void> {
     const cleared = await stub.getState();
     assert.equal(cleared.mode, "NORMAL");
     assert.equal(cleared.gceIp, null);
-    assert.equal(cleared.gcpMetrics, null);
     assert.equal(cleared.transitionLockUntilMs, null);
   });
 
@@ -724,28 +639,6 @@ function flushAsyncWork(): Promise<void> {
     );
     assert.equal(res.status, 500);
     assert.equal((await jsonBody(res))["error"], "internal_error");
-  });
-
-  test("parseOptionalPingMetrics measures UTF-8 byte length", async () => {
-    const multibyteJson = JSON.stringify({ load: "あ".repeat(3000) });
-    assert.ok(multibyteJson.length < 8192);
-    assert.ok(new TextEncoder().encode(multibyteJson).byteLength > 8192);
-    const oversizedRes = await stateMod.parseOptionalPingMetrics(
-      new Request("https://worker.example.test/ping", { method: "POST", body: multibyteJson }),
-      Date.now(),
-    );
-    assert.equal(oversizedRes, null);
-
-    const valid = await stateMod.parseOptionalPingMetrics(
-      new Request("https://worker.example.test/ping", {
-        method: "POST",
-        body: JSON.stringify({ uptimeSec: 60, cpuTempC: 42 }),
-      }),
-      Date.now(),
-    );
-    assert.ok(valid !== null);
-    assert.equal(valid.uptimeSec, 60);
-    assert.equal(valid.cpuTempC, 42);
   });
 
   test("sanitizeMetrics rejects malformed payloads and clamps service maps", () => {
@@ -791,37 +684,6 @@ function flushAsyncWork(): Promise<void> {
     assert.ok(sanitized.services !== null);
     assert.deepEqual(sanitized.services, { nginx: "active" });
     assert.deepEqual(Object.keys(sanitized.services), ["nginx"]);
-  });
-
-  test("getState fails closed on corrupted persisted metrics", async () => {
-    const stub = await seededStub({
-      sbcMetrics: { host: "sbc", uptimeSec: "not-a-number", reportedAtIso: "not-a-date" },
-      gcpMetrics: "corrupted",
-    });
-
-    const state = await stub.getState();
-    assert.equal(state.sbcMetrics, null);
-    assert.equal(state.gcpMetrics, null);
-  });
-
-  test("getState migrates a sound legacy persisted metrics entry", async () => {
-    const legacyMetrics: HostMetrics = {
-      host: "sbc",
-      uptimeSec: 60,
-      load: [0.4, 0.5, 0.6],
-      memTotalMb: 1024,
-      memAvailMb: 512,
-      diskUsedPct: 30,
-      cpuTempC: 42,
-      services: { nginx: "active" },
-      reportedAtIso: "2026-01-01T00:00:00.000Z",
-    };
-    const stub = await seededStub({ metrics: legacyMetrics });
-
-    const state = await stub.getState();
-    assert.ok(state.sbcMetrics !== null);
-    assert.equal(state.sbcMetrics.uptimeSec, 60);
-    assert.equal(state.sbcMetrics.cpuTempC, 42);
   });
 
   function createWsEnv(overrides: Record<string, unknown> = {}) {
@@ -961,19 +823,6 @@ function flushAsyncWork(): Promise<void> {
     mockGcpCloudflareFetch(t);
     const { harness, env } = createWsEnv();
 
-    const staleMetrics: HostMetrics = {
-      host: "sbc",
-      uptimeSec: 12,
-      load: [9.9, 9.9, 9.9],
-      memTotalMb: 1024,
-      memAvailMb: 100,
-      diskUsedPct: 99,
-      cpuTempC: 88,
-      services: { nginx: "active" },
-      reportedAtIso: "2020-01-01T00:00:00.000Z",
-    };
-    await harness.stub.patchState(asFailoverPatch({ sbcMetrics: staleMetrics }));
-
     const offlineReport = await harness.stub.requestLiveMetrics("sbc", 50);
     assert.equal(offlineReport.connected, false);
     assert.equal(offlineReport.metrics, null);
@@ -1076,7 +925,10 @@ function flushAsyncWork(): Promise<void> {
       asExecutionContext(workerCtx()),
     );
     assert.equal(healthyRes.status, 200);
-    assert.equal((await jsonBody(healthyRes))["status"], "healthy");
+    const healthyBody = await jsonBody(healthyRes);
+    assert.equal(healthyBody["status"], "healthy");
+    assert.equal("last_heartbeat_ago" in healthyBody, false);
+    assert.equal("last_seen_ago" in healthyBody, false);
 
     const serverWs = harness.getWebSockets("sbc")[0];
     assert.ok(serverWs !== undefined);
@@ -1100,6 +952,8 @@ function flushAsyncWork(): Promise<void> {
     assert.equal(degradedBody["status"], "degraded");
     assert.equal(degradedBody["sbc_status"], "disconnected");
     assert.equal(typeof degradedBody["failover_in_sec"], "number");
+    assert.equal(typeof degradedBody["last_seen_ago"], "string");
+    assert.equal("last_heartbeat_ago" in degradedBody, false);
 
     await harness.stub.patchState(asFailoverPatch({ lastPingMs: Date.now() - 95_000 }));
     await harness.stub.alarm();
@@ -1144,7 +998,7 @@ function flushAsyncWork(): Promise<void> {
     assert.ok(calls.some((c) => c.method === "POST" && c.target.includes("/dns_records")));
   });
 
-  test("GET /torii-chan/status and Discord embeds report live DNS and no stale metrics on disconnect", async (t) => {
+  test("GET /torii-chan/status and Discord embeds report clean LiveStatusReport without legacy fields or (WS) labels", async (t) => {
     mockGcpCloudflareFetch(t, {
       fixedStatus: "TERMINATED",
       dnsRecords: {
@@ -1160,17 +1014,6 @@ function flushAsyncWork(): Promise<void> {
         sbcIp: "203.0.113.70",
         lastPingMs: Date.now() - 10_000,
         sbcDisconnectedAtMs: Date.now() - 5_000,
-        sbcMetrics: {
-          host: "stale-sbc",
-          uptimeSec: 999,
-          load: [1, 1, 1],
-          memTotalMb: 1024,
-          memAvailMb: 512,
-          diskUsedPct: 50,
-          cpuTempC: 50,
-          services: { nginx: "active" },
-          reportedAtIso: "2020-01-01T00:00:00.000Z",
-        },
       }),
     );
 
@@ -1183,8 +1026,20 @@ function flushAsyncWork(): Promise<void> {
     const body = await jsonBody(statusRes);
     assert.equal(body["mode"], "NORMAL");
     assert.equal(body["activeHost"], "sbc");
-    assert.equal(body["sbcMetrics"], null);
-    assert.equal(body["metrics"], null);
+    for (const legacyKey of [
+      "lastPingIso",
+      "ageSec",
+      "sbcIp",
+      "gceStatus",
+      "gceIp",
+      "sbcMetrics",
+      "gcpMetrics",
+      "metrics",
+      "lastAction",
+      "lastActionAt",
+    ]) {
+      assert.equal(legacyKey in body, false, `Unexpected legacy key: ${legacyKey}`);
+    }
     assert.ok(isRecord(body["sbc"]));
     assert.equal(body["sbc"]["status"], "disconnected");
     assert.equal(body["sbc"]["metrics"], null);
@@ -1193,6 +1048,7 @@ function flushAsyncWork(): Promise<void> {
     assert.equal(body["dns"]["sbcSynced"], true);
 
     const statusEmbed = await embedsMod.buildStatusEmbed(env);
+    assert.equal(statusEmbed.fields?.find((f) => f.name === "Last Heartbeat"), undefined);
     const sbcField = statusEmbed.fields?.find((f) => f.name === "SBC");
     const dnsField = statusEmbed.fields?.find((f) => f.name === "DNS");
     assert.ok(sbcField !== undefined && sbcField.value.includes("Disconnected (failover in"));
@@ -1202,6 +1058,43 @@ function flushAsyncWork(): Promise<void> {
     const sysStatusField = sysEmbed.fields?.find((f) => f.name === "Status");
     assert.ok(sysStatusField !== undefined && sysStatusField.value.includes("Disconnected (failover in"));
     assert.equal(sysEmbed.fields?.find((f) => f.name === "Uptime"), undefined);
+
+    // Offline SBC formats age inside the SBC field.
+    await harness.stub.patchState(asFailoverPatch({ lastPingMs: Date.now() - 125_000 }));
+    const offlineEmbed = await embedsMod.buildStatusEmbed(env);
+    const offlineSbcField = offlineEmbed.fields?.find((f) => f.name === "SBC");
+    assert.ok(offlineSbcField !== undefined && offlineSbcField.value.includes("Offline (2m"));
+
+    // Connected SBC has no "(WS)" label in status or sys footer.
+    await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "heartbeat-token", ip: "203.0.113.70" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    await harness.flushWaitUntil();
+    const serverWs = harness.getWebSockets("sbc")[0];
+    assert.ok(serverWs !== undefined);
+    serverWs._onSend = (raw: string) => {
+      const msg: unknown = JSON.parse(raw);
+      if (isRecord(msg) && msg["type"] === "sys_req" && typeof msg["id"] === "string") {
+        void harness.stub.webSocketMessage(
+          serverWs,
+          JSON.stringify({
+            type: "sys_res",
+            id: msg["id"],
+            metrics: { host: "sbc", uptimeSec: 3600, load: [0.1, 0.2, 0.3], memTotalMb: 4096, memAvailMb: 2048 },
+          }),
+        );
+      }
+    };
+
+    const onlineStatusEmbed = await embedsMod.buildStatusEmbed(env);
+    const onlineSbcField = onlineStatusEmbed.fields?.find((f) => f.name === "SBC");
+    assert.ok(onlineSbcField !== undefined && onlineSbcField.value.startsWith("Online\n"));
+    assert.equal(onlineSbcField.value.includes("(WS)"), false);
+
+    const onlineSysEmbed = await embedsMod.buildSysEmbed(env, "sbc");
+    assert.equal(onlineSysEmbed.footer, undefined);
   });
 
   test("WS ping retries DDNS sync after transient Cloudflare API failure on connect", async (t) => {

@@ -14,8 +14,6 @@ import type {
   FailoverStateMachine,
   HostMetrics,
   LiveAgentReport,
-  PingRecord,
-  PingResult,
   TransitionGuardResult,
   TransitionKind,
   WorkerEnv,
@@ -24,9 +22,7 @@ import { isRecord } from "./types.ts";
 
 const STATE_KEY = "state";
 const DO_INSTANCE_NAME = "torii-chan";
-const MAX_PING_BODY_BYTES = 8192;
 const MAX_EVENTS = 20;
-const encoder = new TextEncoder();
 
 const DEFAULT_SNAPSHOT: FailoverSnapshot = {
   mode: "NORMAL",
@@ -43,51 +39,12 @@ const DEFAULT_SNAPSHOT: FailoverSnapshot = {
   prodSyncedIp: null,
   gceIp: null,
   lastDnsErrorNotifyMs: null,
-  sbcMetrics: null,
-  gcpMetrics: null,
   lastAction: null,
   lastActionAt: null,
   events: [],
 };
 
 export const DEFAULT_STATE: Readonly<FailoverSnapshot> = Object.freeze(DEFAULT_SNAPSHOT);
-
-function isNullableString(value: unknown): boolean {
-  return value === null || typeof value === "string";
-}
-
-function isNullableFiniteNumber(value: unknown): boolean {
-  return value === null || (typeof value === "number" && Number.isFinite(value));
-}
-
-function isNullableLoad(value: unknown): boolean {
-  return (
-    value === null ||
-    typeof value === "string" ||
-    (Array.isArray(value) && value.every((n) => typeof n === "number" && Number.isFinite(n)))
-  );
-}
-
-function isNullableServices(value: unknown): boolean {
-  if (value === null) return true;
-  if (!isRecord(value)) return false;
-  return Object.values(value).every((v) => typeof v === "string" || typeof v === "boolean");
-}
-
-function isStoredMetrics(value: unknown): value is HostMetrics {
-  if (!isRecord(value)) return false;
-  return (
-    isNullableString(value["host"]) &&
-    typeof value["reportedAtIso"] === "string" &&
-    isNullableFiniteNumber(value["uptimeSec"]) &&
-    isNullableFiniteNumber(value["memTotalMb"]) &&
-    isNullableFiniteNumber(value["memAvailMb"]) &&
-    isNullableFiniteNumber(value["diskUsedPct"]) &&
-    isNullableFiniteNumber(value["cpuTempC"]) &&
-    isNullableLoad(value["load"]) &&
-    isNullableServices(value["services"])
-  );
-}
 
 function isEventEntry(value: unknown): value is EventEntry {
   return (
@@ -136,12 +93,6 @@ function readSnapshot(stored: unknown): FailoverSnapshot {
     prodSyncedIp: optString(stored["prodSyncedIp"]),
     gceIp: optString(stored["gceIp"]),
     lastDnsErrorNotifyMs: optNumber(stored["lastDnsErrorNotifyMs"]),
-    sbcMetrics: isStoredMetrics(stored["sbcMetrics"])
-      ? stored["sbcMetrics"]
-      : isStoredMetrics(stored["metrics"])
-        ? stored["metrics"]
-        : null,
-    gcpMetrics: isStoredMetrics(stored["gcpMetrics"]) ? stored["gcpMetrics"] : null,
     lastAction: optString(stored["lastAction"]),
     lastActionAt: optString(stored["lastActionAt"]),
     events: parseEvents(stored["events"]),
@@ -197,18 +148,6 @@ export function sanitizeMetrics(raw: unknown, nowMs: number): HostMetrics | null
     services: sanitizeServices(raw["services"]),
     reportedAtIso,
   };
-}
-
-export async function parseOptionalPingMetrics(request: Request, now: number): Promise<HostMetrics | null> {
-  const contentLength = Number(request.headers.get("Content-Length") ?? "0");
-  if (Number.isFinite(contentLength) && contentLength > MAX_PING_BODY_BYTES) return null;
-  try {
-    const rawText = await request.text();
-    if (!rawText || encoder.encode(rawText).byteLength > MAX_PING_BODY_BYTES) return null;
-    return sanitizeMetrics(JSON.parse(rawText), now);
-  } catch {
-    return null;
-  }
 }
 
 export function getFailoverStub(env: WorkerEnv): FailoverStateMachine {
@@ -651,55 +590,6 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
     const next: FailoverSnapshot = { ...prev, transition, transitionLockUntilMs: Date.now() + lockTtlMs };
     await this.ctx.storage.put(STATE_KEY, next);
     return { ok: true, state: next };
-  }
-
-  /**
-   * Atomically records an SBC heartbeat and reports whether SBC or production
-   * DNS records still need to be synced to `connectingIp`.
-   *
-   * @example
-   * const { state, needSbcSync, needProdSync } = await stub.recordPing({
-   *   now: Date.now(),
-   *   connectingIp: "203.0.113.10",
-   *   metrics: null,
-   * });
-   */
-  async recordPing({ now, connectingIp, metrics }: PingRecord): Promise<PingResult> {
-    const prev = await this.getState();
-    const hasValidIp = isIpv4(connectingIp);
-    const sbcIp = hasValidIp ? connectingIp : prev.sbcIp;
-    const recoveredSinceMs = prev.mode === "FAILOVER" ? (prev.recoveredSinceMs ?? now) : null;
-    const nextSbcMetrics = metrics !== null ? metrics : prev.sbcMetrics;
-
-    const needSbcSync = Boolean(this.env.SBC_DNS_HOST) && hasValidIp && connectingIp !== prev.sbcSyncedIp;
-    const needProdSync = prev.mode === "NORMAL" && hasValidIp && connectingIp !== prev.prodSyncedIp;
-
-    const next: FailoverSnapshot = {
-      ...prev,
-      modeChangedAtMs: prev.modeChangedAtMs ?? now,
-      lastPingMs: now,
-      sbcDisconnectedAtMs: null,
-      sbcIp,
-      recoveredSinceMs,
-      sbcMetrics: nextSbcMetrics,
-    };
-    await this.ctx.storage.put(STATE_KEY, next);
-    await this.syncAlarm();
-    return { state: next, needSbcSync, needProdSync };
-  }
-
-  /**
-   * Atomically updates the persisted GCP metrics snapshot without modifying
-   * heartbeat timestamps, IP state, or failover mode.
-   *
-   * @example
-   * await stub.recordGcpMetrics(metrics);
-   */
-  async recordGcpMetrics(metrics: HostMetrics): Promise<FailoverSnapshot> {
-    const prev = await this.getState();
-    const next: FailoverSnapshot = { ...prev, gcpMetrics: metrics };
-    await this.ctx.storage.put(STATE_KEY, next);
-    return next;
   }
 
   /**

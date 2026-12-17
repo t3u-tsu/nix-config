@@ -60,13 +60,13 @@ export async function notifyDiscord(env: WorkerEnv, notification: DiscordNotific
 function formatSbcStatusLabel(sbc: LiveSbcStatus, failbackStableSec: number): string {
   switch (sbc.status) {
     case "online":
-      return sbc.connected ? "Online (WS)" : "Online";
+      return "Online";
     case "disconnected":
       return sbc.failoverInSec !== null
         ? `Disconnected (failover in ${formatDuration(sbc.failoverInSec)})`
         : "Disconnected";
     case "offline":
-      return "Offline";
+      return sbc.ageSec !== null ? `Offline (${formatDuration(sbc.ageSec)} ago)` : "Offline";
     case "recovering":
       return `Recovering — ${formatDuration(sbc.recoverStableSec)} / ${formatDuration(failbackStableSec)}`;
     case "unknown":
@@ -97,11 +97,6 @@ export async function buildStatusEmbed(env: WorkerEnv): Promise<DiscordEmbed> {
   const sbcLabel = formatSbcStatusLabel(sbc, thresholds.failbackStableSec);
   const gcpStatus =
     gcp.error !== null ? "Unavailable" : (GCE_STATUS_LABELS[gcp.gceStatus] ?? gcp.gceStatus);
-  const lastPingText = sbc.connected
-    ? "Live (WS)"
-    : sbc.ageSec !== null
-      ? `${formatDuration(sbc.ageSec)} ago`
-      : "Never";
 
   const color =
     report.transition !== null || sbc.status === "disconnected"
@@ -115,7 +110,6 @@ export async function buildStatusEmbed(env: WorkerEnv): Promise<DiscordEmbed> {
     fields: [
       { name: "Active", value: activeHost, inline: true },
       { name: "Auto-Failover", value: autoText, inline: true },
-      { name: "Last Heartbeat", value: lastPingText, inline: true },
       { name: "SBC", value: sbc.ip ? `${sbcLabel}\n\`${sbc.ip}\`` : sbcLabel, inline: true },
       { name: "GCP", value: gcp.gceIp ? `${gcpStatus}\n\`${gcp.gceIp}\`` : gcpStatus, inline: true },
       { name: "DNS", value: formatDnsSummary(dns), inline: false },
@@ -196,7 +190,6 @@ export async function buildSysEmbed(env: WorkerEnv, requestedHost: string | null
       { name: "Services", value: formatServices(metrics.services), inline: false },
     ],
     color: COLOR_GREEN,
-    footer: { text: "Live (WS)" },
     timestamp: metrics.reportedAtIso,
   };
 }
@@ -206,9 +199,9 @@ export async function buildFailoverEmbed(env: WorkerEnv, dryRun: boolean): Promi
   const reasonMap: Record<string, string> = {
     healthy: "Healthy",
     auto_failover_disabled: "Auto-failover disabled",
-    no_ping_received: "No heartbeat received",
-    sbc_still_down: "SBC still unreachable",
-    awaiting_stable_recovery: "Awaiting stable SBC recovery",
+    no_ping_received: "SBC never connected",
+    sbc_still_down: "SBC unreachable",
+    awaiting_stable_recovery: "Awaiting stable recovery",
     missing_sbc_ip: "SBC IP unknown",
     invalid_sbc_ipv4: "Invalid SBC IPv4",
   };
@@ -216,7 +209,7 @@ export async function buildFailoverEmbed(env: WorkerEnv, dryRun: boolean): Promi
   let summaryText: string;
   if (result.action === "failover") {
     summaryText = result.dryRun
-      ? `Would fail over: SBC -> GCP · last ping ${formatDuration(result.pingAgeSec)} ago`
+      ? `Would fail over: SBC -> GCP · last seen ${formatDuration(result.pingAgeSec)} ago`
       : `Failed over: SBC -> GCP · \`${result.gceIp}\``;
   } else if (result.action === "failback") {
     summaryText = result.dryRun
@@ -224,7 +217,7 @@ export async function buildFailoverEmbed(env: WorkerEnv, dryRun: boolean): Promi
       : `Failed back: GCP -> SBC · \`${result.sbcIp}\``;
   } else if (result.action === "abort_failover") {
     summaryText = result.dryRun
-      ? `Would abort pending failover · last ping ${formatDuration(result.pingAgeSec)} ago`
+      ? "Would abort pending failover"
       : "Aborted pending failover · stopped GCP";
   } else if (result.action === "failover_pending" || result.action === "failback_pending") {
     summaryText = `In progress · GCP \`${result.gceStatus}\``;
@@ -232,7 +225,10 @@ export async function buildFailoverEmbed(env: WorkerEnv, dryRun: boolean): Promi
     const mappedReason =
       result.reason !== undefined && result.reason in reasonMap ? reasonMap[result.reason] : undefined;
     const reasonText = mappedReason ?? String(result.reason ?? "None");
-    const extra = result.pingAgeSec !== undefined ? ` · last ping ${formatDuration(result.pingAgeSec)} ago` : "";
+    const extra =
+      result.reason !== "healthy" && result.pingAgeSec !== undefined
+        ? ` · last seen ${formatDuration(result.pingAgeSec)} ago`
+        : "";
     summaryText = `No action · ${reasonText}${extra}`;
   }
 
@@ -283,7 +279,7 @@ export function buildHelpEmbed(): DiscordEmbed {
   return {
     title: "Commands",
     description: [
-      "`/torii status` — Active host, SBC/GCP status, and last ping",
+      "`/torii status` — Active host, SBC/GCP status, and DNS sync",
       "`/torii sys [host]` — Host metrics and service status",
       "`/torii log` — Recent failover and DDNS events",
       "`/torii auto <enabled>` — Enable or disable automatic failover",

@@ -138,7 +138,7 @@ export async function performFailover(
           return { action: "failover_pending", dryRun: false, gceStatus: gceNow.status };
         }
       }
-      await stub.patchState({ transition: null, transitionLockUntilMs: null, gcpMetrics: null });
+      await stub.patchState({ transition: null, transitionLockUntilMs: null });
       await stub.syncAlarm();
       await stub
         .appendEvent("abort_failover", "SBC recovered before DNS cutover; stopped GCE")
@@ -163,11 +163,11 @@ export async function performFailover(
 
     await notifyDiscord(env, {
       title: "Failover Activated",
-      description: "Switched to GCP after SBC heartbeat timeout.",
+      description: "Switched to GCP after SBC disconnect.",
       color: COLOR_RED,
       fields: [
         { name: "GCP IP", value: gce.externalIp, inline: true },
-        { name: "Last Ping", value: `${formatDuration(pingAgeSec)} ago`, inline: true },
+        { name: "Last Seen", value: `${formatDuration(pingAgeSec)} ago`, inline: true },
       ],
     });
     return { action: "failover", dryRun: false, gceIp: gce.externalIp };
@@ -219,7 +219,6 @@ export async function performFailback(
       transition: null,
       transitionLockUntilMs: null,
       gceIp: null,
-      gcpMetrics: null,
       prodSyncedIp: state.sbcIp,
       recoveredSinceMs: null,
       lastAction: "failback",
@@ -279,7 +278,7 @@ export async function evaluateFailover(
         if (gce.status !== "TERMINATED" && gce.status !== "STOPPING") {
           await postGceAction(env, token, "stop");
         }
-        await stub.patchState({ transition: null, transitionLockUntilMs: null, gcpMetrics: null });
+        await stub.patchState({ transition: null, transitionLockUntilMs: null });
         await stub.syncAlarm();
         await stub.appendEvent("abort_failover", "SBC recovered before GCE ready; stopped GCE").catch(() => {});
       }

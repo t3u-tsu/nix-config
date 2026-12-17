@@ -1,8 +1,8 @@
 # GCP Auto-Failover Worker (`workers/gcp-failover/`)
 
-Zero-runtime-dependency Cloudflare Worker (`torii-chan-failover`) backed by a SQLite Durable Object (`FailoverState`). It maintains Hibernatable WebSocket connections from the primary SBC gateway (`torii-chan`) and standby GCP VM (`torii-chan-gcp`), acts as the single DDNS updater with automatic retry on failure, manages GCE failover/failback via a Durable Object Alarm watchdog with a 1-minute cron fallback, exposes a public health endpoint for UptimeFlare, and provides a Discord Interactions slash-command bot and event notifier.
+Zero-runtime-dependency Cloudflare Worker (`torii-chan-failover`) backed by a SQLite Durable Object (`FailoverState`). It is 100% event-driven (zero cron triggers): it maintains Hibernatable WebSocket connections from the primary SBC gateway (`torii-chan`) and standby GCP VM (`torii-chan-gcp`), acts as the single DDNS updater with automatic retry on failure, manages GCE failover/failback via a Durable Object Alarm watchdog, exposes a public health endpoint for UptimeFlare, and provides a Discord Interactions slash-command bot and event notifier.
 
-Build and deploy tooling is managed with pnpm. `vite`, `@cloudflare/vite-plugin`, `cf` CLI, and `typescript` are devDependencies ([package.json](package.json)); worker configuration lives in [cloudflare.config.ts](cloudflare.config.ts) (entrypoint, routes, cron trigger, env bindings), [vite.config.ts](vite.config.ts) (`@cloudflare/vite-plugin`), and [tsconfig.json](tsconfig.json).
+Build and deploy tooling is managed with pnpm. `vite`, `@cloudflare/vite-plugin`, `cf` CLI, and `typescript` are devDependencies ([package.json](package.json)); worker configuration lives in [cloudflare.config.ts](cloudflare.config.ts) (entrypoint, routes, env bindings), [vite.config.ts](vite.config.ts) (`@cloudflare/vite-plugin`), and [tsconfig.json](tsconfig.json).
 
 ## Routing and Endpoints
 
@@ -10,21 +10,19 @@ The Worker is bound to `099102.xyz` (canonical `/torii-chan/*` prefix). Incoming
 
 | Route | Auth | Purpose |
 | :--- | :--- | :--- |
-| `GET /torii-chan/health` | None | UptimeFlare probe (`200` in healthy `NORMAL` mode with SBC online, else `503`); returns `503` (`degraded`) immediately on SBC WebSocket disconnect. Returns status metadata only (no IPs or secrets). |
+| `GET /torii-chan/health` | None | UptimeFlare probe (`200` in healthy `NORMAL` mode with SBC online, else `503`); returns `503` (`degraded`) immediately on SBC WebSocket disconnect. Returns status metadata only (`status`, `active_host`, `sbc_status`, `failover_in_sec`, `uptime`, `auto_failover`; no IPs or secrets). |
 | `GET /torii-chan/ws?role=sbc\|gcp` | `HEARTBEAT_TOKEN` (`sbc`), `METRICS_TOKEN` fallback `HEARTBEAT_TOKEN` (`gcp`) | Hibernatable WebSocket endpoint for `torii-chan-agent.service`. Handles `"ping"`/`"pong"` keepalive, IPv4 DDNS sync on `sbc` connect, and on-demand `sys_req` -> `sys_res` live metrics RPC. |
-| `POST /torii-chan/ping` | `HEARTBEAT_TOKEN` | Migration fallback for HTTP SBC heartbeat, caller IP, and optional metrics (min 5s interval), with automatic DDNS retry on error. |
-| `POST /torii-chan/metrics` | `METRICS_TOKEN` (fallback: `HEARTBEAT_TOKEN` while unset) | Migration fallback for HTTP GCP JSON metrics (max 8 KiB) without altering heartbeat or failover state. |
 | `GET /torii-chan/status` | `ADMIN_TOKEN` | Aggregates live SBC/GCP metrics over WebSocket (`sys_req` -> `sys_res`), live GCE instance status/IP, live Cloudflare DNS records, countdowns, and recent events without returning stale cached metrics. |
 | `POST /torii-chan/mode` | `ADMIN_TOKEN` | Updates `mode`, `autoFailover`, `autoResumeSec`, and `gceIp` for CLI sync and maintenance. |
 | `POST /torii-chan/trigger` | `ADMIN_TOKEN` | Runs failover/failback evaluation immediately (supports `?dry_run=1`). |
 | `POST /torii-chan/discord` | Discord Ed25519 signature | Handles Discord Interactions (`PING`, `/torii` subcommands, confirmation buttons) for `DISCORD_ALLOWED_USER_IDS`. |
 | `POST /torii-chan/discord/sync` | `ADMIN_TOKEN` | Registers or updates the `/torii` slash command via the Discord API (`{ applicationId, guildId? }`). |
 
-Failover and failback are driven by the Durable Object Alarm watchdog (`FailoverState.alarm()`), which sweeps stale sockets, schedules exact threshold deadlines, and retries pending transitions every 15s (`PENDING_ALARM_RETRY_MS`). A 1-minute cron trigger (`* * * * *`) runs as a fallback when `autoFailover` is `true` (or after an optional `autoResumeAtMs` TTL expires).
+Failover and failback are 100% event-driven via Hibernatable WebSockets and the Durable Object Alarm watchdog (`FailoverState.alarm()`), with zero cron triggers. The watchdog sweeps stale sockets, schedules exact threshold deadlines, retries pending transitions every 15s (`PENDING_ALARM_RETRY_MS`), and resumes automatic failover when an optional `autoResumeAtMs` TTL expires.
 
 ## Source Layout
 
-- `src/index.ts`, `src/config.ts`, `src/types.ts`: Worker entrypoint (`fetch` router, `scheduled` cron fallback), threshold defaults, and shared domain/env types.
+- `src/index.ts`, `src/config.ts`, `src/types.ts`: Worker entrypoint (`fetch` router), threshold defaults, and shared domain/env types.
 - `src/state.ts`, `src/failover.ts`, `src/status.ts`: `FailoverState` Durable Object (Hibernatable WebSockets, `alarm()` watchdog, on-demand `sys_req` -> `sys_res` RPC), failover/failback state machine, and unified live status aggregator.
 - `src/clients/`: GCE OAuth/instance control (`gcp.ts`) and Cloudflare DNS reader/updater (`cloudflare.ts`).
 - `src/discord/`, `src/lib/`: Discord Interactions bot/embeds and shared auth/formatting helpers.
@@ -34,13 +32,13 @@ Failover and failback are driven by the Durable Object Alarm watchdog (`Failover
 Supported subcommands:
 
 - `/torii help`: Displays an ephemeral usage summary for all `/torii` subcommands.
-- `/torii status`: Active host, auto-failover state, SBC WebSocket liveness/IP, live GCE status/IP, and live Cloudflare DNS sync status.
+- `/torii status`: Active host, auto-failover state, SBC connection status/IP (with failover/failback countdown when applicable), live GCE status/IP, and live Cloudflare DNS sync status.
 - `/torii sys [host]`: Requests live system metrics and service status for `sbc` or `gcp` (defaults to the currently active host) over WebSocket (`sys_req` -> `sys_res`, 2.5s timeout). Never returns stale cached metrics when an agent is disconnected or times out.
 - `/torii log`: Displays an ephemeral list of the 20 most recent failover, failback, DDNS, mode/auto, and error events stored in `FailoverState`.
 - `/torii auto <enabled>`: Enables or disables automatic failover and failback (requires ephemeral button confirmation).
 - `/torii failover [dry_run]`: Runs `evaluateFailover` (`dry_run` defaults to `true` and runs immediately; pass `false` to require button confirmation before modifying GCE or DNS).
 
-Event notifications (failover, failback, DDNS sync failure, and uncaught cron errors) are posted as embeds to `DISCORD_NOTIFY_CHANNEL_ID` when `DISCORD_BOT_TOKEN` is configured.
+Event notifications (failover, failback, DDNS sync failure, and uncaught alarm errors) are posted as embeds to `DISCORD_NOTIFY_CHANNEL_ID` when `DISCORD_BOT_TOKEN` is configured.
 
 Register or update the `/torii` slash command via `POST /torii-chan/discord/sync` (`Authorization: Bearer ${ADMIN_TOKEN}`):
 
@@ -62,8 +60,8 @@ State is stored in the SQLite-backed Durable Object binding `FAILOVER_DO`, expor
 | `GCP_PROJECT_ID` | Yes | Google Cloud project ID hosting `torii-chan-gcp` |
 | `GCP_SA_KEY` | Yes | JSON key for `torii-chan-watcher` (created out-of-band via `gcloud`) |
 | `CF_API_TOKEN` | Yes | Cloudflare API token with `Zone:Read` and `DNS:Edit` on `t3u.uk` |
-| `HEARTBEAT_TOKEN` | Yes | Bearer token for `GET /torii-chan/ws?role=sbc` and fallback `POST /torii-chan/ping` (also fallback for `role=gcp` and `POST /torii-chan/metrics` while `METRICS_TOKEN` is unset) |
-| `METRICS_TOKEN` | No (recommended) | Dedicated Bearer token for `GET /torii-chan/ws?role=gcp` and fallback `POST /torii-chan/metrics`; strictly enforced once set |
+| `HEARTBEAT_TOKEN` | Yes | Bearer token for `GET /torii-chan/ws?role=sbc` (also fallback for `role=gcp` while `METRICS_TOKEN` is unset) |
+| `METRICS_TOKEN` | No (recommended) | Dedicated Bearer token for `GET /torii-chan/ws?role=gcp`; strictly enforced once set |
 | `ADMIN_TOKEN` | Yes | Bearer token for management routes (`/status`, `/mode`, `/trigger`, `/discord/sync`) |
 | `DISCORD_PUBLIC_KEY` | No | Hex-encoded Ed25519 public key for verifying `POST /torii-chan/discord` |
 | `DISCORD_BOT_TOKEN` | No | Discord Bot token for event notifications to `DISCORD_NOTIFY_CHANNEL_ID` and `POST /torii-chan/discord/sync` |

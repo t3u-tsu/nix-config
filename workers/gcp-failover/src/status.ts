@@ -1,6 +1,6 @@
 import { prodDomains, readDnsARecords } from "./clients/cloudflare.ts";
 import { getGceInstance, getGcpAccessToken } from "./clients/gcp.ts";
-import { LEGACY_PING_ONLINE_SEC, loadConfig } from "./config.ts";
+import { loadConfig } from "./config.ts";
 import { getFailoverStub } from "./state.ts";
 import type {
   ActiveHost,
@@ -60,30 +60,6 @@ export function computeSbcLiveness(
 
   if (ageSec >= config.failoverAfterSec) {
     return { status: "offline", ageSec, failoverInSec: null, recoverStableSec: null, failbackInSec: null };
-  }
-
-  if (state.sbcDisconnectedAtMs !== null) {
-    return {
-      status: "disconnected",
-      ageSec,
-      failoverInSec: state.mode === "NORMAL" ? Math.max(0, config.failoverAfterSec - ageSec) : null,
-      recoverStableSec: null,
-      failbackInSec: null,
-    };
-  }
-
-  if (ageSec <= LEGACY_PING_ONLINE_SEC) {
-    if (state.mode === "FAILOVER" && state.recoveredSinceMs !== null) {
-      const recoverStableSec = Math.max(0, Math.floor((now - state.recoveredSinceMs) / 1000));
-      return {
-        status: "recovering",
-        ageSec,
-        failoverInSec: null,
-        recoverStableSec,
-        failbackInSec: Math.max(0, config.failbackStableSec - recoverStableSec),
-      };
-    }
-    return { status: "online", ageSec, failoverInSec: null, recoverStableSec: null, failbackInSec: null };
   }
 
   return {

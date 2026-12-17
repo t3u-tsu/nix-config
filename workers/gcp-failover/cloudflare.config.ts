@@ -1,4 +1,4 @@
-import { bindings, defineConfig, exports, triggers } from "cf/config";
+import { bindings, defineConfig, exports } from "cf/config";
 
 export default defineConfig({
   worker: {
@@ -6,11 +6,6 @@ export default defineConfig({
     compatibilityDate: "2026-01-01",
     entrypoint: "src/index.ts",
     domains: ["099102.xyz"],
-    triggers: [
-      triggers.scheduled({
-        schedule: "* * * * *",
-      }),
-    ],
     env: {
       GCP_ZONE: bindings.text("asia-northeast2-a"),
       GCP_INSTANCE: bindings.text("torii-chan-gcp"),
