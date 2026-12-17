@@ -19,12 +19,19 @@ const REQUIRED_COMMANDS = ['age', 'ssh', 'ssh-keygen']
 # relying on the post-write chmod.
 umask 077
 
-proc usage() {
-  echo 'usage: scripts/install/setup-deploy-key.ysh <hostname> [target_root]'
-  echo
-  echo 'arguments:'
-  echo '  <hostname>     Name of the NixOS host configuration'
-  echo '  [target_root]  Installation mount point (default: /mnt)'
+proc usage(; ; to_stderr=false) {
+  var lines = [
+    'usage: scripts/install/setup-deploy-key.ysh <hostname> [target_root]',
+    '',
+    'arguments:',
+    '  <hostname>     Name of the NixOS host configuration',
+    '  [target_root]  Installation mount point (default: /mnt)',
+  ]
+  if (to_stderr) {
+    write -- @lines >&2
+  } else {
+    write -- @lines
+  }
 }
 
 func is_help_arg(word) {
@@ -44,7 +51,7 @@ func has_ssh_alias(config_path) {
   var config = ''
   read --all (&config) < $config_path
   var alias_line = $"Host ${GITHUB_SSH_ALIAS}"
-  for line in (config.split(u'\n')) {
+  for line in (config.lines()) {
     if (line.trim() === alias_line) {
       return (true)
     }
@@ -70,8 +77,9 @@ EOF
 
 proc main(; argv) {
   if (len(argv) === 0) {
-    usage
-    die 'hostname must be specified'
+    usage (to_stderr=true)
+    echo 'ERROR: hostname must be specified' >&2
+    exit 2
   }
 
   if (is_help_arg(argv[0])) {
@@ -80,8 +88,9 @@ proc main(; argv) {
   }
 
   if (len(argv) > 2) {
-    usage
-    die 'too many arguments'
+    usage (to_stderr=true)
+    echo 'ERROR: too many arguments' >&2
+    exit 2
   }
 
   var host = argv[0]
@@ -90,7 +99,7 @@ proc main(; argv) {
     setvar target_root = argv[1]
   }
 
-  if (host === '' or host.contains('/')) {
+  if (host === '' or host === '.' or host === '..' or host.contains('/')) {
     die $"Invalid hostname: '${host}'"
   }
   if (target_root === '') {
@@ -114,6 +123,9 @@ proc main(; argv) {
   if (len(deploy_keys) === 0) {
     die $"No *-deploy_key.age found in ${rekey_dir}. Rekey secrets on the management machine first."
   }
+  if (len(deploy_keys) > 1) {
+    die $"Expected 1 *-deploy_key.age in ${rekey_dir}, found $[len(deploy_keys)]"
+  }
   var deploy_age = deploy_keys[0]
 
   var ssh_home = get(ENV, 'SSH_USER_HOME', '')
@@ -132,9 +144,7 @@ proc main(; argv) {
   var has_github_key = false
   if (file_exists(known_hosts)) {
     try { ssh-keygen -F github.com -f $known_hosts >/dev/null 2>&1 }
-    if (_error.code === 0) {
-      setvar has_github_key = true
-    }
+    setvar has_github_key = (_error.code === 0)
   }
   if (not has_github_key) {
     echo $"==> Writing the official github.com host key to ${known_hosts}"
@@ -144,9 +154,7 @@ proc main(; argv) {
 
   var deploy_key = $"${ssh_dir}/${DEPLOY_KEY_NAME}"
   echo $"==> Decrypting deploy key into ${deploy_key}"
-  shopt --unset verbose_errexit {
-    try { age -d -i $host_key $deploy_age > $deploy_key }
-  }
+  try { age -d -i $host_key $deploy_age > $deploy_key }
   if failed {
     rm -f $deploy_key
     die $"Failed to decrypt ${deploy_age} with ${host_key}"
@@ -161,6 +169,7 @@ proc main(; argv) {
   }
 
   echo '==> Testing GitHub SSH connectivity...'
+  # GitHub denies interactive shell access and exits 1 even when auth succeeds.
   var probe = io.captureAll(^(ssh -F $ssh_config \
     -o UserKnownHostsFile=$known_hosts -o BatchMode=yes \
     -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new \

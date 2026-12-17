@@ -35,6 +35,6 @@ if source-guard common.ysh {
   }
 
   func sha512_crypt_hash(password) {
-    return ($(printf '%s\n' $password | openssl passwd -6 -stdin))
+    return ($(write -- $password | openssl passwd -6 -stdin))
   }
 }

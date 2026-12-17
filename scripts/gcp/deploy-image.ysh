@@ -10,16 +10,16 @@
 source $_this_dir/../lib/common.ysh
 source $_this_dir/lib/worker.ysh
 
-shopt --unset verbose_errexit
-
 proc usage(; ; to_stderr=false) {
   var lines = [
     'usage: ysh scripts/gcp/deploy-image.ysh [--keep-image]',
     '',
     'tofu apply runs interactively and requires manual approval of the plan.',
   ]
-  for line in (lines) {
-    if (to_stderr) { echo $line >&2 } else { echo $line }
+  if (to_stderr) {
+    write -- @lines >&2
+  } else {
+    write -- @lines
   }
 }
 
@@ -35,7 +35,7 @@ var keep_image = false
 var worker_token = ''
 var auto_disabled_worker = false
 
-proc cleanup_staging {
+proc cleanup_staging() {
   if (auto_disabled_worker) {
     if (worker_set_auto(worker_token, true)) {
       echo 'Re-enabled Worker auto-failover'
@@ -58,11 +58,19 @@ proc cleanup_staging {
 }
 
 proc check_vm_not_running(; zone, instance) {
-  var status = ''
-  try {
-    setvar status = $(gcloud compute instances describe $instance --zone=$zone --format='value(status)' 2>/dev/null).trim()
+  var res = io.captureAll(^(gcloud compute instances describe $instance --zone=$zone --format='value(status)'))
+  if (res.status !== 0) {
+    if (res.stderr.contains('was not found')) {
+      return
+    }
+    var err = res.stderr.trim()
+    if (err === '') {
+      setvar err = $"gcloud exited with status $[res.status]"
+    }
+    die $"failed to check GCE instance ${instance} in ${zone}: ${err}"
   }
-  if (_error.code === 0 and (status === 'RUNNING' or status === 'PROVISIONING' or status === 'STAGING' or status === 'STOPPING')) {
+  var status = res.stdout.trim()
+  if (status === 'RUNNING' or status === 'PROVISIONING' or status === 'STAGING' or status === 'STOPPING') {
     die $"${instance} is currently ${status}; stop it first (just gcp down) before replacing the boot image"
   }
 }
@@ -94,16 +102,22 @@ proc main(; argv) {
 
     var zone = get(ENV, 'GCP_ZONE', '')
     if (zone === '') {
-      try { setvar zone = $(tofu -chdir=terraform output -raw instance_zone 2>/dev/null).trim() }
-      if (_error.code !== 0 or zone === '' or zone === 'null') {
+      shopt --unset verbose_errexit {
+        try { setvar zone = $(tofu -chdir=terraform output -raw instance_zone 2>/dev/null).trim() }
+      }
+      if failed { setvar zone = '' }
+      if (zone === '' or zone === 'null') {
         setvar zone = 'asia-northeast2-a'
       }
     }
 
     var instance = get(ENV, 'GCP_INSTANCE', '')
     if (instance === '') {
-      try { setvar instance = $(tofu -chdir=terraform output -raw instance_name 2>/dev/null).trim() }
-      if (_error.code !== 0 or instance === '' or instance === 'null') {
+      shopt --unset verbose_errexit {
+        try { setvar instance = $(tofu -chdir=terraform output -raw instance_name 2>/dev/null).trim() }
+      }
+      if failed { setvar instance = '' }
+      if (instance === '' or instance === 'null') {
         setvar instance = 'torii-chan-gcp'
       }
     }
@@ -158,13 +172,9 @@ proc main(; argv) {
     if (file_exists(tfvars)) {
       var content = ''
       read --all (&content) < $tfvars
-      var lines = content.split(u'\n')
-      if (len(lines) > 0 and lines[-1] === '') {
-        call lines->pop()
-      }
       var out_lines = []
       var updated = false
-      for line in (lines) {
+      for line in (content.lines()) {
         if (line ~ / ^ space* 'boot_image' space* '=' /) {
           call out_lines->append($"boot_image = \"${image_name}\"")
           setvar updated = true
@@ -175,7 +185,7 @@ proc main(; argv) {
       if (not updated) {
         call out_lines->append($"boot_image = \"${image_name}\"")
       }
-      write -- $[join(out_lines, u'\n')] > $tfvars
+      write -- @out_lines > $tfvars
     }
   }
   cleanup_staging

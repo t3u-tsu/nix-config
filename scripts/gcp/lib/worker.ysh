@@ -5,6 +5,8 @@
 # Sourced, never executed:
 #   source $_this_dir/lib/worker.ysh
 
+source $_this_dir/../../lib/common.ysh
+
 if source-guard worker.ysh {
   var _worker_tmp_key = ''
   var _worker_trap_registered = false
@@ -17,7 +19,7 @@ if source-guard worker.ysh {
 
   func worker_parse_env_var(plaintext, key) {
     var prefix = $"${key}="
-    for line in (plaintext.split(u'\n')) {
+    for line in (plaintext.lines()) {
       var trimmed = line.trim()
       if (trimmed.startsWith(prefix)) {
         var val = trimmed[len(prefix):].trim()
@@ -25,7 +27,7 @@ if source-guard worker.ysh {
           (val.startsWith('"') and val.endsWith('"')) or
           (val.startsWith("'") and val.endsWith("'"))
         )) {
-          setvar val = val[1:len(val) - 1]
+          setvar val = val[1:-1]
         }
         return (val)
       }
@@ -46,7 +48,10 @@ if source-guard worker.ysh {
     var bw_session = get(ENV, 'BW_SESSION', '').trim()
     var has_agent = (file_exists(agent_path) and command_exists('perl'))
     if (bw_session === '' and has_agent) {
-      try { setvar bw_session = $(perl $agent_path get 2>/dev/null).trim() }
+      shopt --unset verbose_errexit {
+        try { setvar bw_session = $(perl $agent_path get 2>/dev/null).trim() }
+      }
+      if failed { setvar bw_session = '' }
     }
     var unlock_path = $"${repo_root}/scripts/secrets/unlock.ysh"
     if (bw_session === '' and allow_unlock and has_agent and file_exists(unlock_path)) {
@@ -55,7 +60,10 @@ if source-guard worker.ysh {
         # Discard stdout so unlock.ysh never emits a raw BW_SESSION when stdout is piped.
         try { ysh $unlock_path >/dev/null }
         if (_error.code === 0) {
-          try { setvar bw_session = $(perl $agent_path get 2>/dev/null).trim() }
+          shopt --unset verbose_errexit {
+            try { setvar bw_session = $(perl $agent_path get 2>/dev/null).trim() }
+          }
+          if failed { setvar bw_session = '' }
         }
       }
     }
@@ -69,7 +77,9 @@ if source-guard worker.ysh {
     for item in (candidates) {
       var notes = ''
       # Redirect stdin from /dev/null so `bw` can never block on an interactive password prompt.
-      try { setvar notes = $(BW_SESSION=$bw_session bw get notes $item </dev/null 2>/dev/null) }
+      shopt --unset verbose_errexit {
+        try { setvar notes = $(BW_SESSION=$bw_session bw get notes $item </dev/null 2>/dev/null) }
+      }
       if (_error.code === 0 and notes.trim() !== '') {
         setvar master_key = notes.trim()
         break
@@ -78,8 +88,11 @@ if source-guard worker.ysh {
     if (master_key === '') { return ('') }
 
     var tmp_key = ''
-    try { setvar tmp_key = $(mktemp /dev/shm/gcp-worker-key.XXXXXX) }
-    if (_error.code !== 0 or tmp_key === '') { return ('') }
+    shopt --unset verbose_errexit {
+      try { setvar tmp_key = $(mktemp /dev/shm/gcp-worker-key.XXXXXX) }
+    }
+    if failed { return ('') }
+    if (tmp_key === '') { return ('') }
 
     setglobal _worker_tmp_key = tmp_key
     if (not _worker_trap_registered) {
@@ -92,10 +105,12 @@ if source-guard worker.ysh {
     }
 
     var plaintext = ''
-    try {
-      chmod 600 $tmp_key
-      write -- $master_key > $tmp_key
-      setvar plaintext = $(age -d -i $tmp_key $secret_path 2>/dev/null)
+    shopt --unset verbose_errexit {
+      try {
+        chmod 600 $tmp_key
+        write -- $master_key > $tmp_key
+        setvar plaintext = $(age -d -i $tmp_key $secret_path 2>/dev/null)
+      }
     }
     var decrypt_ok = (_error.code === 0)
     try { rm -f -- $tmp_key }
@@ -108,23 +123,29 @@ if source-guard worker.ysh {
     if (token === '' or not command_exists('curl')) { return (null) }
     var url = worker_url()
     var raw = ''
-    try {
-      setvar raw = $(write -- $"Authorization: Bearer ${token}" | curl --max-time 10 -fsS -H '@-' $"${url}/status" 2>/dev/null)
+    shopt --unset verbose_errexit {
+      try {
+        setvar raw = $(write -- $"Authorization: Bearer ${token}" | curl --max-time 10 -fsS -H '@-' $"${url}/status" 2>/dev/null)
+      }
     }
-    if (_error.code !== 0 or raw.trim() === '') { return (null) }
+    if failed { return (null) }
+    if (raw.trim() === '') { return (null) }
     var data = null
     try { setvar data = fromJson(raw) }
-    if (_error.code !== 0 or type(data) !== 'Dict') { return (null) }
+    if failed { return (null) }
+    if (type(data) !== 'Dict') { return (null) }
     return (data)
   }
 
   func worker_fmt_val(v) {
-    if (type(v) === 'Null' or (type(v) === 'Str' and v === '')) { return ('(none)') }
+    var t = type(v)
+    if (t === 'Null' or (t === 'Str' and v === '')) { return ('(none)') }
+    if (t === 'List' or t === 'Dict') { return (toJson(v)) }
     return ($"${v}")
   }
 
   func worker_fmt_uptime(sec) {
-    if (type(sec) === 'Null') { return ('n/a') }
+    if (type(sec) !== 'Int' and type(sec) !== 'Float') { return ('n/a') }
     var total = int(sec)
     if (total < 0) { setvar total = 0 }
     var days = total // 86400
@@ -138,7 +159,7 @@ if source-guard worker.ysh {
   }
 
   func worker_fmt_duration(sec) {
-    if (type(sec) === 'Null') { return ('n/a') }
+    if (type(sec) !== 'Int' and type(sec) !== 'Float') { return ('n/a') }
     var total = int(sec)
     if (total < 0) { setvar total = 0 }
     var days = total // 86400
@@ -168,7 +189,9 @@ if source-guard worker.ysh {
       var sec = int(ts)
       if (sec > 1000000000000) { setvar sec = sec // 1000 }
       var formatted = ''
-      try { setvar formatted = $(date -u -d $"@${sec}" '+%Y-%m-%d %H:%M:%SZ' 2>/dev/null).trim() }
+      shopt --unset verbose_errexit {
+        try { setvar formatted = $(date -u -d $"@${sec}" '+%Y-%m-%d %H:%M:%SZ' 2>/dev/null).trim() }
+      }
       if (_error.code === 0 and formatted !== '') { return (formatted) }
       return ($"${sec}")
     }
@@ -375,7 +398,7 @@ if source-guard worker.ysh {
     var ev_time = ''
     var ev_type = ''
     var ev_detail = ''
-    for ev in (events[0:limit]) {
+    for ev in (events[:limit]) {
       if (type(ev) !== 'Dict') { continue }
       setvar ev_time = worker_fmt_event_time(ev)
       setvar ev_type = worker_fmt_val(get(ev, 'type', null))
@@ -387,15 +410,17 @@ if source-guard worker.ysh {
   func worker_post_mode(token, payload_dict; gce_ip='') {
     if (token === '' or not command_exists('curl')) { return (false) }
     var url = worker_url()
-    var payload = payload_dict
+    var payload = dict(payload_dict)
     if (gce_ip !== '') { setvar payload['gceIp'] = gce_ip }
     var body = toJson(payload)
-    try {
-      write -- $"Authorization: Bearer ${token}" | curl --max-time 10 -fsS -X POST \
-        -H '@-' \
-        -H 'Content-Type: application/json' \
-        --data $body \
-        $"${url}/mode" >/dev/null 2>&1
+    shopt --unset verbose_errexit {
+      try {
+        write -- $"Authorization: Bearer ${token}" | curl --max-time 10 -fsS -X POST \
+          -H '@-' \
+          -H 'Content-Type: application/json' \
+          --data $body \
+          $"${url}/mode" >/dev/null 2>&1
+      }
     }
     return (_error.code === 0)
   }

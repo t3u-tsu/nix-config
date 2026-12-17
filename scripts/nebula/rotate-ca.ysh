@@ -23,8 +23,6 @@ source $LIB_YSH/args.ysh
 const CA_NAME = 't3u-home-ca'
 const DURATION = '87600h'
 
-shopt --unset verbose_errexit
-
 proc usage(; ; to_stderr=false) {
   var lines = [
     'usage: ysh scripts/nebula/rotate-ca.ysh [CA_DIR]',
@@ -46,11 +44,10 @@ proc run_nebula(passphrase, ...cmd) {
   }
   var cmd_line = join(quoted, ' ')
   shopt --unset verbose_errexit {
-    try { printf '%s\n' $passphrase | script -q -e -E never -c $cmd_line /dev/null }
+    try { write -- $passphrase | script -q -e -E never -c $cmd_line /dev/null }
   }
   if failed {
-    echo $"ERROR: nebula-cert failed: ${cmd_line}" >&2
-    return 1
+    error $"nebula-cert failed: ${cmd_line}" (code=_error.code)
   }
 }
 
@@ -71,6 +68,10 @@ proc main(; argv) {
   var parsed = null
   try { setvar parsed = parseArgs(spec, argv) }
   if failed {
+    var err_msg = get(_error, 'message', '')
+    if (err_msg !== '') {
+      echo $"ERROR: ${err_msg}" >&2
+    }
     usage (to_stderr=true)
     exit 2
   }
@@ -96,22 +97,19 @@ proc main(; argv) {
     exit 2
   }
 
-  if (not FLEET_LOADED) {
-    echo 'ERROR: failed to load the Nebula fleet from lib/nebula-fleet.nix' >&2
-    exit 1
+  if (not load_fleet_from_nix()) {
+    die 'failed to load the Nebula fleet from lib/nebula-fleet.nix'
   }
 
   var subnet = FLEET_SUBNET
   var prefix_len = subnet_prefix_length(subnet)
   if (prefix_len === '') {
-    echo $"ERROR: FLEET_SUBNET must be CIDR, got '${subnet}'." >&2
-    exit 1
+    die $"FLEET_SUBNET must be CIDR, got '${subnet}'."
   }
 
   for tool in (['nebula-cert', 'script', 'sort', 'base64']) {
     if (not command_exists(tool)) {
-      echo $"ERROR: required tool '${tool}' not found. Run within nix develop, or add it to PATH." >&2
-      exit 1
+      die $"required tool '${tool}' not found. Run within nix develop, or add it to PATH."
     }
   }
 
@@ -124,8 +122,7 @@ proc main(; argv) {
   var group_names = @(write -- @[keys(group_set)] | LC_ALL=C sort)
   var ca_groups = join(group_names, ',')
   if (ca_groups === '') {
-    echo 'ERROR: no groups defined in FLEET.' >&2
-    exit 1
+    die 'no groups defined in FLEET.'
   }
 
   echo '== Nebula CA rotation =='
@@ -150,13 +147,11 @@ proc main(; argv) {
     var passphrase = ''
     try { read --all (&passphrase) < passphrase }
     if failed {
-      echo 'ERROR: cannot read the CA passphrase file.' >&2
-      exit 1
+      die 'cannot read the CA passphrase file.'
     }
     setvar passphrase = passphrase.trim()
     if (passphrase === '') {
-      echo 'ERROR: CA passphrase file is empty.' >&2
-      exit 1
+      die 'CA passphrase file is empty.'
     }
 
     echo '== creating CA =='
