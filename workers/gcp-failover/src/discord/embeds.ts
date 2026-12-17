@@ -84,7 +84,7 @@ function formatDnsSummary(dns: LiveDnsStatus): string {
 }
 
 export async function buildStatusEmbed(env: WorkerEnv): Promise<DiscordEmbed> {
-  const { report } = await collectLiveStatus(env);
+  const { report, state } = await collectLiveStatus(env);
   const { sbc, gcp, dns, thresholds } = report;
 
   const activeHost =
@@ -94,6 +94,10 @@ export async function buildStatusEmbed(env: WorkerEnv): Promise<DiscordEmbed> {
         ? "GCP -> SBC"
         : report.activeHost.toUpperCase();
   const autoText = report.autoFailover ? "Enabled" : "Disabled";
+  const uptimeText =
+    state.modeChangedAtMs !== null
+      ? formatDuration(Math.max(0, Math.floor((Date.now() - state.modeChangedAtMs) / 1000)))
+      : "n/a";
   const sbcLabel = formatSbcStatusLabel(sbc, thresholds.failbackStableSec);
   const gcpStatus =
     gcp.error !== null ? "Unavailable" : (GCE_STATUS_LABELS[gcp.gceStatus] ?? gcp.gceStatus);
@@ -110,6 +114,7 @@ export async function buildStatusEmbed(env: WorkerEnv): Promise<DiscordEmbed> {
     fields: [
       { name: "Active", value: activeHost, inline: true },
       { name: "Auto-Failover", value: autoText, inline: true },
+      { name: "Uptime", value: uptimeText, inline: true },
       { name: "SBC", value: sbc.ip ? `${sbcLabel}\n\`${sbc.ip}\`` : sbcLabel, inline: true },
       { name: "GCP", value: gcp.gceIp ? `${gcpStatus}\n\`${gcp.gceIp}\`` : gcpStatus, inline: true },
       { name: "DNS", value: formatDnsSummary(dns), inline: false },
