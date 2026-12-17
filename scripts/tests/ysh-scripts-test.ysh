@@ -1,0 +1,197 @@
+#!/usr/bin/env ysh
+#
+# Unit test suite for non-destructive YSH script helpers and CLI contracts.
+#
+# Usage:
+#   ysh scripts/tests/ysh-scripts-test.ysh
+
+var _tmp_dir = $(mktemp -d /tmp/ysh-scripts-test.XXXXXX)
+trap --add EXIT {
+  if (_tmp_dir !== '') {
+    rm -rf -- $_tmp_dir
+  }
+}
+
+# Each case runs in a subshell so source-guard, umask, and sourced globals stay isolated.
+proc run_case(name; ; ; block) {
+  forkwait {
+    call io->eval(block)
+  }
+  echo "PASS: ${name}"
+}
+
+proc main() {
+  var repo_root = ''
+  cd $_this_dir/../.. { setvar repo_root = PWD }
+
+  cd $repo_root {
+    run_case 'common.ysh: helpers, sha512_crypt_hash, and with_umask' {
+      source scripts/lib/common.ysh
+      source scripts/lib/common.ysh
+
+      assert [file_exists('flake.nix')]
+      assert [dir_exists('scripts')]
+      assert [is_help_arg('--help')]
+      assert [not is_help_arg('--other')]
+
+      var h = sha512_crypt_hash('pass with spaces')
+      assert [h.startsWith('$6$')]
+
+      umask 022
+      var before = $(umask)
+      var inside = ''
+      with_umask 077 {
+        setvar inside = $(umask)
+      }
+      assert [inside === '0077']
+      assert [$(umask) === before]
+
+      try {
+        with_umask 077 {
+          error 'boom' (code=42)
+        }
+      }
+      assert [_error.code === 42]
+      assert [_error.message === 'boom']
+      assert [$(umask) === before]
+    }
+
+    run_case 'secrets libs: split modules, facade, pubkey parsers, and push-registers cleanup' {
+      source scripts/lib/ui.ysh
+      source scripts/lib/ui.ysh
+      source scripts/secrets/lib/session.ysh
+      source scripts/secrets/lib/ssh-vault.ysh
+      source scripts/secrets/lib/age.ysh
+      source scripts/secrets/lib/bitwarden.ysh
+      source scripts/secrets/lib/bitwarden.ysh
+
+      assert [agenix_bw_is_session_error('Vault Is Locked!')]
+      assert [not agenix_bw_is_session_error('network timeout')]
+
+      var master_pub = agenix_bw_master_recipient_pubkey('lib/agenix.nix')
+      assert [master_pub.startsWith('age1')]
+
+      var home_pub = agenix_bw_host_home_ssh_pubkey('x1c7')
+      assert [home_pub.startsWith('ssh-')]
+
+      try { sh -c 'exit 7' }
+      agenix_bw_cleanup
+      assert [_error.code === 7]
+    }
+
+    run_case 'fleet.ysh: double source and cross-depth load_fleet_from_nix' {
+      var fleet_test = '''
+        source scripts/nebula/lib/fleet.ysh
+        source scripts/nebula/lib/fleet.ysh
+        assert [load_fleet_from_nix()]
+        assert [FLEET_SUBNET.contains('/')]
+        assert [len(FLEET) > 0]
+        '''
+      # Run at top-level scope so setglobal FLEET updates the sourced variable.
+      ysh -c $fleet_test
+    }
+
+    run_case 'gcp libs: config.ysh and worker.ysh helpers' {
+      source scripts/gcp/lib/config.ysh
+      source scripts/gcp/lib/config.ysh
+      assert [resolve_gcp_config('NONEXISTENT_TEST_ENV_KEY', 'nonexistent_output', 'fallback') === 'fallback']
+
+      source scripts/gcp/lib/worker.ysh
+      source scripts/gcp/lib/worker.ysh
+
+      assert [worker_fmt_val([1, 2]) === '[1,2]']
+      assert [worker_fmt_val({ a: 1 }) === '{"a":1}']
+      assert [worker_fmt_uptime('not-a-number') === 'n/a']
+      assert [worker_fmt_uptime(null) === 'n/a']
+
+      var orig = { autoFailover: true }
+      var copy = dict(orig)
+      setvar copy['gceIp'] = '1.2.3.4'
+      assert [not ('gceIp' in orig)]
+      assert [copy['gceIp'] === '1.2.3.4']
+    }
+
+    run_case 'restart-touchpad.ysh: resolve_parent' {
+      source scripts/hardware/restart-touchpad.ysh
+      assert [resolve_parent('/ysh') === '/']
+      assert [resolve_parent('/a/b/c') === '/a/b']
+    }
+
+    run_case 'nix-direnv-reload.ysh: emit_notice colored vs plain' {
+      source home/programs/direnv/nix-direnv-reload.ysh
+
+      var colored_file = "${_tmp_dir}/notice-colored.txt"
+      var plain_file = "${_tmp_dir}/notice-plain.txt"
+      emit_notice $colored_file 'reloading' 'unit: test' (true)
+      emit_notice $plain_file 'reloading' 'unit: test' (false)
+
+      var colored_out = ''
+      var plain_out = ''
+      read --all (&colored_out) < $colored_file
+      read --all (&plain_out) < $plain_file
+
+      assert [colored_out.contains(u'\u{1b}[')]
+      assert [colored_out.contains('reloading')]
+      assert [not plain_out.contains(u'\u{1b}[')]
+      assert [plain_out.contains('[direnv] reloading')]
+      assert [plain_out.contains('  unit: test')]
+    }
+
+    run_case 'run.ysh: unknown flag rejection and pi error event detection' {
+      var bad_flag = io.captureAll(^(ysh .agents/skills/coding-worker/scripts/run.ysh --readonly 'test'))
+      assert [bad_flag.status === 1]
+
+      var pi_test = '''
+        source .agents/skills/coding-worker/scripts/run.ysh
+        var log_file = ARGV[0]
+        var resp_file = ARGV[1]
+        var err_event = '{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"rate limit","content":[]}}'
+        stream_pi_events $log_file $resp_file <<< $err_event
+        assert [pi_error_message === 'rate limit']
+        '''
+      # Run at top-level scope so setglobal pi_error_message updates the sourced variable.
+      ysh -c $pi_test -- "${_tmp_dir}/pi.log" "${_tmp_dir}/pi.resp"
+    }
+
+    run_case 'setup-deploy-key.ysh: rejects path traversal hostname' {
+      var res = io.captureAll(^(ysh scripts/install/setup-deploy-key.ysh '..'))
+      assert [res.status === 1]
+    }
+
+    run_case 'CLI --help and invalid flag exit codes' {
+      var r1 = io.captureAll(^(ysh scripts/secrets/apply-staging.ysh --help))
+      assert [r1.status === 0]
+      var r1_bad = io.captureAll(^(ysh scripts/secrets/apply-staging.ysh --bogus))
+      assert [r1_bad.status === 2]
+
+      var r2 = io.captureAll(^(ysh scripts/secrets/unlock.ysh --help))
+      assert [r2.status === 0]
+      var r2_mutex = io.captureAll(^(ysh scripts/secrets/unlock.ysh --env --raw))
+      assert [r2_mutex.status === 2]
+      var r2_bad = io.captureAll(^(ysh scripts/secrets/unlock.ysh --bogus))
+      assert [r2_bad.status === 2]
+
+      var r3 = io.captureAll(^(ysh hosts/torii-chan/build-sd-image.ysh --help))
+      assert [r3.status === 0]
+      var r3_bad = io.captureAll(^(ysh hosts/torii-chan/build-sd-image.ysh --bogus))
+      assert [r3_bad.status === 2]
+
+      var r4 = io.captureAll(^(ysh scripts/gcp/deploy-image.ysh --help))
+      assert [r4.status === 0]
+      assert [r4.stdout.contains('deploy-image.ysh')]
+
+      var r5 = io.captureAll(^(ysh scripts/nebula/rotate-ca.ysh --help))
+      assert [r5.status === 0]
+      assert [r5.stdout.contains('rotate-ca.ysh')]
+
+      for s in (['scripts/secrets/doctor.ysh', 'scripts/secrets/lock.ysh', 'scripts/secrets/edit.ysh', 'scripts/secrets/rekey.ysh']) {
+        var r = io.captureAll(^(ysh $s --help))
+        assert [r.status === 0]
+      }
+    }
+  }
+
+  echo 'All YSH script tests passed.'
+}
+
+if is-main { main }

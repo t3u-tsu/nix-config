@@ -16,8 +16,20 @@ var pi_error_message = ''
 var _resp_file = ''
 
 func file_exists(path) {
-  try { test -f $path }
+  try { test --file $path }
   return (_error.code === 0)
+}
+
+# Avoid return/break/continue inside block; they bypass try and skip restoring umask.
+proc with_umask(mask; ; ; block) {
+  var orig = $(umask)
+  umask $mask
+  try { call io->eval(block, in_captured_frame=true) }
+  var err = _error
+  umask $orig
+  if (err.code !== 0) {
+    error $[get(err, 'message', 'with_umask block failed')] (code=err.code)
+  }
 }
 
 # Captures the working tree state so a read-only run can prove it changed nothing.
@@ -56,12 +68,8 @@ func extract_codewhale_session(path) {
   if failed { return ('') }
   var found = ''
   for line in (text.lines()) {
-    if (line ~ / ('resumed ')? 'session: ' [0-9 a-f]+ /) {
-      for tok in (shSplit(line)) {
-        if (tok ~ / ^ [0-9 a-f]{8} /) {
-          setvar found = tok
-        }
-      }
+    if (line ~ / ('resumed ')? 'session: ' <capture [0-9 a-f]{8} [0-9 a-f]* as sid> /) {
+      setvar found = _group('sid')
     }
   }
   return (found)
@@ -108,7 +116,7 @@ proc stream_pi_events(log_file, resp_file) {
           for key, value in (args) {
             var value_type = type(value)
             if (value_type === 'Str' or value_type === 'Int' or value_type === 'Float' or value_type === 'Bool') {
-              setvar target = $"${key}=${value}"
+              setvar target = "${key}=${value}"
               break
             }
           }
@@ -117,7 +125,7 @@ proc stream_pi_events(log_file, resp_file) {
       if (tool === 'bash' and len(target) > 60) {
         setvar target = target[:60] ++ '...'
       }
-      echo $"[pi] tool: ${tool} (${target})" >&2
+      echo "[pi] tool: ${tool} (${target})" >&2
     }
 
     if (event_type === 'message_end') {
@@ -161,7 +169,7 @@ proc main(; argv) {
   setvar depth += 1
   setglobal ENV.__CODING_WORKER_DEPTH = str(depth)
   if (depth >= 2) {
-    echo $"ERROR: coding-worker recursion limit exceeded (depth: ${depth})" >&2
+    echo "ERROR: coding-worker recursion limit exceeded (depth: ${depth})" >&2
     exit 1
   }
 
@@ -178,8 +186,8 @@ proc main(; argv) {
       setvar arg_index += 1
       break
     } elif (arg.startsWith('-')) {
-      echo $"ERROR: unknown option: ${arg}" >&2
-      echo $"Usage: $0 [--read-only] \"<task description in English>\"" >&2
+      echo "ERROR: unknown option: ${arg}" >&2
+      echo "Usage: $0 [--read-only] \"<task description in English>\"" >&2
       exit 1
     } else {
       break
@@ -187,12 +195,12 @@ proc main(; argv) {
   }
 
   if (arg_index >= len(argv)) {
-    echo $"Usage: $0 [--read-only] \"<task description in English>\"" >&2
+    echo "Usage: $0 [--read-only] \"<task description in English>\"" >&2
     exit 1
   }
   if (arg_index + 1 < len(argv)) {
-    echo $"ERROR: unexpected extra argument: $[argv[arg_index + 1]]" >&2
-    echo $"Usage: $0 [--read-only] \"<task description in English>\"" >&2
+    echo "ERROR: unexpected extra argument: $[argv[arg_index + 1]]" >&2
+    echo "Usage: $0 [--read-only] \"<task description in English>\"" >&2
     exit 1
   }
   var prompt = argv[arg_index]
@@ -207,13 +215,13 @@ proc main(; argv) {
 
   mkdir -p $STATE_DIR
   try { chmod 700 $STATE_DIR }
-  var last_session_file = $"${STATE_DIR}/last-session-${worker}"
+  var last_session_file = "${STATE_DIR}/last-session-${worker}"
 
   var task_id = get(ENV, 'TASK_ID', '')
   var task_session_file = ''
   if (task_id !== '') {
     var task_safe_id = task_id.replace(/ ![a-z A-Z 0-9 '._-'] /, '_')
-    setvar task_session_file = $"${STATE_DIR}/session-${worker}-${task_safe_id}"
+    setvar task_session_file = "${STATE_DIR}/session-${worker}-${task_safe_id}"
   }
 
   var continue_flag = get(ENV, 'CONTINUE', '0')
@@ -226,7 +234,7 @@ proc main(; argv) {
           setvar is_resumed = true
         }
       } else {
-        echo $"Error: No saved session found for task '${task_id}'" >&2
+        echo "Error: No saved session found for task '${task_id}'" >&2
         exit 1
       }
     } elif (file_exists(last_session_file)) {
@@ -247,12 +255,12 @@ proc main(; argv) {
     }
   }
 
-  {
-    echo $"worker: ${worker}"
+  redir >> $log_file {
+    echo "worker: ${worker}"
     if (read_only) { echo 'mode: read-only' }
-    echo $"prompt: ${prompt}"
-    if (session_id !== '') { echo $"session: ${session_id}" }
-  } >> $log_file
+    echo "prompt: ${prompt}"
+    if (session_id !== '') { echo "session: ${session_id}" }
+  }
 
   var pre_fingerprint = ''
   if (read_only) {
@@ -274,7 +282,7 @@ proc main(; argv) {
         call pi_args->extend(['--continue'])
       } else {
         var random_suffix = $(od -An -N2 -tu2 /dev/urandom | tr -d ' ')
-        setvar session_id = $"task-$(date +%Y%m%d-%H%M%S)-${random_suffix}"
+        setvar session_id = "task-$(date +%Y%m%d-%H%M%S)-${random_suffix}"
         call pi_args->extend(['--session-id', session_id])
       }
 
@@ -290,7 +298,7 @@ proc main(; argv) {
         setvar session_id = pi_session_id
       }
       if (exit_code === 0 and pi_error_message !== '') {
-        echo $"ERROR: pi failed: ${pi_error_message}" >&2
+        echo "ERROR: pi failed: ${pi_error_message}" >&2
         setvar exit_code = 2
       }
     }
@@ -327,15 +335,14 @@ proc main(; argv) {
       }
     }
     (else) {
-      echo $"Unknown worker: ${worker} (supported: pi, dsh, codewhale)" >&2
+      echo "Unknown worker: ${worker} (supported: pi, dsh, codewhale)" >&2
       exit 1
     }
   }
 
   if (not read_only and session_id !== '') {
     # Write under umask 077 so session files are never briefly world-readable.
-    forkwait {
-      umask 077
+    with_umask 077 {
       rm -f -- $last_session_file
       write -- $session_id > $last_session_file
       try { chmod 600 $last_session_file }
@@ -348,11 +355,11 @@ proc main(; argv) {
   }
 
   if test -s $resp_file {
-    {
+    redir >> $log_file {
       echo ''
       echo '[response]'
       cat $resp_file
-    } >> $log_file
+    }
   }
 
   if (read_only) {
@@ -367,11 +374,11 @@ proc main(; argv) {
   }
 
   if (session_id !== '') {
-    echo $"worker: ${worker} (session: ${session_id}, exit: ${exit_code})"
+    echo "worker: ${worker} (session: ${session_id}, exit: ${exit_code})"
   } else {
-    echo $"worker: ${worker} (exit: ${exit_code})"
+    echo "worker: ${worker} (exit: ${exit_code})"
   }
-  echo $"log: ${log_file}"
+  echo "log: ${log_file}"
 
   echo ''
   echo '[response]'

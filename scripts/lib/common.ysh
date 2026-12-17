@@ -7,13 +7,27 @@
 
 if source-guard common.ysh {
   func file_exists(path) {
-    try { test -f $path }
+    try { test --file $path }
+    return (_error.code === 0)
+  }
+
+  func dir_exists(path) {
+    try { test --dir $path }
     return (_error.code === 0)
   }
 
   func path_exists(path) {
-    try { test -e $path }
+    try { test --exists $path }
     return (_error.code === 0)
+  }
+
+  func is_symlink(path) {
+    try { test --symlink $path }
+    return (_error.code === 0)
+  }
+
+  func is_help_arg(arg) {
+    return (arg === 'help' or arg === '-h' or arg === '--help')
   }
 
   func command_exists(name) {
@@ -22,8 +36,14 @@ if source-guard common.ysh {
   }
 
   proc die(msg) {
-    echo $"ERROR: ${msg}" >&2
+    echo "ERROR: ${msg}" >&2
     exit 1
+  }
+
+  proc require_cmd(cmd) {
+    if (not command_exists(cmd)) {
+      die "required command not found: ${cmd}"
+    }
   }
 
   func issue_temp_password() {
@@ -36,5 +56,17 @@ if source-guard common.ysh {
 
   func sha512_crypt_hash(password) {
     return ($(write -- $password | openssl passwd -6 -stdin))
+  }
+
+  # Avoid return/break/continue inside block; they bypass try and skip restoring umask.
+  proc with_umask(mask; ; ; block) {
+    var orig = $(umask)
+    umask $mask
+    try { call io->eval(block, in_captured_frame=true) }
+    var err = _error
+    umask $orig
+    if (err.code !== 0) {
+      error $[get(err, 'message', 'with_umask block failed')] (code=err.code)
+    }
   }
 }

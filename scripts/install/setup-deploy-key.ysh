@@ -34,10 +34,6 @@ proc usage(; ; to_stderr=false) {
   }
 }
 
-func is_help_arg(word) {
-  return (word === 'help' or word === '-h' or word === '--help')
-}
-
 func repo_root() {
   var root = ''
   cd $_this_dir/../.. { setvar root = PWD }
@@ -50,7 +46,7 @@ func has_ssh_alias(config_path) {
   }
   var config = ''
   read --all (&config) < $config_path
-  var alias_line = $"Host ${GITHUB_SSH_ALIAS}"
+  var alias_line = "Host ${GITHUB_SSH_ALIAS}"
   for line in (config.lines()) {
     if (line.trim() === alias_line) {
       return (true)
@@ -60,18 +56,18 @@ func has_ssh_alias(config_path) {
 }
 
 proc add_github_alias(ssh_config, deploy_key) {
-  echo $"==> Configuring SSH alias in ${ssh_config}"
+  echo "==> Configuring SSH alias in ${ssh_config}"
   if (file_exists(ssh_config)) {
     echo >> $ssh_config
   }
-  cat >> $ssh_config <<EOF
-Host ${GITHUB_SSH_ALIAS}
-  HostName github.com
-  User git
-  IdentityFile ${deploy_key}
-  IdentitiesOnly yes
-  StrictHostKeyChecking accept-new
-EOF
+  write --end '' -- """
+    Host ${GITHUB_SSH_ALIAS}
+      HostName github.com
+      User git
+      IdentityFile ${deploy_key}
+      IdentitiesOnly yes
+      StrictHostKeyChecking accept-new
+    """ >> $ssh_config
   chmod 600 $ssh_config
 }
 
@@ -100,31 +96,29 @@ proc main(; argv) {
   }
 
   if (host === '' or host === '.' or host === '..' or host.contains('/')) {
-    die $"Invalid hostname: '${host}'"
+    die "Invalid hostname: '${host}'"
   }
   if (target_root === '') {
     die 'target_root must not be empty'
   }
 
   for name in (REQUIRED_COMMANDS) {
-    if (not command_exists(name)) {
-      die $"Required command '${name}' not found."
-    }
+    require_cmd $name
   }
 
-  var host_key = $"${target_root}/${HOST_KEY_PATH}"
+  var host_key = "${target_root}/${HOST_KEY_PATH}"
   if (not file_exists(host_key)) {
-    die $"SSH host key not found: ${host_key}. Run init-host-key.ysh first."
+    die "SSH host key not found: ${host_key}. Run init-host-key.ysh first."
   }
 
   var root = repo_root()
-  var rekey_dir = $"${root}/secrets/rekeyed/hosts/${host}"
-  var deploy_keys = glob($"${rekey_dir}/*-deploy_key.age")
+  var rekey_dir = "${root}/secrets/rekeyed/hosts/${host}"
+  var deploy_keys = io.glob("${rekey_dir}/*-deploy_key.age")
   if (len(deploy_keys) === 0) {
-    die $"No *-deploy_key.age found in ${rekey_dir}. Rekey secrets on the management machine first."
+    die "No *-deploy_key.age found in ${rekey_dir}. Rekey secrets on the management machine first."
   }
   if (len(deploy_keys) > 1) {
-    die $"Expected 1 *-deploy_key.age in ${rekey_dir}, found $[len(deploy_keys)]"
+    die "Expected 1 *-deploy_key.age in ${rekey_dir}, found $[len(deploy_keys)]"
   }
   var deploy_age = deploy_keys[0]
 
@@ -136,44 +130,46 @@ proc main(; argv) {
     setvar ssh_home = '/root'
   }
 
-  var ssh_dir = $"${ssh_home}/.ssh"
+  var ssh_dir = "${ssh_home}/.ssh"
   mkdir -p $ssh_dir
   chmod 700 $ssh_dir
 
-  var known_hosts = $"${ssh_dir}/known_hosts"
+  var known_hosts = "${ssh_dir}/known_hosts"
   var has_github_key = false
   if (file_exists(known_hosts)) {
     try { ssh-keygen -F github.com -f $known_hosts >/dev/null 2>&1 }
     setvar has_github_key = (_error.code === 0)
   }
   if (not has_github_key) {
-    echo $"==> Writing the official github.com host key to ${known_hosts}"
+    echo "==> Writing the official github.com host key to ${known_hosts}"
     echo $GITHUB_HOST_KEY >> $known_hosts
     chmod 644 $known_hosts
   }
 
-  var deploy_key = $"${ssh_dir}/${DEPLOY_KEY_NAME}"
-  echo $"==> Decrypting deploy key into ${deploy_key}"
+  var deploy_key = "${ssh_dir}/${DEPLOY_KEY_NAME}"
+  echo "==> Decrypting deploy key into ${deploy_key}"
   try { age -d -i $host_key $deploy_age > $deploy_key }
   if failed {
     rm -f $deploy_key
-    die $"Failed to decrypt ${deploy_age} with ${host_key}"
+    die "Failed to decrypt ${deploy_age} with ${host_key}"
   }
   chmod 600 $deploy_key
 
-  var ssh_config = $"${ssh_dir}/config"
+  var ssh_config = "${ssh_dir}/config"
   if (has_ssh_alias(ssh_config)) {
-    echo $"==> SSH alias '${GITHUB_SSH_ALIAS}' already present in ${ssh_config}"
+    echo "==> SSH alias '${GITHUB_SSH_ALIAS}' already present in ${ssh_config}"
   } else {
     add_github_alias $ssh_config $deploy_key
   }
 
   echo '==> Testing GitHub SSH connectivity...'
   # GitHub denies interactive shell access and exits 1 even when auth succeeds.
-  var probe = io.captureAll(^(ssh -F $ssh_config \
-    -o UserKnownHostsFile=$known_hosts -o BatchMode=yes \
-    -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new \
-    -T $"git@${GITHUB_SSH_ALIAS}"))
+  var probe = io.captureAll(^(
+    ... ssh -F $ssh_config
+      -o UserKnownHostsFile=$known_hosts -o BatchMode=yes
+      -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new
+      -T "git@${GITHUB_SSH_ALIAS}";
+  ))
   var auth_output = (probe.stdout ++ probe.stderr).trim()
   if (auth_output !== '') {
     echo $auth_output
@@ -183,7 +179,7 @@ proc main(; argv) {
   }
 
   echo '==> Deploy key configuration completed.'
-  echo $"    Next: sudo nixos-install --no-root-passwd --flake .#${host}"
+  echo "    Next: sudo nixos-install --no-root-passwd --flake .#${host}"
 }
 
 if is-main { main (ARGV) }

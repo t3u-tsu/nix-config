@@ -41,23 +41,24 @@ proc main(; argv) {
     var password_hash = sha512_crypt_hash(temp_password)
 
     echo '==> Building SD image (--impure) ...'
-    TORII_INSTALLER_TEMP_PASSWORD_HASH=$password_hash \
-      nix build --impure .#nixosConfigurations.torii-chan-sd-installer.config.system.build.sdImage \
-      -o result-sd-image
+    ... TORII_INSTALLER_TEMP_PASSWORD_HASH=$password_hash
+      nix build --impure .#nixosConfigurations.torii-chan-sd-installer.config.system.build.sdImage
+      -o result-sd-image;
 
     var password_file = 'result-sd-temp-password.txt'
     # Remove any pre-existing file so creation under umask 077 cannot inherit lax permissions.
     rm -f -- $password_file
-    umask 077
-    write -- \
-      $"Temporary password (installer SD root / t3u): ${temp_password}" \
-      'Keep this file somewhere safe after the build and delete it once it is no longer needed.' \
-      > $password_file
-    chmod 600 $password_file
+    with_umask 077 {
+      ... write --
+        "Temporary password (installer SD root / t3u): ${temp_password}"
+        'Keep this file somewhere safe after the build and delete it once it is no longer needed.'
+        > $password_file;
+      chmod 600 $password_file
+    }
 
     echo '==> Build complete'
     ls -lh result-sd-image/sd-image/
-    echo $"Temporary password saved to: ${password_file}"
+    echo "Temporary password saved to: ${password_file}"
     echo 'Flashing example (always verify the device):'
     echo '  lsblk -o NAME,SIZE,MODEL'
     echo '  sudo dd if=result-sd-image/sd-image/nixos-image-sd-card-*.img of=/dev/sdX bs=4M status=progress conv=fsync'

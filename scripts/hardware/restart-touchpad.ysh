@@ -46,17 +46,17 @@ func find_ysh() {
   if (dir === '/') {
     return ('/ysh')
   }
-  return ($"${dir}/ysh")
+  return ("${dir}/ysh")
 }
 
 proc set_power_control() {
-  var control = $"/sys/bus/platform/devices/${CONTROLLER}/power/control"
+  var control = "/sys/bus/platform/devices/${CONTROLLER}/power/control"
   if (not path_exists(control)) {
     return
   }
   try { echo 'on' > $control }
   if failed {
-    echo $"WARN: cannot force ${control} to on." >&2
+    echo "WARN: cannot force ${control} to on." >&2
   }
 }
 
@@ -86,35 +86,35 @@ proc main(; argv) {
   }
 
   if (not path_exists(PLATFORM_DIR)) {
-    die $"${PLATFORM_DIR} not found; this host does not use the AMD DesignWare I2C driver."
+    die "${PLATFORM_DIR} not found; this host does not use the AMD DesignWare I2C driver."
   }
 
   # The controller can stay asleep after a suspend/resume cycle, so force it on
   # before rebinding the driver.
   set_power_control
 
-  if (path_exists($"${PLATFORM_DIR}/${CONTROLLER}")) {
-    try { echo $CONTROLLER > $"${PLATFORM_DIR}/unbind" }
+  if (path_exists("${PLATFORM_DIR}/${CONTROLLER}")) {
+    try { echo $CONTROLLER > "${PLATFORM_DIR}/unbind" }
     if failed {
-      die $"cannot unbind ${CONTROLLER}."
+      die "cannot unbind ${CONTROLLER}."
     }
     sleep 0.5
   }
 
-  if (path_exists($"/sys/bus/platform/devices/${CONTROLLER}")) {
-    try { echo $CONTROLLER > $"${PLATFORM_DIR}/bind" }
+  if (path_exists("/sys/bus/platform/devices/${CONTROLLER}")) {
+    try { echo $CONTROLLER > "${PLATFORM_DIR}/bind" }
     if failed {
-      die $"cannot bind ${CONTROLLER}."
+      die "cannot bind ${CONTROLLER}."
     }
     sleep 0.5
   }
 
   set_power_control
 
-  if (path_exists($"/sys/bus/i2c/devices/${TOUCHPAD}") and not path_exists($"${I2C_DIR}/${TOUCHPAD}")) {
-    try { echo $TOUCHPAD > $"${I2C_DIR}/bind" }
+  if (path_exists("/sys/bus/i2c/devices/${TOUCHPAD}") and not path_exists("${I2C_DIR}/${TOUCHPAD}")) {
+    try { echo $TOUCHPAD > "${I2C_DIR}/bind" }
     if failed {
-      die $"cannot bind ${TOUCHPAD}."
+      die "cannot bind ${TOUCHPAD}."
     }
   }
 

@@ -24,15 +24,15 @@ const CA_NAME = 't3u-home-ca'
 const DURATION = '87600h'
 
 proc usage(; ; to_stderr=false) {
-  var lines = [
-    'usage: ysh scripts/nebula/rotate-ca.ysh [CA_DIR]',
-    '',
-    '  CA_DIR   output directory (default: ~/.nebula-ca)',
-  ]
+  var text = '''
+    usage: ysh scripts/nebula/rotate-ca.ysh [CA_DIR]
+
+      CA_DIR   output directory (default: ~/.nebula-ca)
+    '''
   if (to_stderr) {
-    write -- @lines >&2
+    write --end '' -- $text >&2
   } else {
-    write -- @lines
+    write --end '' -- $text
   }
 }
 
@@ -47,7 +47,7 @@ proc run_nebula(passphrase, ...cmd) {
     try { write -- $passphrase | script -q -e -E never -c $cmd_line /dev/null }
   }
   if failed {
-    error $"nebula-cert failed: ${cmd_line}" (code=_error.code)
+    error "nebula-cert failed: ${cmd_line}" (code=_error.code)
   }
 }
 
@@ -70,7 +70,7 @@ proc main(; argv) {
   if failed {
     var err_msg = get(_error, 'message', '')
     if (err_msg !== '') {
-      echo $"ERROR: ${err_msg}" >&2
+      echo "ERROR: ${err_msg}" >&2
     }
     usage (to_stderr=true)
     exit 2
@@ -104,12 +104,12 @@ proc main(; argv) {
   var subnet = FLEET_SUBNET
   var prefix_len = subnet_prefix_length(subnet)
   if (prefix_len === '') {
-    die $"FLEET_SUBNET must be CIDR, got '${subnet}'."
+    die "FLEET_SUBNET must be CIDR, got '${subnet}'."
   }
 
   for tool in (['nebula-cert', 'script', 'sort', 'base64']) {
     if (not command_exists(tool)) {
-      die $"required tool '${tool}' not found. Run within nix develop, or add it to PATH."
+      die "required tool '${tool}' not found. Run within nix develop, or add it to PATH."
     }
   }
 
@@ -126,10 +126,10 @@ proc main(; argv) {
   }
 
   echo '== Nebula CA rotation =='
-  echo $"  CA dir : ${ca_dir}"
-  echo $"  subnet : ${subnet}"
-  echo $"  CA gps : ${ca_groups}"
-  if (file_exists($"${ca_dir}/ca.crt")) {
+  echo "  CA dir : ${ca_dir}"
+  echo "  subnet : ${subnet}"
+  echo "  CA gps : ${ca_groups}"
+  if (file_exists("${ca_dir}/ca.crt")) {
     echo 'WARN: replacing the existing CA in this directory.' >&2
   }
 
@@ -155,35 +155,35 @@ proc main(; argv) {
     }
 
     echo '== creating CA =='
-    run_nebula $passphrase nebula-cert ca \
-      -name $CA_NAME \
-      -networks $subnet \
-      -groups $ca_groups \
-      -duration $DURATION \
-      -encrypt \
-      -out-crt ca.crt \
-      -out-key ca.key
+    ... run_nebula $passphrase nebula-cert ca
+      -name $CA_NAME
+      -networks $subnet
+      -groups $ca_groups
+      -duration $DURATION
+      -encrypt
+      -out-crt ca.crt
+      -out-key ca.key;
 
     for node in (FLEET) {
       var name = node.name
       var ip = node.ip
       var groups = join(node.groups, ',')
-      echo $"== sign ${name} (${ip}/${prefix_len}, ${groups}) =="
-      run_nebula $passphrase nebula-cert sign \
-        -name $name \
-        -networks $"${ip}/${prefix_len}" \
-        -groups $groups \
-        -ca-crt ca.crt \
-        -ca-key ca.key \
-        -out-crt $"${name}.crt" \
-        -out-key $"${name}.key"
+      echo "== sign ${name} (${ip}/${prefix_len}, ${groups}) =="
+      ... run_nebula $passphrase nebula-cert sign
+        -name $name
+        -networks "${ip}/${prefix_len}"
+        -groups $groups
+        -ca-crt ca.crt
+        -ca-key ca.key
+        -out-crt "${name}.crt"
+        -out-key "${name}.key";
     }
   }
 
   echo
-  echo $"== done. Certificates written to ${ca_dir} =="
+  echo "== done. Certificates written to ${ca_dir} =="
   echo 'Next, re-import them (uses the Bitwarden master identity):'
-  echo $"  ysh scripts/nebula/import-secrets.ysh ${ca_dir}"
+  echo "  ysh scripts/nebula/import-secrets.ysh ${ca_dir}"
   echo '  just secret rekey'
 }
 
