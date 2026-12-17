@@ -37,7 +37,10 @@ func collectMetrics(role string) hostMetrics {
 		MemAvailMb:  memAvailMb,
 		DiskUsedPct: readDiskUsedPct("/"),
 		CPUTempC:    readCPUTempC("/sys/class/thermal/thermal_zone0/temp"),
-		Services:    readServiceStates([]string{"nebula", "cloudflared"}),
+		Services: readServiceStates(map[string]string{
+			"nebula":      "nebula@nebula0.service",
+			"cloudflared": "cloudflared-emergency-ssh.service",
+		}),
 	}
 }
 
@@ -138,20 +141,20 @@ func readCPUTempC(path string) *float64 {
 	return &tempC
 }
 
-func readServiceStates(units []string) map[string]string {
+func readServiceStates(units map[string]string) map[string]string {
 	states := make(map[string]string, len(units))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 
-	for _, unit := range units {
+	for name, unit := range units {
 		wg.Add(1)
-		go func(u string) {
+		go func(k, u string) {
 			defer wg.Done()
 			state := querySystemctlActive(u)
 			mu.Lock()
-			states[u] = state
+			states[k] = state
 			mu.Unlock()
-		}(unit)
+		}(name, unit)
 	}
 	wg.Wait()
 	return states

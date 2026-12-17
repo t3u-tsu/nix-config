@@ -28,7 +28,7 @@ Allwinner H618 向けカーネルは `user_namespaces` と `seccomp BPF` のサ�
 
 ```bash
 nixos-rebuild switch --flake .#torii-chan-hdd \
-  --target-host t3u@10.0.0.1 --build-host localhost \
+  --target-host t3u@10.0.0.1 \
   --sudo --ask-sudo-password \
   --option sandbox false --option filter-syscalls false
 ```
