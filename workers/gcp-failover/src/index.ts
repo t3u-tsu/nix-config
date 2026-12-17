@@ -56,6 +56,12 @@ async function handleHealth(env: WorkerEnv): Promise<Response> {
     active_host: resolveActiveHost(state),
     sbc_status: liveness.status,
     ...(liveness.failoverInSec !== null ? { failover_in_sec: liveness.failoverInSec } : {}),
+    ...(liveness.status === "recovering" && liveness.recoverStableSec !== null
+      ? { recover_stable_sec: liveness.recoverStableSec }
+      : {}),
+    ...(liveness.status === "recovering" && liveness.failbackInSec !== null
+      ? { failback_in_sec: liveness.failbackInSec }
+      : {}),
     ...(lastSeenAgo !== null ? { last_seen_ago: lastSeenAgo } : {}),
     uptime,
     auto_failover: Boolean(state.autoFailover),

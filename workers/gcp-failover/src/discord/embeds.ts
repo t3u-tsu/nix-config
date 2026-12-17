@@ -19,11 +19,11 @@ export const COLOR_AMBER = 0xf39c12;
 export const COLOR_RED = 0xe74c3c;
 
 const GCE_STATUS_LABELS: Record<string, string> = {
-  TERMINATED: "Stopped",
-  RUNNING: "Running",
-  PROVISIONING: "Starting",
-  STAGING: "Starting",
-  STOPPING: "Stopping",
+  TERMINATED: "⚫ Stopped",
+  RUNNING: "🟢 Running",
+  PROVISIONING: "🟡 Starting",
+  STAGING: "🟡 Starting",
+  STOPPING: "🟡 Stopping",
 };
 
 export async function notifyDiscord(env: WorkerEnv, notification: DiscordNotification): Promise<void> {
@@ -60,27 +60,27 @@ export async function notifyDiscord(env: WorkerEnv, notification: DiscordNotific
 function formatSbcStatusLabel(sbc: LiveSbcStatus, failbackStableSec: number): string {
   switch (sbc.status) {
     case "online":
-      return "Online";
+      return "🟢 Online";
     case "disconnected":
       return sbc.failoverInSec !== null
-        ? `Disconnected (failover in ${formatDuration(sbc.failoverInSec)})`
-        : "Disconnected";
+        ? `🟡 Disconnected (failover in ${formatDuration(sbc.failoverInSec)})`
+        : "🟡 Disconnected";
     case "offline":
-      return sbc.ageSec !== null ? `Offline (${formatDuration(sbc.ageSec)} ago)` : "Offline";
+      return sbc.ageSec !== null ? `🔴 Offline (${formatDuration(sbc.ageSec)} ago)` : "🔴 Offline";
     case "recovering":
-      return `Recovering (${formatDuration(sbc.recoverStableSec)} / ${formatDuration(failbackStableSec)})`;
+      return `🟡 Recovering (${formatDuration(sbc.recoverStableSec)} / ${formatDuration(failbackStableSec)})`;
     case "unknown":
-      return "Unknown";
+      return "🟡 Unknown";
   }
 }
 
 function formatDnsSummary(dns: LiveDnsStatus): string {
-  if (dns.error !== null) return "Unavailable";
+  if (dns.error !== null) return "🔴 Unavailable";
   if (dns.records.length === 0) return "No records";
-  const synced = dns.prodSynced && dns.sbcSynced;
-  const header = synced ? "Synced" : "Drift";
-  const lines = dns.records.slice(0, 4).map((r) => `${r.synced ? "🟢" : "🔴"} \`${r.name}\` -> \`${r.ip ?? "none"}\``);
-  return `${header}\n${lines.join("\n")}`;
+  return dns.records
+    .slice(0, 4)
+    .map((r) => `${r.synced ? "🟢" : "🔴"} \`${r.name}\` -> \`${r.ip ?? "none"}\``)
+    .join("\n");
 }
 
 export async function buildStatusEmbed(env: WorkerEnv): Promise<DiscordEmbed> {
@@ -89,18 +89,24 @@ export async function buildStatusEmbed(env: WorkerEnv): Promise<DiscordEmbed> {
 
   const activeHost =
     report.activeHost === "sbc->gcp"
-      ? "SBC -> GCP"
+      ? "🟡 SBC -> GCP"
       : report.activeHost === "gcp->sbc"
-        ? "GCP -> SBC"
-        : report.activeHost.toUpperCase();
-  const autoText = report.autoFailover ? "Enabled" : "Disabled";
+        ? "🟡 GCP -> SBC"
+        : report.activeHost === "gcp"
+          ? "🔴 GCP"
+          : "🟢 SBC";
+  const autoText = report.autoFailover
+    ? "🟢 Enabled"
+    : report.nextAction.kind === "auto_resume"
+      ? `🟡 Disabled (resumes in ${formatDuration(report.nextAction.inSec)})`
+      : "🔴 Disabled";
   const uptimeText =
     state.modeChangedAtMs !== null
       ? formatDuration(Math.max(0, Math.floor((Date.now() - state.modeChangedAtMs) / 1000)))
       : "n/a";
   const sbcLabel = formatSbcStatusLabel(sbc, thresholds.failbackStableSec);
   const gcpStatus =
-    gcp.error !== null ? "Unavailable" : (GCE_STATUS_LABELS[gcp.gceStatus] ?? gcp.gceStatus);
+    gcp.error !== null ? "🔴 Unavailable" : (GCE_STATUS_LABELS[gcp.gceStatus] ?? gcp.gceStatus);
 
   const color =
     report.transition !== null || sbc.status === "disconnected"
@@ -136,18 +142,18 @@ export async function buildSysEmbed(env: WorkerEnv, requestedHost: string | null
 
   const live = await stub.requestLiveMetrics(targetHost);
   if (!live.connected) {
-    let statusText = "Offline";
+    let statusText = "🔴 Offline";
     let color = COLOR_RED;
     if (targetHost === "sbc") {
       const liveness = computeSbcLiveness(state, false, Date.now(), loadConfig(env));
       if (liveness.status === "disconnected") {
         statusText =
           liveness.failoverInSec !== null
-            ? `Disconnected (failover in ${formatDuration(liveness.failoverInSec)})`
-            : "Disconnected";
+            ? `🟡 Disconnected (failover in ${formatDuration(liveness.failoverInSec)})`
+            : "🟡 Disconnected";
         color = COLOR_AMBER;
       } else if (liveness.status === "unknown") {
-        statusText = "Unknown";
+        statusText = "🟡 Unknown";
         color = COLOR_AMBER;
       }
     }
@@ -168,7 +174,7 @@ export async function buildSysEmbed(env: WorkerEnv, requestedHost: string | null
       title: "System",
       fields: [
         { name: "Host", value: targetHost.toUpperCase(), inline: true },
-        { name: "Status", value: live.timedOut ? "Connected (metrics timed out)" : "No live metrics", inline: true },
+        { name: "Status", value: live.timedOut ? "🟡 Metrics timed out" : "🟡 No live metrics", inline: true },
       ],
       color: COLOR_AMBER,
       timestamp: new Date().toISOString(),

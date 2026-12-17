@@ -356,6 +356,8 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
               }),
             );
           }
+        } else {
+          await this.syncAlarm();
         }
       }
       return;
@@ -530,14 +532,31 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
     }
 
     const result = await metricsPromise;
+    const latestLastSeenMs =
+      readAttachment(fresh.ws.deserializeAttachment())?.lastSeenMs ?? fresh.attachment.lastSeenMs;
     return {
       connected: true,
       ip: fresh.attachment.ip,
       connectedAtMs: fresh.attachment.connectedAtMs,
-      lastSeenMs: fresh.attachment.lastSeenMs,
+      lastSeenMs: latestLastSeenMs,
       metrics: result.metrics,
       ...(result.timedOut ? { timedOut: true } : {}),
     };
+  }
+
+  /**
+   * Closes all active WebSockets for `role` and resolves any in-flight metrics
+   * requests targeting that role.
+   */
+  async closeSockets(role: AgentRole, reason = "closed"): Promise<void> {
+    this.resolvePendingForRole(role);
+    for (const ws of this.ctx.getWebSockets(role)) {
+      try {
+        ws.close(1000, reason);
+      } catch {
+        // Ignore already-closed sockets.
+      }
+    }
   }
   /**
    * Returns the current persisted failover state merged with defaults.

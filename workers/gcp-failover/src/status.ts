@@ -48,7 +48,7 @@ export function computeSbcLiveness(
         ageSec,
         failoverInSec: null,
         recoverStableSec,
-        failbackInSec: Math.max(0, config.failbackStableSec - recoverStableSec),
+        failbackInSec: state.autoFailover ? Math.max(0, config.failbackStableSec - recoverStableSec) : null,
       };
     }
     return { status: "online", ageSec, failoverInSec: null, recoverStableSec: null, failbackInSec: null };
@@ -65,7 +65,7 @@ export function computeSbcLiveness(
   return {
     status: "disconnected",
     ageSec,
-    failoverInSec: state.mode === "NORMAL" ? Math.max(0, config.failoverAfterSec - ageSec) : null,
+    failoverInSec: state.autoFailover && state.mode === "NORMAL" ? Math.max(0, config.failoverAfterSec - ageSec) : null,
     recoverStableSec: null,
     failbackInSec: null,
   };
@@ -83,7 +83,12 @@ function emptyAgentReport(): LiveAgentReport {
   return { connected: false, ip: null, connectedAtMs: null, lastSeenMs: null, metrics: null };
 }
 
-function computeNextAction(state: FailoverSnapshot, sbc: LiveSbcStatus, now: number): NextAction {
+function computeNextAction(
+  state: FailoverSnapshot,
+  sbc: LiveSbcStatus,
+  now: number,
+  config: FailoverConfig,
+): NextAction {
   if (state.transition !== null) {
     return { kind: "transition", transition: state.transition };
   }
@@ -96,11 +101,13 @@ function computeNextAction(state: FailoverSnapshot, sbc: LiveSbcStatus, now: num
   }
   if (state.mode === "NORMAL" && (sbc.status === "disconnected" || sbc.status === "offline")) {
     const inSec = sbc.failoverInSec ?? 0;
-    return { kind: "failover", inSec, atIso: new Date(now + inSec * 1000).toISOString() };
+    const atMs = (state.lastPingMs ?? now) + config.failoverAfterSec * 1000;
+    return { kind: "failover", inSec, atIso: new Date(atMs).toISOString() };
   }
   if (state.mode === "FAILOVER" && sbc.status === "recovering" && sbc.failbackInSec !== null) {
     const inSec = sbc.failbackInSec;
-    return { kind: "failback", inSec, atIso: new Date(now + inSec * 1000).toISOString() };
+    const atMs = (state.recoveredSinceMs ?? now) + config.failbackStableSec * 1000;
+    return { kind: "failback", inSec, atIso: new Date(atMs).toISOString() };
   }
   return { kind: "none" };
 }
@@ -216,7 +223,7 @@ export async function collectLiveStatus(
     transition: state.transition,
     autoFailover: Boolean(state.autoFailover),
     autoResumeAtIso: toIso(state.autoResumeAtMs),
-    nextAction: computeNextAction(state, sbc, now),
+    nextAction: computeNextAction(state, sbc, now, config),
     thresholds: config,
     sbc,
     gcp,
