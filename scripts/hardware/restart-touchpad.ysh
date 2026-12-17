@@ -79,7 +79,20 @@ proc elevate_via_pkexec(script_path; argv) {
   exec $pkexec_bin $ysh_bin $script_path @argv
 }
 
+proc usage() {
+  echo 'usage: ysh scripts/hardware/restart-touchpad.ysh'
+}
+
 proc main(; argv) {
+  if (len(argv) > 0) {
+    if (len(argv) === 1 and is_help_arg(argv[0])) {
+      usage
+      return
+    }
+    usage >&2
+    exit 2
+  }
+
   var script_path = $(readlink -f -- $0)
   if ($(id -u) !== '0') {
     elevate_via_pkexec $script_path (argv)

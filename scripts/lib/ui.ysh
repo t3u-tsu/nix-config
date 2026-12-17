@@ -5,7 +5,7 @@
 # Sourced, never executed:
 #   source $_this_dir/../lib/ui.ysh
 
-if source-guard ui.ysh {
+if source-guard lib-ui.ysh {
   const UI_ANSI_RESET = u'\u{1b}[0m'
   const UI_ANSI_BOLD_CYAN = u'\u{1b}[1;36m'
   const UI_ANSI_GREEN = u'\u{1b}[32m'

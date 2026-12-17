@@ -6,7 +6,7 @@
 
 source $_this_dir/../../lib/common.ysh
 
-if source-guard fleet.ysh {
+if source-guard nebula-fleet.ysh {
   const FLEET_LIB_DIR = _this_dir
   var FLEET = []
   var FLEET_SUBNET = '10.0.0.0/24'

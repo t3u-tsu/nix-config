@@ -112,7 +112,7 @@ in
               runtimeInputs = [ pkgsYsh.oils-for-unix ];
               text = ''
                 for f in (ARGV) {
-                  ysh -n $f >/dev/null
+                  ysh -n -- $f >/dev/null
                 }
               '';
             }

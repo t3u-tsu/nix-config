@@ -20,3 +20,8 @@ fmt *files:
     else \
         nixfmt -- "$@"; \
     fi
+
+# Run YSH skill verification and script unit tests.
+ysh-test:
+    ysh home/desktop/dev-tools/ai-tools/skills/ysh/scripts/verify.ysh
+    ysh scripts/tests/ysh-scripts-test.ysh

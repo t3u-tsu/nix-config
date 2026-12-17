@@ -7,7 +7,7 @@
 
 source $_this_dir/../../lib/common.ysh
 
-if source-guard worker.ysh {
+if source-guard gcp-worker.ysh {
   var _worker_tmp_key = ''
   var _worker_trap_registered = false
 

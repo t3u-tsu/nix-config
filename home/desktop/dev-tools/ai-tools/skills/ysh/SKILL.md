@@ -109,7 +109,7 @@ shopt --unset verbose_errexit {         # only needed for subshells/pipelines in
 }
 if failed { echo "failed ($[_error.code]): $[get(_error, 'message', '')]" >&2 }
 
-try { error 'bad input' (code=10, path=$file) }
+try { error 'bad input' (code=10, path=file) }
 if failed { echo "$[_error.code]: $[get(_error, 'message', '')] ($[_error.path])" >&2 }
 
 if boolstatus grep -q 'pat' $file {     # external/builtin only; aborts on status >= 2

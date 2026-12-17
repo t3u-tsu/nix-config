@@ -92,7 +92,7 @@ For global `s ~ eggex` matches, use builtin functions `_group()`, `_start()`, `_
 | `bool` | `bool(v)` | false for `false 0 0.0 '' {} [] null` |
 | `int` | `int(x)` | Float truncates toward zero; Str parsed base 10 |
 | `float` | `float(x)` | |
-| `str` | `str(x)` | Int/Float only; fails on List/Dict |
+| `str` | `str(x)` | Int/Float/Bool/Null; fails on containers (List/Dict) |
 | `list` | `list(x)` | copy; Dict → keys; Range → values |
 | `dict` | `dict(x)` | shallow copy |
 | `keys` | `keys(d)` | insertion order |

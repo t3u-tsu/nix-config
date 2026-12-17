@@ -5,7 +5,7 @@
 # Sourced, never executed:
 #   source $_this_dir/../lib/common.ysh
 
-if source-guard common.ysh {
+if source-guard lib-common.ysh {
   func file_exists(path) {
     try { test --file $path }
     return (_error.code === 0)
