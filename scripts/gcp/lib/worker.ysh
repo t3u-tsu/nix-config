@@ -133,6 +133,7 @@ if source-guard worker.ysh {
     var mins = (rem % 3600) // 60
     if (days > 0) { return ($"${days}d ${hours}h ${mins}m") }
     if (hours > 0) { return ($"${hours}h ${mins}m") }
+    if (total < 60) { return ($"${total}s") }
     return ($"${mins}m")
   }
 
@@ -272,12 +273,18 @@ if source-guard worker.ysh {
       if (type(sbc_status) === 'Str' and sbc_status !== '') {
         setvar sbc_status_str = sbc_status
       }
-      var fo_in = get(sbc, 'failoverInSec', null)
-      var fb_in = get(sbc, 'failbackInSec', null)
-      if (sbc_status_str === 'disconnected' and (type(fo_in) === 'Int' or type(fo_in) === 'Float')) {
-        setvar sbc_status_str = $"disconnected (failover in $[worker_fmt_duration(fo_in)])"
-      } elif (sbc_status_str === 'recovering' and (type(fb_in) === 'Int' or type(fb_in) === 'Float')) {
-        setvar sbc_status_str = $"recovering (failback in $[worker_fmt_duration(fb_in)])"
+      var recover_sec = get(sbc, 'recoverStableSec', null)
+      var thresholds = get(st, 'thresholds', null)
+      var failback_target = null
+      if (type(thresholds) === 'Dict') {
+        setvar failback_target = get(thresholds, 'failbackStableSec', null)
+      }
+      if (
+        sbc_status_str === 'recovering' and
+        (type(recover_sec) === 'Int' or type(recover_sec) === 'Float') and
+        (type(failback_target) === 'Int' or type(failback_target) === 'Float')
+      ) {
+        setvar sbc_status_str = $"recovering ($[worker_fmt_duration(recover_sec)] / $[worker_fmt_duration(failback_target)])"
       }
       echo $"  Status         : ${sbc_status_str}"
       echo $"  IP             : $[worker_fmt_val(get(sbc, 'ip', null))]"
@@ -314,6 +321,9 @@ if source-guard worker.ysh {
       var gcp_err = get(gcp, 'error', null)
       if (type(gcp_err) === 'Str' and gcp_err !== '') {
         echo $"  Error          : ${gcp_err}"
+      }
+      if (gce_status === 'RUNNING' and not gcp_connected) {
+        echo '  Agent          : disconnected'
       }
       if (gcp_connected or gce_status === 'RUNNING') {
         if (get(gcp, 'metricsTimedOut', false) === true) {

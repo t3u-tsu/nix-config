@@ -212,6 +212,7 @@ export async function performFailback(
       return { action: "failback_pending", dryRun: false, gceStatus: gce.status };
     }
 
+    await stub.closeSockets("gcp", "vm_stopped");
     await updateDnsRecords(env, prodDomains(env), state.sbcIp);
     await stub.patchState({
       mode: "NORMAL",

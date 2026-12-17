@@ -175,6 +175,7 @@ export interface FailoverStateMachine {
   appendEvent(type: string, detail: string): Promise<EventEntry[]>;
   getAgentConnection(role: AgentRole): Promise<AgentConnectionInfo>;
   requestLiveMetrics(role: AgentRole, timeoutMs?: number): Promise<LiveAgentReport>;
+  closeSockets(role: AgentRole, reason?: string): Promise<void>;
   syncAlarm(): Promise<number | null>;
 }
 

@@ -1049,21 +1049,28 @@ function flushAsyncWork(): Promise<void> {
 
     const statusEmbed = await embedsMod.buildStatusEmbed(env);
     assert.equal(statusEmbed.fields?.find((f) => f.name === "Last Heartbeat"), undefined);
+    const activeField = statusEmbed.fields?.find((f) => f.name === "Active");
+    const autoField = statusEmbed.fields?.find((f) => f.name === "Auto-Failover");
     const sbcField = statusEmbed.fields?.find((f) => f.name === "SBC");
+    const gcpField = statusEmbed.fields?.find((f) => f.name === "GCP");
     const dnsField = statusEmbed.fields?.find((f) => f.name === "DNS");
-    assert.ok(sbcField !== undefined && sbcField.value.includes("Disconnected (failover in"));
-    assert.ok(dnsField !== undefined && dnsField.value.includes("Synced"));
+    assert.equal(activeField?.value, "🟢 SBC");
+    assert.equal(autoField?.value, "🟢 Enabled");
+    assert.ok(sbcField !== undefined && sbcField.value.includes("🟡 Disconnected (failover in"));
+    assert.equal(gcpField?.value, "⚫ Stopped");
+    assert.ok(dnsField !== undefined && dnsField.value.startsWith("🟢 `app.example.test`"));
+    assert.equal(dnsField.value.includes("Synced"), false);
 
     const sysEmbed = await embedsMod.buildSysEmbed(env, "sbc");
     const sysStatusField = sysEmbed.fields?.find((f) => f.name === "Status");
-    assert.ok(sysStatusField !== undefined && sysStatusField.value.includes("Disconnected (failover in"));
+    assert.ok(sysStatusField !== undefined && sysStatusField.value.includes("🟡 Disconnected (failover in"));
     assert.equal(sysEmbed.fields?.find((f) => f.name === "Uptime"), undefined);
 
     // Offline SBC formats age inside the SBC field.
     await harness.stub.patchState(asFailoverPatch({ lastPingMs: Date.now() - 125_000 }));
     const offlineEmbed = await embedsMod.buildStatusEmbed(env);
     const offlineSbcField = offlineEmbed.fields?.find((f) => f.name === "SBC");
-    assert.ok(offlineSbcField !== undefined && offlineSbcField.value.includes("Offline (2m"));
+    assert.ok(offlineSbcField !== undefined && offlineSbcField.value.includes("🔴 Offline (2m"));
 
     // Connected SBC has no "(WS)" label in status or sys footer.
     await fetchHandler(
@@ -1090,7 +1097,7 @@ function flushAsyncWork(): Promise<void> {
 
     const onlineStatusEmbed = await embedsMod.buildStatusEmbed(env);
     const onlineSbcField = onlineStatusEmbed.fields?.find((f) => f.name === "SBC");
-    assert.ok(onlineSbcField !== undefined && onlineSbcField.value.startsWith("Online\n"));
+    assert.ok(onlineSbcField !== undefined && onlineSbcField.value.startsWith("🟢 Online\n"));
     assert.equal(onlineSbcField.value.includes("(WS)"), false);
 
     const onlineSysEmbed = await embedsMod.buildSysEmbed(env, "sbc");
@@ -1160,5 +1167,147 @@ function flushAsyncWork(): Promise<void> {
     assert.equal(report.metrics, null);
     assert.equal(report.timedOut, undefined);
     assert.ok(elapsedMs < 500, `Expected immediate resolution, took ${elapsedMs}ms`);
+  });
+
+  test("requestLiveMetrics refreshes lastSeenMs from sys_res reply (M-1)", async (t) => {
+    mockGcpCloudflareFetch(t);
+    const { harness, env } = createWsEnv();
+
+    await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "heartbeat-token", ip: "203.0.113.91" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    await harness.flushWaitUntil();
+
+    const serverWs = harness.getWebSockets("sbc")[0];
+    assert.ok(serverWs !== undefined);
+    const oldLastSeenMs = Date.now() - 30_000;
+    serverWs.serializeAttachment({
+      role: "sbc",
+      ip: "203.0.113.91",
+      connectedAtMs: oldLastSeenMs,
+      lastSeenMs: oldLastSeenMs,
+    });
+
+    const beforeRpcMs = Date.now();
+    serverWs._onSend = (raw: string) => {
+      const msg: unknown = JSON.parse(raw);
+      if (isRecord(msg) && msg["type"] === "sys_req" && typeof msg["id"] === "string") {
+        void harness.stub.webSocketMessage(
+          serverWs,
+          JSON.stringify({
+            type: "sys_res",
+            id: msg["id"],
+            metrics: { host: "sbc", uptimeSec: 120 },
+          }),
+        );
+      }
+    };
+
+    const live = await harness.stub.requestLiveMetrics("sbc", 500);
+    assert.ok(live.lastSeenMs !== null && live.lastSeenMs >= beforeRpcMs);
+    assert.ok(live.lastSeenMs > oldLastSeenMs);
+  });
+
+  test("autoFailover=false suppresses failoverInSec/failbackInSec and /health reports recovering fields (M-2 & M-3)", async (t) => {
+    mockGcpCloudflareFetch(t, { fixedStatus: "TERMINATED" });
+    const { harness, env } = createWsEnv({ FAILOVER_AFTER_SEC: "90", FAILBACK_STABLE_SEC: "300" });
+
+    // Disconnected SBC with autoFailover=false -> no failoverInSec in /health or /status.
+    await harness.stub.patchState(
+      asFailoverPatch({
+        mode: "NORMAL",
+        autoFailover: false,
+        sbcIp: "203.0.113.92",
+        lastPingMs: Date.now() - 20_000,
+        sbcDisconnectedAtMs: Date.now() - 10_000,
+      }),
+    );
+
+    const healthPaused = await jsonBody(
+      await fetchHandler(workerRequest("/torii-chan/health", { method: "GET" }), env, asExecutionContext(workerCtx())),
+    );
+    assert.equal(healthPaused["sbc_status"], "disconnected");
+    assert.equal("failover_in_sec" in healthPaused, false);
+
+    const statusPaused = await jsonBody(
+      await fetchHandler(
+        workerRequest("/torii-chan/status", { method: "GET", token: "admin-token" }),
+        env,
+        asExecutionContext(workerCtx()),
+      ),
+    );
+    assert.ok(isRecord(statusPaused["sbc"]));
+    assert.equal(statusPaused["sbc"]["failoverInSec"], null);
+    assert.ok(isRecord(statusPaused["nextAction"]));
+    assert.equal(statusPaused["nextAction"]["kind"], "none");
+
+    // Recovering SBC in FAILOVER with autoFailover=true -> /health emits recover_stable_sec and failback_in_sec.
+    await harness.stub.patchState(
+      asFailoverPatch({
+        mode: "FAILOVER",
+        autoFailover: true,
+        recoveredSinceMs: Date.now() - 60_000,
+        sbcDisconnectedAtMs: null,
+      }),
+    );
+    await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "heartbeat-token", ip: "203.0.113.92" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    await harness.flushWaitUntil();
+
+    const healthRecovering = await jsonBody(
+      await fetchHandler(workerRequest("/torii-chan/health", { method: "GET" }), env, asExecutionContext(workerCtx())),
+    );
+    assert.equal(healthRecovering["status"], "failover");
+    assert.equal(healthRecovering["sbc_status"], "recovering");
+    assert.equal(typeof healthRecovering["recover_stable_sec"], "number");
+    assert.equal(typeof healthRecovering["failback_in_sec"], "number");
+
+    // With autoFailover=false while recovering, failback_in_sec is suppressed.
+    await harness.stub.patchState(asFailoverPatch({ autoFailover: false }));
+    const healthRecoveringPaused = await jsonBody(
+      await fetchHandler(workerRequest("/torii-chan/health", { method: "GET" }), env, asExecutionContext(workerCtx())),
+    );
+    assert.equal(healthRecoveringPaused["sbc_status"], "recovering");
+    assert.equal(typeof healthRecoveringPaused["recover_stable_sec"], "number");
+    assert.equal("failback_in_sec" in healthRecoveringPaused, false);
+  });
+
+  test("performFailback closes lingering GCP sockets once GCE is TERMINATED (L-2)", async (t) => {
+    mockGcpCloudflareFetch(t, { fixedStatus: "TERMINATED" });
+    const { harness, env } = createWsEnv();
+
+    await harness.stub.patchState(
+      asFailoverPatch({
+        mode: "FAILOVER",
+        sbcIp: "203.0.113.93",
+        gceIp: "198.51.100.93",
+        recoveredSinceMs: Date.now() - 400_000,
+        lastPingMs: Date.now() - 1_000,
+      }),
+    );
+
+    await fetchHandler(
+      wsUpgradeRequest("gcp", { token: "metrics-token", ip: "198.51.100.93" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    await harness.flushWaitUntil();
+    const gcpWs = harness.getWebSockets("gcp")[0];
+    assert.ok(gcpWs !== undefined);
+    assert.equal(gcpWs.closed, false);
+
+    const outcome = await failoverMod.performFailback(env, harness.stub, await harness.stub.getState(), Date.now(), {
+      dryRun: false,
+    });
+    assert.ok(outcome.action === "failback" && outcome.dryRun === false);
+    assert.equal(gcpWs.closed, true);
+    assert.equal(gcpWs.closeCode, 1000);
+    assert.equal(gcpWs.closeReason, "vm_stopped");
+    assert.equal(harness.getWebSockets("gcp").length, 0);
   });
 })();
