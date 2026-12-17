@@ -64,12 +64,30 @@ check 'j8 string' { var s = u'a\n'; assert [len(s) === 2] }
 check 'byte string' { var s = b'\yff'; assert [len(s) === 1] }
 check 'list literal :| |' { var l = :| a b |; assert [len(l) === 2] }
 check 'triple quoted' { var s = """x"""; assert [s === 'x'] }
+check 'triple quoted dedent' {
+  var s = """
+    hello
+    world
+    """
+  assert [s === u'hello\nworld\n']
+}
+check '... multi-line command' {
+  var out = $(
+    ... echo
+        hello
+        world
+    ;
+  )
+  assert [out === 'hello world']
+}
 
 # Variables and scope
 check 'var / setvar' { var x = 1; setvar x += 1; assert [x === 2] }
 check 'setglobal' { setglobal VERIFY_G = 1; assert [VERIFY_G === 1] }
 check 'const' { const C = 1; assert [C === 1] }
 check 'get(ENV, default)' { var v = get(ENV, 'VERIFY_MISSING', 'd'); assert [v === 'd'] }
+check 'get positional default' { assert [get({}, 'k', 'd') === 'd'] }
+checkRejects 'get named default= rejected' "var _ = get({}, 'k', default='d')"
 
 # Data
 check 'list append' { var l = []; call l->append(1); assert [len(l) === 1] }
@@ -94,11 +112,18 @@ check 'eggex quoted literal' { assert ['x.pat' ~ / 'pat' /] }
 check 'str upper/lower' { assert ['a'.upper() === 'A'] }
 check 'str contains' { assert ['abc'.contains('b')] }
 check 'str replace' { assert ['abc'.replace('b', 'x') === 'axc'] }
+check 'str replace template' { assert ['a12b'.replace(/ <capture d+ as num> /, ^"[$num]") === 'a[12]b'] }
 check 'str startsWith' { assert ['abc'.startsWith('a')] }
 check 'str endsWith' { assert ['abc'.endsWith('c')] }
 check 'str trim' { assert [' a '.trim() === 'a'] }
+check 'str trim literal once vs eggex' {
+  assert ['xxax'.trim('x') === 'xa']
+  assert ['xxax'.trim(/ 'x'+ /) === 'a']
+}
 check 'str split' { assert [len('a;b'.split(';')) === 2] }
 check 'str lines' { assert [len(u'a\nb\n'.lines()) === 2] }
+check 'str lines NUL' { assert [b'a\y00b\y00'.lines(eol=b'\y00') === ['a', 'b']] }
+check 'eggex reg_icase' { assert ['ABC' ~ / 'abc' ; reg_icase /] }
 check 'str search' { var m = 'a1'.search(/ d+ /); assert [m !== null] }
 check 'Match.group' { var m = 'p:8443'.search(/ ':' <capture d+ as port> /); assert [m.group('port') === '8443'] }
 check 'Eggex char class and :int' {
@@ -117,6 +142,12 @@ check 'proc word args' { proc p(a, b='d') { assert [b === 'd'] }; p x }
 check 'proc rest words' { proc p(a, ...rest) { assert [len(rest) === 2] }; p x y z }
 check 'proc named args' { proc p(; ; n=1) { assert [n === 2] }; p (n=2) }
 check 'proc block param' { proc p(; ; ; block) { call io->eval(block) }; p { true } }
+check 'io->eval in_captured_frame' {
+  proc run-in-frame(; ; ; block) { call io->eval(block, in_captured_frame=true) }
+  var x = 0
+  run-in-frame { setvar x = 42 }
+  assert [x === 42]
+}
 check 'proc out param' { proc p(; out) { call out->setValue(1) }; var x; p (&x); assert [x === 1] }
 check 'open proc ARGV' { proc p { assert [len(ARGV) === 2] }; p a b }
 
@@ -168,6 +199,10 @@ check 'read --raw-line' { var s = ''; read --raw-line (&s) < $tmp/lines.txt; ass
 check 'io.stdin' { var n = 0; redir < $tmp/lines.txt { for line in (io.stdin) { setvar n += 1 } }; assert [n === 2] }
 check 'io.captureStdout' { assert [io.captureStdout(^(echo hi)) === 'hi'] }
 check 'io.captureAll' { var r = io.captureAll(^(exit 3)); assert [r.status === 3] }
+check 'io.glob' {
+  var hits = io.glob("$tmp/*.json")
+  assert [len(hits) === 1 and hits[0] === "$tmp/cfg.json"]
+}
 
 # Modules and stdlib
 check 'source stdlib math' { source $LIB_YSH/math.ysh; assert [abs(-1) === 1] }

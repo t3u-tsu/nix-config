@@ -35,7 +35,7 @@ Run `ysh --version` if running outside this repo's devshell.
 Four rules prevent most failures:
 - Never write `$` in expression mode (`var x = $name` fails; use `var x = name`).
 - `$(...)` is command sub, not expression (`$(get(ENV, 'X'))` fails; use `$[get(ENV, 'X')]`).
-- No word splitting, empty elision, or dynamic globbing: `$x` is always 1 arg. Opt in with `@[split(s)]`, `@[glob(p)]`, `@[maybe(s)]`.
+- No word splitting, empty elision, or dynamic globbing: `$x` is always 1 arg. Opt in with `@[s.split()]`, `@[io.glob(p)]`, `@[maybe(s)]`.
 - `==` and `!=` are parse errors. Use `===` (strict) or `~==` (string-to-type).
 
 ## 2. Gotchas (verified on 0.38.0)
@@ -45,9 +45,13 @@ Four rules prevent most failures:
 | `if (b) { var x = 1 } else { var x = 2 }` | `var x = null; if (b) { setvar x = 1 } else { setvar x = 2 }` | Flat scope inside `proc`/`func` |
 | `'a' < 'b'` or `call list->sort()` | `strcmp(a, b) < 0` / `@(write -- @list \| LC_ALL=C sort)` | `<` is numeric-only; `List` has no `sort()` |
 | `'x' in s` / `'x' in list` / `s ++= 'a'` | `s.contains('x')` / `list.indexOf('x') >= 0` / `List->append` + `join()` | `in` is `Dict`-only; no `++=` on `Str` |
-| `var p = ~/src` / `@[glob(*.py)]` | `"$[ENV.HOME]/src"` / `@[glob('*.py')]` | Expression mode does not expand `~` or bare globs |
+| `var p = ~/src` / `@[io.glob(*.py)]` | `"$[ENV.HOME]/src"` / `@[io.glob('*.py')]` | Expression mode does not expand `~` or bare globs |
 | `$FOO` / `export FOO=1` / `shvar` for child | `ENV.FOO` / `get(ENV, 'FOO', 'd')` / `setglobal ENV.FOO = '1'` (`= null` to unset) / `FOO=1 cmd` | `ENV` is separate; `shvar` is shell-only |
-| `$d.key` / `$"${obj.attr}"` | `$[d.key]` or bind `var v = obj.attr; $"${v}"` | No nested attr access in words or `$"..."` |
+| `$d.key` / `"${obj.attr}"` | `$[d.key]` / `"$[obj.attr]"` | No nested attr access in `$x` or `"${...}"` |
+| `$"hello $v"` | `"hello $v"` / `"$[expr]"` | `$"..."` is legacy Bash `gettext` syntax and unnecessary in YSH; plain `"..."` interpolates `$v`, `${v}`, `$(cmd)`, `$[expr]` |
+| `dig @1.1.1.1` / `cd {` / `echo [ch]` | `dig '@1.1.1.1'` / `cd '{'` / `io.glob('[ch]')` | Words starting with `@`, `{`, `[`, `=` need quoting |
+| `'xxax'.trim('x')` expecting `'a'` | `'xxax'.trim(/ 'x'+ /)` | `Str.trim('x')` strips literal substring once (not a char set); use Eggex for repeated stripping |
+| `glob(p)` / `split(s)` | `io.glob(p)` / `s.split()` | Documented 0.38.0 APIs (prefer over legacy top-level `glob()` / `split()`) |
 | `'\n'` / `str([1])` / `3.0 === 3.0` | `u'\n'` or `r'\n'` / `toJson8(x)` / `floatsEqual(float(a), float(b))` | Ambiguous `\`; `str()` rejects containers; `===` rejects `Float` |
 | `return ((a + b) * c)` / `(80 \| 8080)` | `return ( (a + b) * c )` / `(80) \| (8080)` | `((` starts bash arith; `\|` inside `(...)` is bitwise OR |
 | `/pat/` / `/"a"/` / `/[a-zA-Z0-9._]/` / multiline `/ /` | `/ 'pat' /` / `/ [a-z A-Z 0-9 '._-'] /` (single-line) | Eggex requires single quotes, spaced ranges, `![...]` |
@@ -80,7 +84,7 @@ var port = get(cfg, 'port', 8080)       # default only when key is missing
 ```ysh
 proc deploy(env; ; dry_run=false; block) {   # words; typed_pos; named; block
   echo "deploy $env dry_run=$dry_run"
-  call io->eval(block)
+  call io->eval(block, in_captured_frame=true)
 }
 deploy prod (dry_run=true) { echo 'hook' }
 
@@ -88,36 +92,38 @@ func add(a, b; factor=1) {
   return ( (a + b) * factor )                # parens required; space after (
 }
 ```
-Open proc (`proc p { ... }`) sees only the arguments passed to `p` in `ARGV` (not top-level `ARGV`; pass `main @ARGV` or use `proc main(; argv)` + `main (ARGV)`). Closed proc (`proc p(x) { ... }`) has empty `ARGV`. Out-params use `Place`: `proc p(; out) { call out->setValue(42) }`, called as `p (&x)`. Upstream Style Guide recommends `proc kebab-case`, `func camelCase`, and `var snake_case` / `MY_CONST` (follow local file convention when editing existing scripts).
+When writing block-taking procs, use `io->eval(block, in_captured_frame=true)` so the block evaluates in the caller's variable frame. Open proc (`proc p { ... }`) sees only the arguments passed to `p` in `ARGV` (not top-level `ARGV`; pass `main @ARGV` or use `proc main(; argv)` + `main (ARGV)`). Closed proc (`proc p(x) { ... }`) has empty `ARGV`. Out-params use `Place`: `proc p(; out) { call out->setValue(42) }`, called as `p (&x)`. Upstream Style Guide recommends `proc kebab-case`, `func camelCase`, and `var snake_case` / `MY_CONST` (follow local file convention when editing existing scripts).
 
 ### Control flow, blocks & errors
-`errexit`, `pipefail`, and `inherit_errexit` are on by default. Wrap expected failures in `try { ... }` (note: `exec` replaces the process and cannot be caught by `try`) and check `if failed` (`_error.code !== 0`). Simple commands inside `try { ... }` do not print `verbose_errexit` diagnostics; only subshell failures inside `try` (such as `$(...)` or pipelines `a | b`) do. Scope `shopt --unset verbose_errexit { ... }` tightly around those blocks and never unset `verbose_errexit` globally at top level.
+`errexit`, `pipefail`, and `inherit_errexit` are on by default. Use `if ! test --dir $p { ... }` for simple external/builtin checks; wrap YSH procs, funcs, pipelines, or process substitutions in `try { ... }` (note: `exec` replaces the process and cannot be caught by `try`) and check `if failed` (`_error.code !== 0`) or `_pipeline_status`. Simple commands inside `try { ... }` do not print `verbose_errexit` diagnostics; only subshell failures inside `try` (such as `$(...)` or pipelines `a | b`) do. Scope `shopt --unset verbose_errexit { ... }` tightly around those blocks and never unset `verbose_errexit` globally at top level.
 ```ysh
 try { grep -q 'pat' $file }
 case (_error.code) {
   (0)    { echo 'found' }
   (1)    { echo 'not found' }
-  (else) { echo $"grep error: $[_error.code]" >&2; exit $[_error.code] }
+  (else) { echo "grep error: $[_error.code]" >&2; exit $[_error.code] }
 }
 
 shopt --unset verbose_errexit {         # only needed for subshells/pipelines inside try
   try { var out = $(cmd-that-may-fail) }
 }
-if failed { echo $"failed ($[_error.code]): $[get(_error, 'message', '')]" >&2 }
+if failed { echo "failed ($[_error.code]): $[get(_error, 'message', '')]" >&2 }
 
 try { error 'bad input' (code=10, path=$file) }
-if failed { echo $"$[_error.code]: $[get(_error, 'message', '')] ($[_error.path])" >&2 }
+if failed { echo "$[_error.code]: $[get(_error, 'message', '')] ($[_error.path])" >&2 }
 
 if boolstatus grep -q 'pat' $file {     # external/builtin only; aborts on status >= 2
   echo 'found'                          # raises OILS-ERR-301 on YSH procs/funcs
 }
 
 cd /tmp { echo $PWD }                   # cwd restored on exit (replaces subshells)
+redir > $out { echo 'logged' }          # prefix redirection block
+fork { long-job }                       # background job (wait --all / wait -n)
 forkwait { cd /tmp; rm -f x }           # explicit subshell
 trap --add EXIT { rm -f $lock }         # block syntax only (not a closure)
 ```
 For proc exit statuses, stick to OK-Fail (`0` / `1+`) or True-False-Fail (`0` / `1` / `2+`), and prefer a typed `func` returning `Bool` for predicates.
-Loops and `case`:
+Multi-line commands use `...` (replaces `\`; terminate with `;`, no blank lines inside); multi-line strings use `"""..."""` / `'''...'''` with auto-dedent (replaces heredocs). Loops and `case`:
 ```ysh
 for i, item in (items) { echo "$i $item" }
 for k, v in (dict) { echo "$k=$v" }
@@ -140,9 +146,11 @@ read --all (&text) < $file              # preserves trailing \n & NULs
 write --end '' -- $text > $copy         # exact bytes
 
 source $_this_dir/lib/common.ysh        # eval in current namespace
+use $LIB_YSH/math.ysh --pick abs max    # import specific names into current scope
+source-guard my-lib || return           # prevent duplicate sourcing
 if is-main { main (ARGV) }
 ```
-For `use` modules (namespaced `Obj`), the module must define `var __provide__ = [...]`. Prefer `use` when loading multiple `$LIB_YSH/*` stdlib modules (`source` collides on `const __provide__`).
+For `use` modules (namespaced `Obj` or `--pick` imports), the module must define `var __provide__ = [...]`. Prefer `use` when loading multiple `$LIB_YSH/*` stdlib modules (`source` collides on `const __provide__`).
 
 ## 4. Verification & Nix integration
 

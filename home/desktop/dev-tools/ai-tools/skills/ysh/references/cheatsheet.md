@@ -11,7 +11,7 @@ transforming method that returns a new value.
 | `Null` | `null` | uninitialized `var` is `null` |
 | `Bool` | `true`, `false` | |
 | `Int` | `42`, `0xff`, `0o755`, `0b1010`, `42_000` | 64-bit signed |
-| `Float` | `3.14`, `-1.5e-100` | |
+| `Float` | `3.14`, `-1.5e-100`, `NAN`, `INFINITY` | `NAN` / `INFINITY` constants |
 | `Str` | `'x'`, `"x $v"`, `u'x\n'`, `b'x\yff'`, `r'x\n'` | byte sequence, may be UTF-8 |
 | `List` | `[1, 2]`, `:| one two \|` | ordered, mutable |
 | `Dict` | `{k: 1, 'k2': 2}`, `{x, y}` | insertion-ordered |
@@ -28,17 +28,17 @@ transforming method that returns a new value.
 | `find` | `.` | `find(sub; start=0, end=-1)` → Int, `-1` if absent |
 | `findLast` | `.` | `findLast(sub; start=0, end=-1)` |
 | `contains` | `.` | `contains(sub)` → Bool |
-| `replace` | `.` | `replace(old, new; count=-1)`; `old` may be Str or Eggex |
-| `startsWith` | `.` | `startsWith(prefix)` → Bool (byte-based) |
-| `endsWith` | `.` | `endsWith(suffix)` → Bool |
-| `trim` | `.` | `trim()` or `trim(chars_or_eggex)` |
-| `trimStart` | `.` | leading only |
-| `trimEnd` | `.` | trailing only |
+| `replace` | `.` | `replace(old, new; count=-1)`; `old` may be Str or Eggex; `new` may be `^"..."` template with `$1` / `$name` captures |
+| `startsWith` | `.` | `startsWith(prefix)` → Bool (Str or Eggex, byte-based) |
+| `endsWith` | `.` | `endsWith(suffix)` → Bool (Str or Eggex) |
+| `trim` | `.` | `trim()` (whitespace), `trim(sub)` (strips literal substring once), or `trim(eggex)` (repeated via `/ 'x'+ /`) |
+| `trimStart` | `.` | leading only (literal substring once, or Eggex) |
+| `trimEnd` | `.` | trailing only (literal substring once, or Eggex) |
 | `upper` | `.` | Unicode-aware |
 | `lower` | `.` | Unicode-aware |
 | `search` | `.` | `search(eggex; pos=0)` → Match or null (like `re.search`) |
 | `leftMatch` | `.` | `leftMatch(eggex; pos=0)` → Match or null (like `re.match`) |
-| `split` | `.` | `split(sep; count=-1)`; empty `sep` is an error |
+| `split` | `.` | `split(sep; count=-1)`; `sep` may be Str or Eggex (empty Str `sep` is an error) |
 | `lines` | `.` | `lines(eol=u'\n')` → List; `'a\nb\n'` has 2 lines |
 
 Indexing and slicing are byte-based: `s[1]`, `s[-1]`, `s[1:-1]`, `s[2:]`.
@@ -77,7 +77,7 @@ For global `s ~ eggex` matches, use builtin functions `_group()`, `_start()`, `_
 | :--- | :--- | :--- |
 | `erase` | `->` | `erase(key)`; idempotent |
 | `clear` | `->` | `clear()` |
-| `append` | `->` | `append(key, value)`; appends to the list at `key` |
+| `append` | `->` | `append(key, value)`; appends to the list at `key` (auto-creates `[]` when key is absent) |
 | `inc` | `->` | `inc(key, n)`; missing key starts at 0 |
 | `update` | `->` | `update(other)`; right side wins |
 
@@ -97,10 +97,10 @@ For global `s ~ eggex` matches, use builtin functions `_group()`, `_start()`, `_
 | `dict` | `dict(x)` | shallow copy |
 | `keys` | `keys(d)` | insertion order |
 | `values` | `values(d)` | insertion order |
-| `get` | `get(d, key, default=null)` | default only for missing key (`d` must be `Dict`/`Obj`) |
+| `get` | `get(d, key, default)` | 3rd arg is positional-only (`default=` is rejected); default only for missing key (`d` must be `Dict`/`Obj`) |
 | `join` | `join(list, sep='')` | positional separator; `sep=` is rejected |
 | `maybe` | `maybe(s)` | `[]` if empty, `[s]` otherwise |
-| `split` | `split(s)` / `split(s, sep)` | split on `$IFS` or exact `sep` (`s.split(sep)` method also works) |
+| `split` | `split(s)` / `split(s, sep)` | legacy top-level alias (prefer `s.split(sep)` method) |
 | `shSplit` | `shSplit(s)` | collapse `$IFS` whitespace (use `s.split(sep)` for exact sep) |
 | `strcmp` | `strcmp(a, b)` | `0`, `-1`, `1` |
 | `floatsEqual` | `floatsEqual(a, b)` | both args must be `Float` |
@@ -108,9 +108,10 @@ For global `s ~ eggex` matches, use builtin functions `_group()`, `_start()`, `_
 | `rest` | `rest(obj)` | prototype or null |
 | `toJson` | `toJson(v; space=0, type_errors=true)` | compact by default |
 | `fromJson` | `fromJson(s)` | |
-| `toJson8` | `toJson8(v; space=0)` | binary-safe |
+| `toJson8` | `toJson8(v; space=0, type_errors=true)` | binary-safe |
 | `fromJson8` | `fromJson8(s)` | |
-| `glob` | `glob(pat)` | List of paths |
+| `glob` | `glob(pat)` | legacy top-level alias (prefer `io.glob(pat)` / `io.libcGlob(pat)`) |
+| `Place->setValue` | `call out->setValue(val)` | assign out-param `Place` (`&x`) |
 | `eval` | `eval(cmd; to_dict=false)` | pure evaluation |
 | `evalExpr` | `evalExpr(expr)` | pure expression eval |
 | `getVar` | `getVar(name)` | null if undefined |
@@ -135,32 +136,34 @@ Stdlib modules (prefer `use` when loading multiple modules, since stdlib defines
 
 | Command | Purpose |
 | :--- | :--- |
-| `write -- x y` | print words, one per line; `-n`, `--sep`, `--end`, `--` |
+| `write -- x y` | print words, one per line; `-n`, `--sep`, `--end`, `--j8`, `--json`, `--` |
 | `json write (x, space=2)` | serialize; `type_errors=false` turns bad types into null |
 | `json read (&x)` | parse into a variable; default `_reply` |
 | `json8 read` / `json8 write` | binary-safe J8 variants |
 | `read --all (&x)` | whole input including trailing newline |
-| `read --raw-line (&x)` | one line, trailing newline stripped |
+| `read --raw-line (&x)` | one line, trailing newline stripped (`--with-eol` keeps `\n`) |
 | `read --num-bytes N (&x)` | N bytes |
 | `read -0 VAR` | until NUL into a shell variable; `(&x)` is rejected |
 | `try { ... }` | capture failure in `_error`, always status 0 |
 | `failed` | `(_error.code !== 0)` |
 | `error 'msg' (code=10, key=val)` | raise; named args become `_error` keys |
 | `if boolstatus cmd { ... } else { ... }` | external/builtin only; 0=true, 1=false, aborts on >=2; `OILS-ERR-301` on YSH proc/func |
+| `test --true` / `test --false` | boolean check on `Bool` value (`test --true $[flag]`) |
 | `assert [expr]` | fail unless truthy; prints expected vs actual |
 | `cd DIR { ... }` | scoped working directory |
 | `shvar NAME=VAL { ... }` | scoped shell variable (not `ENV`) |
 | `shopt --set/--unset OPT { ... }` | scoped shell options |
 | `ctx push (dict) { ... }` | shared context; `ctx set`, `ctx emit` |
 | `forkwait { ... }` | subshell replacement |
-| `fork { ... }` | background; `wait -n` |
+| `fork { ... }` | background; `wait --all` / `wait -n` |
 | `redir >out { ... }` | prefix redirect |
 | `trap --add EXIT { ... }` | block trap; not a closure |
 | `push-registers { ... }` | save `$?`, `_error`, pipeline status |
 | `source FILE` | run in the current namespace |
-| `use FILE --pick NAMES` | import a module namespace |
+| `use FILE --pick NAMES` | import a module namespace or pick specific exports |
 | `is-main` | 0 in the main file, 1 when sourced |
 | `source-guard NAME` | 0 if new, 1 if already registered |
+| `runproc NAME ARGS` | dynamically invoke a proc by name |
 | `append WORDS (LIST)` | append words to a List |
 | `pp (expr)` / `= expr` | pretty-print a value |
 | `eval ARG` | exactly one string; `eval 'echo hi'` |
@@ -172,7 +175,7 @@ Stdlib modules (prefer `use` when loading multiple modules, since stdlib defines
 | `===`, `!==` | strict equality, no conversion |
 | `~==` | string left operand converted to the right type |
 | `is`, `is not` | identity |
-| `in` | Dict key membership only |
+| `in`, `not in` | Dict key membership only |
 | `~`, `!~` | regex/eggex search; quote a literal word (`/ 'pat' /`) |
 | `~~`, `!~~` | glob match (always anchored) |
 | `++` | concatenate `Str`, `List`, or `Dict` |
@@ -200,7 +203,7 @@ Stdlib modules (prefer `use` when loading multiple modules, since stdlib defines
 | `PIPESTATUS` | internal `InternalStringArray`; only `@PIPESTATUS` works |
 | `OILS_VERSION` | e.g. `0.38.0` |
 | `LIB_YSH`, `LIB_OSH` | embedded stdlib prefixes |
-| `io` | I/O object: `io.stdin`, `io.captureStdout(cmd)`, `io.captureAll(cmd)`, `io->eval(block)` |
+| `io` | I/O object: `io.stdin`, `io.glob(pat)`, `io.libcGlob(pat)`, `io.captureStdout(cmd)`, `io.captureAll(cmd)`, `io->eval(block, in_captured_frame=true)` |
 
 ## Runtime quirks (0.38.0)
 
