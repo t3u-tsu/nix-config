@@ -94,7 +94,7 @@ proc main() {
     run_case 'gcp libs: config.ysh and worker.ysh helpers' {
       source scripts/gcp/lib/config.ysh
       source scripts/gcp/lib/config.ysh
-      assert [resolve_gcp_config('NONEXISTENT_TEST_ENV_KEY', 'nonexistent_output', 'fallback') === 'fallback']
+      assert [resolve_gcp_config('NONEXISTENT_TEST_ENV_KEY', 'nonexistent_output', 'fallback', terraform_dir="${_tmp_dir}/no-terraform") === 'fallback']
 
       source scripts/gcp/lib/worker.ysh
       source scripts/gcp/lib/worker.ysh

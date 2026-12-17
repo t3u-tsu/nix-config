@@ -44,9 +44,7 @@ jobs:
         run: nix flake check --show-trace --accept-flake-config --all-systems
 
       - name: Run YSH tests
-        run: |
-          nix develop -c ysh home/desktop/dev-tools/ai-tools/skills/ysh/scripts/verify.ysh
-          nix develop -c ysh scripts/tests/ysh-scripts-test.ysh
+        run: nix develop .#ysh-test --accept-flake-config -c just qa ysh-test
 
   convco-check:
     runs-on: ubuntu-latest

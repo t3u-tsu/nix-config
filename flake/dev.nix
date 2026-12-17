@@ -215,42 +215,53 @@ in
         };
       };
 
-      devShells.default = pkgs.mkShell {
-        packages = [
-          config.agenix-rekey.package
-          pkgs.age
-          pkgs.bitwarden-cli
-          pkgsYsh.unstable.cf
-          pkgs.cloudflared
-          pkgs.convco
-          pkgs.curl
-          pkgs.dig
-          pkgs.gh
-          pkgs.git
-          pkgs.google-cloud-sdk
-          pkgs.just
-          pkgs.mkpasswd
-          pkgs.nebula
-          pkgs.nh
-          pkgs.nil
-          pkgs.nix-tree
-          pkgs.nodejs
-          pkgs.nvfetcher
-          pkgsYsh.oils-for-unix
-          pkgs.opentofu
-          pkgs.openssh
-          pkgs.openssl
-          pkgs.perl
-          pkgs.perlnavigator
-          pkgs.pnpm
-          pkgs.ssh-to-age
-        ];
-        MINIFLARE_WORKERD_PATH = "${nixWorkerd}/bin/nix-workerd";
-        inputsFrom = [ config.pre-commit.devShell ];
-      };
+      devShells = {
+        default = pkgs.mkShell {
+          packages = [
+            config.agenix-rekey.package
+            pkgs.age
+            pkgs.bitwarden-cli
+            pkgsYsh.unstable.cf
+            pkgs.cloudflared
+            pkgs.convco
+            pkgs.curl
+            pkgs.dig
+            pkgs.gh
+            pkgs.git
+            pkgs.google-cloud-sdk
+            pkgs.just
+            pkgs.mkpasswd
+            pkgs.nebula
+            pkgs.nh
+            pkgs.nil
+            pkgs.nix-tree
+            pkgs.nodejs
+            pkgs.nvfetcher
+            pkgsYsh.oils-for-unix
+            pkgs.opentofu
+            pkgs.openssh
+            pkgs.openssl
+            pkgs.perl
+            pkgs.perlnavigator
+            pkgs.pnpm
+            pkgs.ssh-to-age
+          ];
+          MINIFLARE_WORKERD_PATH = "${nixWorkerd}/bin/nix-workerd";
+          inputsFrom = [ config.pre-commit.devShell ];
+        };
 
-      devShells.convco = pkgs.mkShell {
-        packages = [ pkgs.convco ];
+        convco = pkgs.mkShell {
+          packages = [ pkgs.convco ];
+        };
+
+        ysh-test = pkgs.mkShell {
+          packages = [
+            pkgsYsh.oils-for-unix
+            pkgs.coreutils
+            pkgs.just
+            pkgs.openssl
+          ];
+        };
       };
     };
 }

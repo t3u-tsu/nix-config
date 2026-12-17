@@ -158,7 +158,7 @@ For `use` modules (namespaced `Obj` or `--pick` imports), the module must define
 2. Run: `ysh file.ysh args` or `ysh -c '...'`. Debug values with `= expr` or `pp (expr)`.
 3. Pre-commit hook `ysh-check` runs `ysh -n` on all `.ysh` files.
 4. After an Oils upgrade, run `ysh scripts/verify.ysh` in this skill directory to check doc/binary drift.
-5. In Nix, embed scripts with `pkgs.writeYshApplication` (from `flake/overlays.nix`), which adds the shebang, prepends `runtimeInputs`, and runs `ysh -n` in `checkPhase`.
+5. In Nix, embed scripts with `pkgs.writeYshApplication` (from `flake/overlays.nix`), which adds the shebang, prepends `runtimeInputs` (essential for systemd units with minimal `PATH`), and runs `ysh -n` in `checkPhase`. When interpolating Nix strings into YSH, use `builtins.toJSON` in expression position (`const FILE = ${builtins.toJSON path}`) instead of `lib.escapeShellArg` (whose `'a'\''b'` output is a YSH syntax error `OILS-ERR-17`).
 
 ## References
 

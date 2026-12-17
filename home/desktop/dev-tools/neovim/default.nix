@@ -14,13 +14,16 @@ let
     name = "julia-lsp-build-sysimage";
     runtimeInputs = [ juliaPkg ];
     text = ''
-      var depot = "$[ENV.HOME]/.julia"
+      var depot = ""
       var depot_env = get(ENV, 'JULIA_DEPOT_PATH', "")
       if (depot_env !== "") {
         var first = depot_env.split(':')[0]
         if (first !== "") {
           setvar depot = first
         }
+      }
+      if (depot === "") {
+        setvar depot = "$[ENV.HOME]/.julia"
       }
       var env_dir = "$depot/environments/nvim-lspconfig"
       var builder_dir = "$depot/environments/nvim-lspconfig-builder"

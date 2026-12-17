@@ -22,8 +22,11 @@ let
         }
       }
 
-      generate ${lib.escapeShellArg cfg.forwardingSecretPath}
-      generate ${lib.escapeShellArg cfg.rconSecretPath}
+      const FORWARDING_SECRET = ${builtins.toJSON cfg.forwardingSecretPath}
+      const RCON_SECRET = ${builtins.toJSON cfg.rconSecretPath}
+
+      generate $FORWARDING_SECRET
+      generate $RCON_SECRET
     '';
   };
 in
