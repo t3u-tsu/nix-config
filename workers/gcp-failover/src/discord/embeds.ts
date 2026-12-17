@@ -68,7 +68,7 @@ function formatSbcStatusLabel(sbc: LiveSbcStatus, failbackStableSec: number): st
     case "offline":
       return sbc.ageSec !== null ? `Offline (${formatDuration(sbc.ageSec)} ago)` : "Offline";
     case "recovering":
-      return `Recovering — ${formatDuration(sbc.recoverStableSec)} / ${formatDuration(failbackStableSec)}`;
+      return `Recovering (${formatDuration(sbc.recoverStableSec)} / ${formatDuration(failbackStableSec)})`;
     case "unknown":
       return "Unknown";
   }
@@ -279,12 +279,12 @@ export function buildHelpEmbed(): DiscordEmbed {
   return {
     title: "Commands",
     description: [
-      "`/torii status` — Active host, SBC/GCP status, and DNS sync",
-      "`/torii sys [host]` — Host metrics and service status",
-      "`/torii log` — Recent failover and DDNS events",
-      "`/torii auto <enabled>` — Enable or disable automatic failover",
-      "`/torii failover [dry_run]` — Run failover evaluation",
-      "`/torii help` — Show this list",
+      "`/torii status`: Show SBC, GCP, and DNS status",
+      "`/torii sys [host]`: Show host metrics and services",
+      "`/torii log`: Show recent events",
+      "`/torii auto <enabled>`: Toggle automatic failover",
+      "`/torii failover [dry_run]`: Evaluate failover now",
+      "`/torii help`: List commands",
     ].join("\n"),
     color: COLOR_BLUE,
   };
