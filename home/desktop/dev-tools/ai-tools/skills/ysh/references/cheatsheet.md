@@ -100,7 +100,7 @@ For global `s ~ eggex` matches, use builtin functions `_group()`, `_start()`, `_
 | `get` | `get(d, key, default=null)` | default only for missing key (`d` must be `Dict`/`Obj`) |
 | `join` | `join(list, sep='')` | positional separator; `sep=` is rejected |
 | `maybe` | `maybe(s)` | `[]` if empty, `[s]` otherwise |
-| `split` | `split(s)` | split on `$IFS` (or `s.split(sep)` for exact sep) |
+| `split` | `split(s)` / `split(s, sep)` | split on `$IFS` or exact `sep` (`s.split(sep)` method also works) |
 | `shSplit` | `shSplit(s)` | collapse `$IFS` whitespace (use `s.split(sep)` for exact sep) |
 | `strcmp` | `strcmp(a, b)` | `0`, `-1`, `1` |
 | `floatsEqual` | `floatsEqual(a, b)` | both args must be `Float` |
@@ -128,7 +128,7 @@ Stdlib modules (prefer `use` when loading multiple modules, since stdlib defines
 | `$LIB_YSH/list.ysh` | `all`, `any`, `repeat` |
 | `$LIB_YSH/args.ysh` | `parser`, `parseArgs` (block DSL: `flag`, `arg`, `rest`) |
 
-`sum` is in `math.ysh` on both versions; check with
+`sum` is in `math.ysh`; inspect exports with
 `ysh -c 'source $LIB_YSH/math.ysh; = __provide__'`.
 
 ## Builtin commands
@@ -146,7 +146,7 @@ Stdlib modules (prefer `use` when loading multiple modules, since stdlib defines
 | `try { ... }` | capture failure in `_error`, always status 0 |
 | `failed` | `(_error.code !== 0)` |
 | `error 'msg' (code=10, key=val)` | raise; named args become `_error` keys |
-| `if boolstatus cmd { ... } else { ... }` | distinguish status 1 from real errors |
+| `if boolstatus cmd { ... } else { ... }` | external/builtin only; 0=true, 1=false, aborts on >=2; `OILS-ERR-301` on YSH proc/func |
 | `assert [expr]` | fail unless truthy; prints expected vs actual |
 | `cd DIR { ... }` | scoped working directory |
 | `shvar NAME=VAL { ... }` | scoped shell variable (not `ENV`) |
@@ -175,7 +175,7 @@ Stdlib modules (prefer `use` when loading multiple modules, since stdlib defines
 | `in` | Dict key membership only |
 | `~`, `!~` | regex/eggex search; quote a literal word (`/ 'pat' /`) |
 | `~~`, `!~~` | glob match (always anchored) |
-| `++` | concatenate `Str`, `List`; `Dict` is `[0.38+]` |
+| `++` | concatenate `Str`, `List`, or `Dict` |
 | `+ - * /` | arithmetic; `/` always Float |
 | `//` | Int division |
 | `%`, `**` | Int only, positive right operand |
@@ -194,6 +194,7 @@ Stdlib modules (prefer `use` when loading multiple modules, since stdlib defines
 | `_reply` | default target of `read --all`, `json read` |
 | `_error` | Dict set by `try`; `code`, sometimes `message` |
 | `_pipeline_status` | List of Int statuses |
+| `_process_sub_status` | List of Int statuses for process substitutions |
 | `_this_dir` | directory of the current script |
 | `$0`, `$1`, `$@`, `$?`, `$!` | POSIX specials still work |
 | `PIPESTATUS` | internal `InternalStringArray`; only `@PIPESTATUS` works |

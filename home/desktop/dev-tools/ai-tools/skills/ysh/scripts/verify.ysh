@@ -35,7 +35,6 @@ proc check(name; ; ; block) {
 
 proc checkRejects(name, src) {
   setglobal total += 1
-  var status = 0
   cd $tmp { try { $ysh_bin -c $src >/dev/null 2>&1 } }
   if (_error.code === 0) {
     setglobal failures += 1
@@ -143,10 +142,20 @@ check 'ctx' { var d = {}; ctx push (d) { ctx set (k='v') }; assert [d.k === 'v']
 # Errors
 check 'try / failed' { try { false }; if failed { true } else { false } }
 check 'try returns 0' { try { false }; assert [$? === '0'] }
-check 'error named args' { try { error 'x' (code=99) }; assert [_error.code === 99] }
+check 'error named args' { try { error 'boom' (code=99, path='/tmp/x') }; assert [_error.code === 99 and get(_error, 'message', '') === 'boom' and _error.path === '/tmp/x'] }
 check 'error message' { try { error 'x' }; assert [_error.message === 'x'] }
 check 'assert' { assert [1 === 1] }
-check 'boolstatus' { if boolstatus test -f /etc/hosts { true } else { false } }
+check 'boolstatus status 0 and 1' {
+  if boolstatus true { true } else { exit 1 }
+  if boolstatus false { exit 1 } else { true }
+}
+checkRejects 'boolstatus aborts on status 2' 'if boolstatus sh -c "exit 2" { true }'
+checkRejects 'boolstatus rejects proc' 'proc myp { return 0 }; if boolstatus myp { true }'
+check 'verbose_errexit subshell suppression' {
+  var noisy = io.captureAll(^(try { var _ = $(false) }))
+  var quiet = io.captureAll(^(shopt --unset verbose_errexit { try { var _ = $(false) } }))
+  assert [len(noisy.stderr) > 0 and len(quiet.stderr) === 0]
+}
 
 # JSON and I/O
 check 'json write' { json write ({a: 1}, space=0) >/dev/null }
@@ -188,7 +197,7 @@ checkRejects 'Eggex double-quoted literal' 'var r = /"abc"/'
 checkRejects 'Eggex multiline' u'var r = /\n \'a\'\n/'
 check 'shvar does not set ENV' {
   shvar VERIFY_SHVAR_ONLY=1 {
-    assert [$(env -u VERIFY_SHVAR_ONLY sh -c 'echo ${VERIFY_SHVAR_ONLY-unset}') === 'unset']
+    assert [$(sh -c 'echo ${VERIFY_SHVAR_ONLY-unset}') === 'unset']
   }
 }
 check 'unset ENV with null' {
@@ -197,7 +206,7 @@ check 'unset ENV with null' {
   assert [$(sh -c 'echo ${VERIFY_TMP-unset}') === 'unset']
 }
 check 'split and shSplit' {
-  assert [len(split('a b')) === 2 and len(shSplit('a  b')) === 2]
+  assert [len(split('a b')) === 2 and len(split('a:b:c', ':')) === 3 and len(shSplit('a  b')) === 2]
 }
 checkRejects 'json read -> _reply' "echo '{}' | json read -> _reply"
 checkRejects 'get on non-Dict' "var _ = get(null, 'k', '')"

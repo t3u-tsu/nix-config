@@ -185,6 +185,8 @@ cd $tmp {
 
 ## Error handling
 
+Wrap expected failures in `try { ... }` and check `if failed`:
+
 ```ysh
 try { cp $src $dest }
 if failed {
@@ -192,6 +194,9 @@ if failed {
   exit $[_error.code]
 }
 ```
+
+Use `case (_error.code)` when exit codes carry distinct meanings (e.g. `grep`
+returns `0` for match, `1` for no match, `2` for I/O or syntax error):
 
 ```ysh
 try { grep -q 'pattern' $file }
@@ -202,14 +207,57 @@ case (_error.code) {
 }
 ```
 
-Use `shopt --unset verbose_errexit { ... }` around an expected failure to keep
-the shell from printing its own message.
+Raise structured errors from procs with the `error` builtin. Named arguments are
+stored on `_error`; read `_error.message` via `get()` because non-`error`
+failures may omit `message`:
 
 ```ysh
-shopt --unset verbose_errexit {
-  try { grep -q 'pattern' $file }
+proc validate(path) {
+  if ! test -f $path {
+    error 'file not found' (code=10, path=$path)
+  }
 }
-if failed { echo 'not found' }
+
+try { validate $cfg_path }
+if failed {
+  var msg = get(_error, 'message', '')
+  echo $"error $[_error.code]: $msg ($[get(_error, 'path', '')])" >&2
+  exit $[_error.code]
+}
+```
+
+Follow consistent return status discipline in procs: either OK-Fail (`0` vs
+`1+`) or True-False-Fail (`0` / `1` / `2+`). For YSH-native predicates, prefer
+a typed `func` returning `Bool` over a proc status code. For external/builtin
+boolean tools (`grep`, `diff`, `test`), `if boolstatus` treats `0` as true, `1`
+as false, and aborts on `>= 2` (note: `boolstatus` rejects YSH procs/funcs with
+`OILS-ERR-301`):
+
+```ysh
+if boolstatus grep -q 'pattern' $file {
+  echo 'found'
+} else {
+  echo 'not found'
+}
+```
+
+Simple commands inside `try { ... }` do not emit `verbose_errexit` messages.
+Only subshell failures inside `try` (command substitutions `$(...)` or
+pipelines `a | b`) print them. Scope `shopt --unset verbose_errexit { ... }`
+tightly around those blocks, and never unset `verbose_errexit` globally at top
+level:
+
+```ysh
+var out = ''
+shopt --unset verbose_errexit {
+  try { setvar out = $(cmd-that-may-fail) }
+}
+if failed { echo 'command failed' >&2 }
+
+var focused = null
+shopt --unset verbose_errexit {
+  try { niri msg -j focused-output | json read (&focused) }
+}
 ```
 
 ## Environment and defaults
@@ -247,12 +295,15 @@ var FLEET = {}
 proc load-fleet(path) {
   var raw = ''
   try { read --all (&raw) < $path }
-  if failed { return 1 }
+  if failed {
+    error 'cannot read fleet file' (code=1, path=$path)
+  }
   var parsed = null
-  try { json read (&parsed) <<< $raw }
-  if failed { return 1 }
+  try { setvar parsed = fromJson(raw) }
+  if failed {
+    error 'invalid fleet JSON' (code=1, path=$path)
+  }
   setglobal FLEET = parsed
-  return 0
 }
 ```
 

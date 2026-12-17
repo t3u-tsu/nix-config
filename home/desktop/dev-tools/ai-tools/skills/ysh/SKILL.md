@@ -45,7 +45,7 @@ Four rules prevent most failures:
 | `if (b) { var x = 1 } else { var x = 2 }` | `var x = null; if (b) { setvar x = 1 } else { setvar x = 2 }` | Flat scope inside `proc`/`func` |
 | `'a' < 'b'` or `call list->sort()` | `strcmp(a, b) < 0` / `@(write -- @list \| LC_ALL=C sort)` | `<` is numeric-only; `List` has no `sort()` |
 | `'x' in s` / `'x' in list` / `s ++= 'a'` | `s.contains('x')` / `list.indexOf('x') >= 0` / `List->append` + `join()` | `in` is `Dict`-only; no `++=` on `Str` |
-| `var p = ~/src` / `@[glob(*.py)]` | `"$HOME/src"` / `@[glob('*.py')]` | Expression mode does not expand `~` or bare globs |
+| `var p = ~/src` / `@[glob(*.py)]` | `"$[ENV.HOME]/src"` / `@[glob('*.py')]` | Expression mode does not expand `~` or bare globs |
 | `$FOO` / `export FOO=1` / `shvar` for child | `ENV.FOO` / `get(ENV, 'FOO', 'd')` / `setglobal ENV.FOO = '1'` (`= null` to unset) / `FOO=1 cmd` | `ENV` is separate; `shvar` is shell-only |
 | `$d.key` / `$"${obj.attr}"` | `$[d.key]` or bind `var v = obj.attr; $"${v}"` | No nested attr access in words or `$"..."` |
 | `'\n'` / `str([1])` / `3.0 === 3.0` | `u'\n'` or `r'\n'` / `toJson8(x)` / `floatsEqual(float(a), float(b))` | Ambiguous `\`; `str()` rejects containers; `===` rejects `Float` |
@@ -56,6 +56,8 @@ Four rules prevent most failures:
 | `myproc (&out) \| grep foo` | Avoid `&out` on left of pipe | Left pipe stages run in subshells |
 | `args.min_port` for `--min-port` | `args['min-port']` | `parseArgs` keeps hyphens in Dict keys |
 | `local`/`declare`, `echo -n`, `try cmd`, `read -0 (&x)`, `{ }` | `var`, `write -n --`, `try { cmd }`, `read -0 x`, `{ true }` | Disabled OSH / parser rules; `_status` removed |
+| `proc p(a, ...rest)` + `p (true) x` | `proc p(a, ...rest; flag)` + `p x (true)` | Typed args `(...)` must follow all word args |
+| `myproc false x` expecting `Bool` | `myproc x (false)` | Bare `true`/`false` in word position are truthy `Str`, not `Bool` |
 | `$PWD` before `cd` / `ENV.PWD` in `cd` block | Use `$PWD` inside `cd /dir { ... }` | `$PWD` needs first `cd`; `ENV.PWD` stays stale |
 
 ## 3. Core syntax & idioms
@@ -86,20 +88,35 @@ func add(a, b; factor=1) {
   return ( (a + b) * factor )                # parens required; space after (
 }
 ```
-Open proc (`proc p { ... }`) sees only the arguments passed to `p` in `ARGV` (not top-level `ARGV`; pass `main @ARGV` or use `proc main(; argv)` + `main (ARGV)`). Closed proc (`proc p(x) { ... }`) has empty `ARGV`. Out-params use `Place`: `proc p(; out) { call out->setValue(42) }`, called as `p (&x)`.
+Open proc (`proc p { ... }`) sees only the arguments passed to `p` in `ARGV` (not top-level `ARGV`; pass `main @ARGV` or use `proc main(; argv)` + `main (ARGV)`). Closed proc (`proc p(x) { ... }`) has empty `ARGV`. Out-params use `Place`: `proc p(; out) { call out->setValue(42) }`, called as `p (&x)`. Upstream Style Guide recommends `proc kebab-case`, `func camelCase`, and `var snake_case` / `MY_CONST` (follow local file convention when editing existing scripts).
 
 ### Control flow, blocks & errors
-`errexit`, `pipefail`, and `inherit_errexit` are on by default. Wrap expected failures in `try { ... }` (note: `exec` replaces the process and cannot be caught by `try`) and check `if failed` (`_error.code !== 0`).
+`errexit`, `pipefail`, and `inherit_errexit` are on by default. Wrap expected failures in `try { ... }` (note: `exec` replaces the process and cannot be caught by `try`) and check `if failed` (`_error.code !== 0`). Simple commands inside `try { ... }` do not print `verbose_errexit` diagnostics; only subshell failures inside `try` (such as `$(...)` or pipelines `a | b`) do. Scope `shopt --unset verbose_errexit { ... }` tightly around those blocks and never unset `verbose_errexit` globally at top level.
 ```ysh
-shopt --unset verbose_errexit {
-  try { grep -q 'pat' $file }
+try { grep -q 'pat' $file }
+case (_error.code) {
+  (0)    { echo 'found' }
+  (1)    { echo 'not found' }
+  (else) { echo $"grep error: $[_error.code]" >&2; exit $[_error.code] }
 }
-if failed { echo $"missing: $[_error.code]" >&2 }
+
+shopt --unset verbose_errexit {         # only needed for subshells/pipelines inside try
+  try { var out = $(cmd-that-may-fail) }
+}
+if failed { echo $"failed ($[_error.code]): $[get(_error, 'message', '')]" >&2 }
+
+try { error 'bad input' (code=10, path=$file) }
+if failed { echo $"$[_error.code]: $[get(_error, 'message', '')] ($[_error.path])" >&2 }
+
+if boolstatus grep -q 'pat' $file {     # external/builtin only; aborts on status >= 2
+  echo 'found'                          # raises OILS-ERR-301 on YSH procs/funcs
+}
 
 cd /tmp { echo $PWD }                   # cwd restored on exit (replaces subshells)
 forkwait { cd /tmp; rm -f x }           # explicit subshell
 trap --add EXIT { rm -f $lock }         # block syntax only (not a closure)
 ```
+For proc exit statuses, stick to OK-Fail (`0` / `1+`) or True-False-Fail (`0` / `1` / `2+`), and prefer a typed `func` returning `Bool` for predicates.
 Loops and `case`:
 ```ysh
 for i, item in (items) { echo "$i $item" }
@@ -140,4 +157,4 @@ For `use` modules (namespaced `Obj`), the module must define `var __provide__ = 
 Read these on demand rather than end-to-end:
 - [references/cheatsheet.md](references/cheatsheet.md): exact signatures for types, `Str`/`List`/`Dict`/`Match` methods, builtins, operators, special vars, runtime quirks, and Bash-to-YSH table.
 - [references/patterns.md](references/patterns.md): full recipes for script skeleton, `parseArgs`, JSON config, subprocess capture, regex extraction, sorting, modules, and tests.
-- [scripts/verify.ysh](scripts/verify.ysh): runnable 0.37.0/0.38.0 verification suite.
+- [scripts/verify.ysh](scripts/verify.ysh): runnable Oils 0.38.0 verification suite.
