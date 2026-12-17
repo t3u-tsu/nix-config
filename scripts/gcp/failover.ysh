@@ -54,10 +54,31 @@ func is_ipv4(s) {
 }
 
 func resolve_ipv4(host) {
+  if (command_exists('curl')) {
+    var raw = ''
+    try {
+      setvar raw = $(curl -fsS --max-time 3 -H 'accept: application/dns-json' $"https://1.1.1.1/dns-query?name=${host}&type=A" 2>/dev/null)
+    }
+    if (_error.code === 0 and raw !== '') {
+      var parsed = null
+      try { setvar parsed = fromJson(raw) }
+      if (_error.code === 0 and type(parsed) === 'Dict') {
+        var answers = get(parsed, 'Answer', [])
+        if (type(answers) === 'List') {
+          for ans in (answers) {
+            if (type(ans) === 'Dict') {
+              var data = str(get(ans, 'data', '')).trim()
+              if (is_ipv4(data)) { return (data) }
+            }
+          }
+        }
+      }
+    }
+  }
   if (command_exists('dig')) {
     var lines = []
     # Query 1.1.1.1 directly so local /etc/hosts and resolver cache do not mask public DNS.
-    try { setvar lines = @(dig +short '@1.1.1.1' A $host) }
+    try { setvar lines = @(dig +time=2 +tries=1 +short '@1.1.1.1' A $host) }
     if (_error.code === 0) {
       for line in (lines) {
         var ip = line.trim()
@@ -133,8 +154,6 @@ proc cmd_status(; instance, zone, sbc_host) {
     var st = worker_get_status(token)
     if (type(st) === 'Dict') {
       worker_print_status (st)
-      echo '--- Public DNS (1.1.1.1) ---'
-      print_public_dns (sbc_host)
       return
     }
   }
