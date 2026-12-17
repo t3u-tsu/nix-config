@@ -178,6 +178,7 @@ proc main(; argv) {
       write -- $[join(out_lines, u'\n')] > $tfvars
     }
   }
+  cleanup_staging
 }
 
 if is-main {

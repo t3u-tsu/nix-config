@@ -20,6 +20,103 @@ export interface WorkerEnv extends Env {
 export type FailoverMode = "NORMAL" | "FAILOVER";
 export type TransitionKind = "failing_over" | "failing_back";
 export type TransitionState = TransitionKind | null;
+export type AgentRole = "sbc" | "gcp";
+export type ActiveHost = "sbc" | "gcp" | "sbc->gcp" | "gcp->sbc";
+export type SbcLivenessStatus = "online" | "disconnected" | "offline" | "recovering" | "unknown";
+
+export interface AgentSocketAttachment {
+  role: AgentRole;
+  ip: string | null;
+  connectedAtMs: number;
+  lastSeenMs: number;
+}
+
+export interface SysReqMessage {
+  type: "sys_req";
+  id: string;
+}
+
+export interface SysResMessage {
+  type: "sys_res";
+  id: string;
+  metrics: unknown;
+}
+
+export interface AgentConnectionInfo {
+  connected: boolean;
+  ip: string | null;
+  connectedAtMs: number | null;
+  lastSeenMs: number | null;
+}
+
+export interface LiveAgentReport extends AgentConnectionInfo {
+  metrics: HostMetrics | null;
+  timedOut?: boolean;
+}
+
+export type NextAction =
+  | { kind: "none" }
+  | { kind: "failover"; inSec: number; atIso: string }
+  | { kind: "failback"; inSec: number; atIso: string }
+  | { kind: "auto_resume"; inSec: number; atIso: string }
+  | { kind: "transition"; transition: TransitionKind };
+
+export interface LiveDnsRecord {
+  name: string;
+  ip: string | null;
+  expectedIp: string | null;
+  synced: boolean;
+}
+
+export interface LiveDnsStatus {
+  records: LiveDnsRecord[];
+  prodSynced: boolean;
+  sbcSynced: boolean;
+  error: string | null;
+}
+
+export interface LiveSbcStatus {
+  status: SbcLivenessStatus;
+  connected: boolean;
+  ip: string | null;
+  connectedAtIso: string | null;
+  lastSeenIso: string | null;
+  lastPingIso: string | null;
+  disconnectedAtIso: string | null;
+  ageSec: number | null;
+  failoverInSec: number | null;
+  recoverStableSec: number | null;
+  failbackInSec: number | null;
+  metrics: HostMetrics | null;
+  metricsTimedOut: boolean;
+}
+
+export interface LiveGcpStatus {
+  gceStatus: string;
+  gceIp: string | null;
+  connected: boolean;
+  ip: string | null;
+  connectedAtIso: string | null;
+  lastSeenIso: string | null;
+  metrics: HostMetrics | null;
+  metricsTimedOut: boolean;
+  error: string | null;
+}
+
+export interface LiveStatusReport {
+  nowIso: string;
+  mode: FailoverMode;
+  activeHost: ActiveHost;
+  transition: TransitionState;
+  autoFailover: boolean;
+  autoResumeAtIso: string | null;
+  nextAction: NextAction;
+  thresholds: FailoverConfig;
+  sbc: LiveSbcStatus;
+  gcp: LiveGcpStatus;
+  dns: LiveDnsStatus;
+  events: EventEntry[];
+}
 
 export interface HostMetrics {
   host: string | null;
@@ -47,14 +144,13 @@ export interface FailoverSnapshot {
   autoFailover: boolean;
   autoResumeAtMs: number | null;
   lastPingMs: number | null;
+  sbcDisconnectedAtMs: number | null;
   recoveredSinceMs: number | null;
   sbcIp: string | null;
   sbcSyncedIp: string | null;
   prodSyncedIp: string | null;
   gceIp: string | null;
   lastDnsErrorNotifyMs: number | null;
-  sbcMetrics: HostMetrics | null;
-  gcpMetrics: HostMetrics | null;
   lastAction: string | null;
   lastActionAt: string | null;
   events: EventEntry[];
@@ -62,24 +158,13 @@ export interface FailoverSnapshot {
 
 export type FailoverPatch = Partial<FailoverSnapshot>;
 
-export interface PingRecord {
-  now: number;
-  connectingIp: string | null;
-  metrics: HostMetrics | null;
-}
-
-export interface PingResult {
-  state: FailoverSnapshot;
-  needSbcSync: boolean;
-  needProdSync: boolean;
-}
-
 export interface TransitionGuardResult {
   ok: boolean;
   state: FailoverSnapshot;
 }
 
 export interface FailoverStateMachine {
+  fetch(request: Request): Promise<Response>;
   getState(): Promise<FailoverSnapshot>;
   patchState(patch: FailoverPatch): Promise<FailoverSnapshot>;
   tryStartTransition(
@@ -87,9 +172,10 @@ export interface FailoverStateMachine {
     transition: TransitionKind,
     lockTtlMs?: number,
   ): Promise<TransitionGuardResult>;
-  recordPing(ping: PingRecord): Promise<PingResult>;
-  recordGcpMetrics(metrics: HostMetrics): Promise<FailoverSnapshot>;
   appendEvent(type: string, detail: string): Promise<EventEntry[]>;
+  getAgentConnection(role: AgentRole): Promise<AgentConnectionInfo>;
+  requestLiveMetrics(role: AgentRole, timeoutMs?: number): Promise<LiveAgentReport>;
+  syncAlarm(): Promise<number | null>;
 }
 
 export interface FailoverConfig {

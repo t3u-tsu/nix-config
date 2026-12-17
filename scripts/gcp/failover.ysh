@@ -116,7 +116,28 @@ proc cf_update_dns(; zone_name, ip) {
   }
 }
 
+proc print_public_dns(; sbc_host) {
+  for domain in (PROD_DOMAINS ++ [sbc_host]) {
+    var host = probe_domain(domain)
+    var label = host
+    if (host !== domain) { setvar label = $"${host} (${domain})" }
+    var resolved = resolve_ipv4(host)
+    if (resolved === '') { setvar resolved = '(unresolved)' }
+    echo $"DNS ${label} : ${resolved}"
+  }
+}
+
 proc cmd_status(; instance, zone, sbc_host) {
+  var token = worker_try_token(REPO_ROOT, allow_unlock=false)
+  if (token !== '') {
+    var st = worker_get_status(token)
+    if (type(st) === 'Dict') {
+      worker_print_status (st)
+      echo '--- Public DNS (1.1.1.1) ---'
+      print_public_dns (sbc_host)
+      return
+    }
+  }
   require_cmd 'gcloud'
   var info = ''
   try {
@@ -131,14 +152,7 @@ proc cmd_status(; instance, zone, sbc_host) {
   echo $"GCE Instance : ${instance} (${zone})"
   echo $"GCE Status   : ${status}"
   echo $"GCE Nat IP   : ${nat_ip}"
-  for domain in (PROD_DOMAINS ++ [sbc_host]) {
-    var host = probe_domain(domain)
-    var label = host
-    if (host !== domain) { setvar label = $"${host} (${domain})" }
-    var resolved = resolve_ipv4(host)
-    if (resolved === '') { setvar resolved = '(unresolved)' }
-    echo $"DNS ${label} : ${resolved}"
-  }
+  print_public_dns (sbc_host)
 }
 
 proc sync_worker_mode(; mode, gce_ip='') {

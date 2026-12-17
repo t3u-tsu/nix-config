@@ -1,15 +1,98 @@
 import { getGcpAccessToken, getGceInstance, postGceAction, waitForGce } from "./clients/gcp.ts";
 import { prodDomains, updateDnsRecords } from "./clients/cloudflare.ts";
 import { loadConfig } from "./config.ts";
-import { COLOR_GREEN, COLOR_RED, notifyDiscord } from "./discord/embeds.ts";
+import { COLOR_AMBER, COLOR_GREEN, COLOR_RED, notifyDiscord } from "./discord/embeds.ts";
 import { formatDuration, isIpv4 } from "./lib/format.ts";
 import { getFailoverStub } from "./state.ts";
 import type {
   FailoverOutcome,
+  FailoverPatch,
   FailoverSnapshot,
   FailoverStateMachine,
   WorkerEnv,
 } from "./types.ts";
+
+const DNS_ERROR_NOTIFY_COOLDOWN_MS = 1800_000;
+
+export interface SbcDdnsSyncResult {
+  dnsSynced: string[];
+  dnsSyncError: string | null;
+}
+
+export async function syncSbcDdns(
+  env: WorkerEnv,
+  stub: FailoverStateMachine,
+  {
+    connectingIp,
+    now,
+    needSbcSync,
+    needProdSync,
+    lastDnsErrorNotifyMs,
+    schedule,
+  }: {
+    connectingIp: string | null;
+    now: number;
+    needSbcSync: boolean;
+    needProdSync: boolean;
+    lastDnsErrorNotifyMs: number | null;
+    schedule?: (promise: Promise<unknown>) => void;
+  },
+): Promise<SbcDdnsSyncResult> {
+  if (connectingIp === null || (!needSbcSync && !needProdSync)) {
+    return { dnsSynced: [], dnsSyncError: null };
+  }
+
+  const domainsToSync = [
+    ...(needSbcSync && env.SBC_DNS_HOST ? [env.SBC_DNS_HOST] : []),
+    ...(needProdSync ? prodDomains(env) : []),
+  ];
+  try {
+    const dnsSynced = await updateDnsRecords(env, domainsToSync, connectingIp);
+    const latest = await stub.getState();
+    if (needProdSync && latest.mode === "FAILOVER") {
+      // Failover won the race while DDNS was in flight; restore prod DNS to GCE.
+      if (latest.gceIp) {
+        await updateDnsRecords(env, prodDomains(env), latest.gceIp);
+      }
+      if (needSbcSync) {
+        await stub.patchState({ sbcSyncedIp: connectingIp });
+      }
+    } else {
+      const syncPatch: FailoverPatch = { lastDnsErrorNotifyMs: null };
+      if (needSbcSync) syncPatch.sbcSyncedIp = connectingIp;
+      if (needProdSync) syncPatch.prodSyncedIp = connectingIp;
+      await stub.patchState(syncPatch);
+      if (dnsSynced.length > 0) {
+        await stub.appendEvent("ddns", `${dnsSynced.join(", ")} -> ${connectingIp}`).catch(() => {});
+      }
+    }
+    return { dnsSynced, dnsSyncError: null };
+  } catch (err) {
+    // Leave sbcSyncedIp/prodSyncedIp unchanged so the next heartbeat retries DDNS automatically.
+    const dnsSyncError = err instanceof Error ? err.message : String(err);
+    await stub.appendEvent("dns_error", dnsSyncError).catch(() => {});
+    const shouldNotify =
+      lastDnsErrorNotifyMs === null || now - lastDnsErrorNotifyMs >= DNS_ERROR_NOTIFY_COOLDOWN_MS;
+    if (shouldNotify) {
+      await stub.patchState({ lastDnsErrorNotifyMs: now });
+      const notification = notifyDiscord(env, {
+        title: "DDNS Sync Failed",
+        description: dnsSyncError,
+        color: COLOR_AMBER,
+        fields: [
+          { name: "Target IP", value: connectingIp, inline: true },
+          { name: "Domains", value: domainsToSync.join(", ") || "none", inline: false },
+        ],
+      });
+      if (schedule !== undefined) {
+        schedule(notification);
+      } else {
+        await notification;
+      }
+    }
+    return { dnsSynced: [], dnsSyncError };
+  }
+}
 
 export async function performFailover(
   env: WorkerEnv,
@@ -55,7 +138,8 @@ export async function performFailover(
           return { action: "failover_pending", dryRun: false, gceStatus: gceNow.status };
         }
       }
-      await stub.patchState({ transition: null, transitionLockUntilMs: null, gcpMetrics: null });
+      await stub.patchState({ transition: null, transitionLockUntilMs: null });
+      await stub.syncAlarm();
       await stub
         .appendEvent("abort_failover", "SBC recovered before DNS cutover; stopped GCE")
         .catch(() => {});
@@ -74,15 +158,16 @@ export async function performFailover(
       lastAction: "failover",
       lastActionAt: new Date().toISOString(),
     });
+    await stub.syncAlarm();
     await stub.appendEvent("failover", `SBC -> GCP · ${gce.externalIp}`).catch(() => {});
 
     await notifyDiscord(env, {
       title: "Failover Activated",
-      description: "Switched to GCP after SBC heartbeat timeout.",
+      description: "Switched to GCP after SBC disconnect.",
       color: COLOR_RED,
       fields: [
         { name: "GCP IP", value: gce.externalIp, inline: true },
-        { name: "Last Ping", value: `${formatDuration(pingAgeSec)} ago`, inline: true },
+        { name: "Last Seen", value: `${formatDuration(pingAgeSec)} ago`, inline: true },
       ],
     });
     return { action: "failover", dryRun: false, gceIp: gce.externalIp };
@@ -134,12 +219,12 @@ export async function performFailback(
       transition: null,
       transitionLockUntilMs: null,
       gceIp: null,
-      gcpMetrics: null,
       prodSyncedIp: state.sbcIp,
       recoveredSinceMs: null,
       lastAction: "failback",
       lastActionAt: new Date().toISOString(),
     });
+    await stub.syncAlarm();
     await stub.appendEvent("failback", `GCP -> SBC · ${state.sbcIp}`).catch(() => {});
 
     await notifyDiscord(env, {
@@ -160,12 +245,12 @@ export async function performFailback(
 
 export async function evaluateFailover(
   env: WorkerEnv,
-  { dryRun }: { dryRun: boolean },
+  { dryRun, stub: providedStub }: { dryRun: boolean; stub?: FailoverStateMachine },
 ): Promise<FailoverOutcome> {
   const { failoverAfterSec, failbackStableSec } = loadConfig(env);
   const failoverAfterMs = failoverAfterSec * 1000;
   const failbackStableMs = failbackStableSec * 1000;
-  const stub = getFailoverStub(env);
+  const stub = providedStub ?? getFailoverStub(env);
   let state = await stub.getState();
   const now = Date.now();
   if (!state.autoFailover) {
@@ -193,7 +278,8 @@ export async function evaluateFailover(
         if (gce.status !== "TERMINATED" && gce.status !== "STOPPING") {
           await postGceAction(env, token, "stop");
         }
-        await stub.patchState({ transition: null, transitionLockUntilMs: null, gcpMetrics: null });
+        await stub.patchState({ transition: null, transitionLockUntilMs: null });
+        await stub.syncAlarm();
         await stub.appendEvent("abort_failover", "SBC recovered before GCE ready; stopped GCE").catch(() => {});
       }
       return { action: "abort_failover", dryRun, pingAgeSec: Math.floor(pingAgeMs / 1000) };

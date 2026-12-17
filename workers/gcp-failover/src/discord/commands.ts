@@ -8,27 +8,27 @@ const CONFIRM_TTL_SEC = 300;
 
 export const TORII_COMMAND_DEF: DiscordCommandDefinition = {
   name: "torii",
-  description: "Manage failover and inspect SBC status",
+  description: "Inspect and manage failover",
   options: [
     {
       type: 1,
       name: "help",
-      description: "Show available /torii commands and usage",
+      description: "List commands",
     },
     {
       type: 1,
       name: "status",
-      description: "Show failover mode, SBC/GCP status, and last heartbeat",
+      description: "Show SBC, GCP, and DNS status",
     },
     {
       type: 1,
       name: "sys",
-      description: "Show host metrics and service status",
+      description: "Show host metrics and services",
       options: [
         {
           type: 3,
           name: "host",
-          description: "Target host (defaults to currently active host)",
+          description: "Target host (default: active)",
           required: false,
           choices: [
             { name: "SBC", value: "sbc" },
@@ -40,17 +40,17 @@ export const TORII_COMMAND_DEF: DiscordCommandDefinition = {
     {
       type: 1,
       name: "log",
-      description: "Show recent failover, failback, and DDNS history",
+      description: "Show recent events",
     },
     {
       type: 1,
       name: "auto",
-      description: "Enable or disable automatic failover",
+      description: "Toggle automatic failover",
       options: [
         {
           type: 5,
           name: "enabled",
-          description: "Turn automatic failover on or off",
+          description: "Enable or disable",
           required: true,
         },
       ],
@@ -58,12 +58,12 @@ export const TORII_COMMAND_DEF: DiscordCommandDefinition = {
     {
       type: 1,
       name: "failover",
-      description: "Evaluate failover or failback immediately",
+      description: "Evaluate failover now",
       options: [
         {
           type: 5,
           name: "dry_run",
-          description: "Preview without modifying GCP or DNS; defaults to true",
+          description: "Preview only (default: true)",
           required: false,
         },
       ],
@@ -145,6 +145,7 @@ export async function handleDiscordComponent(
     const enabled = action === "auto_on";
     const stub = getFailoverStub(env);
     await stub.patchState({ autoFailover: enabled, autoResumeAtMs: null });
+    await stub.syncAlarm();
     await stub.appendEvent("auto", enabled ? "Enabled (Discord)" : "Disabled (Discord)").catch(() => {});
     return jsonResponse({
       type: 7,

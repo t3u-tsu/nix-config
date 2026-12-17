@@ -60,6 +60,29 @@ export async function getZoneId(env: WorkerEnv): Promise<string> {
   return zoneId;
 }
 
+function firstRecordContent(result: unknown): string | null {
+  if (!Array.isArray(result) || result.length === 0) return null;
+  const first = result[0];
+  return isRecord(first) && typeof first["content"] === "string" ? first["content"] : null;
+}
+
+export async function readDnsARecords(
+  env: WorkerEnv,
+  hostnames: string[],
+): Promise<Record<string, string | null>> {
+  const targets = [...new Set(hostnames.map((h) => h.trim()).filter(Boolean))];
+  if (targets.length === 0) return {};
+
+  const zoneId = await getZoneId(env);
+  const entries = await Promise.all(
+    targets.map(async (name): Promise<[string, string | null]> => {
+      const records = await cfApi(env, `/zones/${zoneId}/dns_records?type=A&name=${encodeURIComponent(name)}`);
+      return [name, firstRecordContent(records)];
+    }),
+  );
+  return Object.fromEntries(entries);
+}
+
 export async function updateDnsRecords(env: WorkerEnv, domains: string[], targetIp: string): Promise<string[]> {
   const targets = [...new Set(domains.map((d) => d.trim()).filter(Boolean))];
   if (targets.length === 0) return [];

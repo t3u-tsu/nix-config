@@ -126,6 +126,7 @@ if source-guard worker.ysh {
   func worker_fmt_uptime(sec) {
     if (type(sec) === 'Null') { return ('n/a') }
     var total = int(sec)
+    if (total < 0) { setvar total = 0 }
     var days = total // 86400
     var rem = total % 86400
     var hours = rem // 3600
@@ -135,62 +136,241 @@ if source-guard worker.ysh {
     return ($"${mins}m")
   }
 
+  func worker_fmt_duration(sec) {
+    if (type(sec) === 'Null') { return ('n/a') }
+    var total = int(sec)
+    if (total < 0) { setvar total = 0 }
+    var days = total // 86400
+    var rem = total % 86400
+    var hours = rem // 3600
+    var mins = (rem % 3600) // 60
+    var secs = rem % 60
+    if (days > 0) { return ($"${days}d ${hours}h ${mins}m") }
+    if (hours > 0) { return ($"${hours}h ${mins}m") }
+    if (mins > 0) { return ($"${mins}m ${secs}s") }
+    return ($"${secs}s")
+  }
+
+  func worker_get_non_null(d, keys) {
+    if (type(d) !== 'Dict') { return (null) }
+    var v = null
+    for k in (keys) {
+      setvar v = get(d, k, null)
+      if (type(v) !== 'Null') { return (v) }
+    }
+    return (null)
+  }
+
+  func worker_fmt_event_time(ev) {
+    var ts = get(ev, 'ts', null)
+    if (type(ts) === 'Int' or type(ts) === 'Float') {
+      var sec = int(ts)
+      if (sec > 1000000000000) { setvar sec = sec // 1000 }
+      var formatted = ''
+      try { setvar formatted = $(date -u -d $"@${sec}" '+%Y-%m-%d %H:%M:%SZ' 2>/dev/null).trim() }
+      if (_error.code === 0 and formatted !== '') { return (formatted) }
+      return ($"${sec}")
+    }
+    return ('(unknown)')
+  }
+
+  func worker_fmt_next_action(st) {
+    var next = get(st, 'nextAction', null)
+    if (type(next) !== 'Dict') { return ('') }
+    var kind = get(next, 'kind', null)
+    if (type(kind) !== 'Str' or kind === '' or kind === 'none') { return ('') }
+    if (kind === 'transition') {
+      var tr = get(next, 'transition', null)
+      if (type(tr) === 'Str' and tr !== '') { return (tr) }
+      return (kind)
+    }
+    var in_sec = get(next, 'inSec', null)
+    if (type(in_sec) === 'Int' or type(in_sec) === 'Float') {
+      return ($"${kind} in $[worker_fmt_duration(in_sec)]")
+    }
+    return (kind)
+  }
+
+  proc worker_print_metrics(; metrics; indent='  ') {
+    if (type(metrics) !== 'Dict') { return }
+
+    var temp = get(metrics, 'cpuTempC', null)
+    var temp_str = 'n/a'
+    if (type(temp) !== 'Null') { setvar temp_str = $"${temp}C" }
+
+    var load = get(metrics, 'load', null)
+    var load_str = 'n/a'
+    if (type(load) === 'List' and len(load) >= 3) {
+      setvar load_str = $"$[load[0]]/$[load[1]]/$[load[2]]"
+    } elif (type(load) === 'Str' and load !== '') {
+      setvar load_str = load
+    }
+
+    var mem_avail = get(metrics, 'memAvailMb', null)
+    var mem_total = get(metrics, 'memTotalMb', null)
+    var ram_str = 'n/a'
+    if (type(mem_avail) !== 'Null' and type(mem_total) !== 'Null') {
+      setvar ram_str = $"${mem_avail}/${mem_total} MiB avail"
+    }
+
+    var disk = get(metrics, 'diskUsedPct', null)
+    var disk_str = 'n/a'
+    if (type(disk) !== 'Null') { setvar disk_str = $"${disk}%" }
+
+    var uptime_str = worker_fmt_uptime(get(metrics, 'uptimeSec', null))
+    echo $"${indent}Metrics        : CPU Temp ${temp_str} | Load ${load_str} | RAM ${ram_str} | Disk ${disk_str} | Uptime ${uptime_str}"
+
+    var svcs = get(metrics, 'services', null)
+    if (type(svcs) === 'Dict' and len(svcs) > 0) {
+      var pairs = []
+      for k, v in (svcs) {
+        call pairs->append($"${k}=${v}")
+      }
+      echo $"${indent}Services       : $[join(pairs, ', ')]"
+    }
+  }
+
+  proc worker_print_dns_record(; domain, ip, synced, expected) {
+    var ip_str = worker_fmt_val(ip)
+    var tag = '[MISMATCH]'
+    if (synced === true) {
+      setvar tag = '[OK]'
+    } elif (type(expected) === 'Str' and expected !== '') {
+      setvar tag = $"[MISMATCH expected=${expected}]"
+    }
+    echo $"  ${domain} : ${ip_str} ${tag}"
+  }
+
   proc worker_print_status(; st) {
     echo $"Worker URL     : $[worker_url()]"
+    echo $"Active Host    : $[worker_fmt_val(get(st, 'activeHost', null))]"
     echo $"Mode           : $[worker_fmt_val(get(st, 'mode', null))]"
-    echo $"Auto Failover  : $[worker_fmt_val(get(st, 'autoFailover', null))]"
+
+    var transition = get(st, 'transition', null)
+    if (type(transition) === 'Str' and transition !== '') {
+      echo $"Transition     : ${transition}"
+    }
+
+    var auto_fo = worker_fmt_val(get(st, 'autoFailover', null))
     var auto_resume = get(st, 'autoResumeAtIso', null)
     if (type(auto_resume) === 'Str' and auto_resume !== '') {
-      echo $"Auto Resume    : ${auto_resume}"
+      echo $"Auto Failover  : ${auto_fo} (auto-resume ${auto_resume})"
+    } else {
+      echo $"Auto Failover  : ${auto_fo}"
     }
-    echo $"Last Ping      : $[worker_fmt_val(get(st, 'lastPingIso', null))]"
-    echo $"Ping Age (s)   : $[worker_fmt_val(get(st, 'ageSec', null))]"
-    echo $"SBC IP         : $[worker_fmt_val(get(st, 'sbcIp', null))]"
-    var sbc_synced = get(st, 'sbcSyncedIp', null)
-    if (type(sbc_synced) === 'Str' and sbc_synced !== '') {
-      echo $"SBC Synced IP  : ${sbc_synced}"
-    }
-    var prod_synced = get(st, 'prodSyncedIp', null)
-    if (type(prod_synced) === 'Str' and prod_synced !== '') {
-      echo $"Prod Synced IP : ${prod_synced}"
-    }
-    echo $"GCE Status     : $[worker_fmt_val(get(st, 'gceStatus', null))]"
-    echo $"GCE IP         : $[worker_fmt_val(get(st, 'gceIp', null))]"
 
-    var metrics = get(st, 'metrics', null)
-    if (type(metrics) === 'Dict') {
-      var temp = get(metrics, 'cpuTempC', null)
-      var temp_str = 'n/a'
-      if (type(temp) !== 'Null') { setvar temp_str = $"${temp}C" }
+    var next_action = worker_fmt_next_action(st)
+    if (next_action !== '') {
+      echo $"Next Action    : ${next_action}"
+    }
 
-      var load = get(metrics, 'load', null)
-      var load_str = 'n/a'
-      if (type(load) === 'List' and len(load) >= 3) {
-        setvar load_str = $"$[load[0]]/$[load[1]]/$[load[2]]"
+    echo '--- SBC ---'
+    var sbc = get(st, 'sbc', null)
+    if (type(sbc) === 'Dict') {
+      var sbc_status = get(sbc, 'status', null)
+      var sbc_status_str = 'unknown'
+      if (type(sbc_status) === 'Str' and sbc_status !== '') {
+        setvar sbc_status_str = sbc_status
       }
-
-      var mem_avail = get(metrics, 'memAvailMb', null)
-      var mem_total = get(metrics, 'memTotalMb', null)
-      var ram_str = 'n/a'
-      if (type(mem_avail) !== 'Null' and type(mem_total) !== 'Null') {
-        setvar ram_str = $"${mem_avail}/${mem_total} MiB avail"
+      var fo_in = get(sbc, 'failoverInSec', null)
+      var fb_in = get(sbc, 'failbackInSec', null)
+      if (sbc_status_str === 'disconnected' and (type(fo_in) === 'Int' or type(fo_in) === 'Float')) {
+        setvar sbc_status_str = $"disconnected (failover in $[worker_fmt_duration(fo_in)])"
+      } elif (sbc_status_str === 'recovering' and (type(fb_in) === 'Int' or type(fb_in) === 'Float')) {
+        setvar sbc_status_str = $"recovering (failback in $[worker_fmt_duration(fb_in)])"
       }
+      echo $"  Status         : ${sbc_status_str}"
+      echo $"  IP             : $[worker_fmt_val(get(sbc, 'ip', null))]"
 
-      var disk = get(metrics, 'diskUsedPct', null)
-      var disk_str = 'n/a'
-      if (type(disk) !== 'Null') { setvar disk_str = $"${disk}%" }
-
-      var uptime_str = worker_fmt_uptime(get(metrics, 'uptimeSec', null))
-      echo $"Metrics        : CPU Temp ${temp_str} | Load ${load_str} | RAM ${ram_str} | Disk ${disk_str} | Uptime ${uptime_str}"
-
-      var svcs = get(metrics, 'services', null)
-      if (type(svcs) === 'Dict' and len(svcs) > 0) {
-        var pairs = []
-        for k, v in (svcs) {
-          call pairs->append($"${k}=${v}")
+      if (sbc_status !== 'online' and sbc_status !== 'recovering') {
+        var last_seen = worker_get_non_null(sbc, ['lastSeenIso', 'lastPingIso'])
+        var last_seen_str = worker_fmt_val(last_seen)
+        var sbc_age = get(sbc, 'ageSec', null)
+        if (type(sbc_age) === 'Int' or type(sbc_age) === 'Float') {
+          setvar last_seen_str = $"${last_seen_str} ($[worker_fmt_duration(sbc_age)] ago)"
         }
-        echo $"Services       : $[join(pairs, ', ')]"
+        echo $"  Last Seen      : ${last_seen_str}"
       }
+
+      if (get(sbc, 'metricsTimedOut', false) === true) {
+        echo '  Metrics        : (metrics timed out)'
+      } elif (get(sbc, 'connected', false) === true) {
+        worker_print_metrics (get(sbc, 'metrics', null), indent='  ')
+      }
+    }
+
+    echo '--- GCP ---'
+    var gcp = get(st, 'gcp', null)
+    if (type(gcp) === 'Dict') {
+      var gce_status = get(gcp, 'gceStatus', null)
+      var gce_ip = get(gcp, 'gceIp', null)
+      var gcp_connected = (get(gcp, 'connected', false) === true)
+      echo $"  GCE Status     : $[worker_fmt_val(gce_status)]"
+      if (type(gce_ip) === 'Str' and gce_ip !== '') {
+        echo $"  GCE IP         : ${gce_ip}"
+      } elif (gce_status === 'RUNNING') {
+        echo '  GCE IP         : (none)'
+      }
+      var gcp_err = get(gcp, 'error', null)
+      if (type(gcp_err) === 'Str' and gcp_err !== '') {
+        echo $"  Error          : ${gcp_err}"
+      }
+      if (gcp_connected or gce_status === 'RUNNING') {
+        if (get(gcp, 'metricsTimedOut', false) === true) {
+          echo '  Metrics        : (metrics timed out)'
+        } else {
+          worker_print_metrics (get(gcp, 'metrics', null), indent='  ')
+        }
+      }
+    }
+
+    echo '--- DNS ---'
+    worker_print_dns_section (st)
+
+    worker_print_events_section (st)
+  }
+
+  proc worker_print_dns_section(; st) {
+    var dns = get(st, 'dns', null)
+    if (type(dns) !== 'Dict') { return }
+    var dns_err = get(dns, 'error', null)
+    if (type(dns_err) === 'Str' and dns_err !== '') {
+      echo $"  Error          : ${dns_err}"
+    }
+    var records = get(dns, 'records', null)
+    if (type(records) !== 'List') { return }
+    var domain = ''
+    var rec_ip = null
+    var expected = null
+    var synced = null
+    for rec in (records) {
+      if (type(rec) !== 'Dict') { continue }
+      setvar domain = worker_fmt_val(get(rec, 'name', null))
+      setvar rec_ip = get(rec, 'ip', null)
+      setvar expected = get(rec, 'expectedIp', null)
+      setvar synced = get(rec, 'synced', null)
+      if (type(synced) !== 'Bool') {
+        setvar synced = (type(rec_ip) === 'Str' and type(expected) === 'Str' and rec_ip === expected)
+      }
+      worker_print_dns_record (domain, rec_ip, synced, expected)
+    }
+  }
+
+  proc worker_print_events_section(; st) {
+    var events = get(st, 'events', null)
+    if (type(events) !== 'List' or len(events) === 0) { return }
+    echo '--- Recent Events ---'
+    var limit = len(events)
+    if (limit > 5) { setvar limit = 5 }
+    var ev_time = ''
+    var ev_type = ''
+    var ev_detail = ''
+    for ev in (events[0:limit]) {
+      if (type(ev) !== 'Dict') { continue }
+      setvar ev_time = worker_fmt_event_time(ev)
+      setvar ev_type = worker_fmt_val(get(ev, 'type', null))
+      setvar ev_detail = worker_fmt_val(get(ev, 'detail', null))
+      echo $"  ${ev_time} ${ev_type}: ${ev_detail}"
     }
   }
 
