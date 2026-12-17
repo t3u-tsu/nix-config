@@ -95,18 +95,18 @@
   };
   viabackwards = {
     pname = "viabackwards";
-    version = "5.13.0";
+    version = "5.13.2";
     src = fetchurl {
-      url = "https://github.com/ViaVersion/ViaBackwards/releases/download/5.13.0/ViaBackwards-5.13.0.jar";
-      sha256 = "sha256-Kb8qGepMsyApaUBTZG+09gzd9xmHOUwf1uSERIVLwL8=";
+      url = "https://github.com/ViaVersion/ViaBackwards/releases/download/5.13.2/ViaBackwards-5.13.2.jar";
+      sha256 = "sha256-X6IFwfydLIdVO66e9vl6FRn0wXxxtUOK5YpGrA5gDcA=";
     };
   };
   viaversion = {
     pname = "viaversion";
-    version = "5.13.0";
+    version = "5.13.2";
     src = fetchurl {
-      url = "https://github.com/ViaVersion/ViaVersion/releases/download/5.13.0/ViaVersion-5.13.0.jar";
-      sha256 = "sha256-7nAcUYMd9qPkSPy9JVJMRKkf2g9c5DsFzE/jhMRPDG8=";
+      url = "https://github.com/ViaVersion/ViaVersion/releases/download/5.13.2/ViaVersion-5.13.2.jar";
+      sha256 = "sha256-iScvk2vCJIoDKaNZYvHY71bOD7TxurID7LYUVQL03AA=";
     };
   };
 }

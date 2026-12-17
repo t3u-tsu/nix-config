@@ -156,11 +156,11 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-Kb8qGepMsyApaUBTZG+09gzd9xmHOUwf1uSERIVLwL8=",
+            "sha256": "sha256-X6IFwfydLIdVO66e9vl6FRn0wXxxtUOK5YpGrA5gDcA=",
             "type": "url",
-            "url": "https://github.com/ViaVersion/ViaBackwards/releases/download/5.13.0/ViaBackwards-5.13.0.jar"
+            "url": "https://github.com/ViaVersion/ViaBackwards/releases/download/5.13.2/ViaBackwards-5.13.2.jar"
         },
-        "version": "5.13.0"
+        "version": "5.13.2"
     },
     "viaversion": {
         "cargoLock": null,
@@ -171,10 +171,10 @@
         "pinned": false,
         "src": {
             "name": null,
-            "sha256": "sha256-7nAcUYMd9qPkSPy9JVJMRKkf2g9c5DsFzE/jhMRPDG8=",
+            "sha256": "sha256-iScvk2vCJIoDKaNZYvHY71bOD7TxurID7LYUVQL03AA=",
             "type": "url",
-            "url": "https://github.com/ViaVersion/ViaVersion/releases/download/5.13.0/ViaVersion-5.13.0.jar"
+            "url": "https://github.com/ViaVersion/ViaVersion/releases/download/5.13.2/ViaVersion-5.13.2.jar"
         },
-        "version": "5.13.0"
+        "version": "5.13.2"
     }
 }
