@@ -68,7 +68,7 @@ function formatSbcStatusLabel(sbc: LiveSbcStatus, failbackStableSec: number): st
     case "offline":
       return sbc.ageSec !== null ? `Offline (${formatDuration(sbc.ageSec)} ago)` : "Offline";
     case "recovering":
-      return `Recovering — ${formatDuration(sbc.recoverStableSec)} / ${formatDuration(failbackStableSec)}`;
+      return `Recovering (${formatDuration(sbc.recoverStableSec)} / ${formatDuration(failbackStableSec)})`;
     case "unknown":
       return "Unknown";
   }
@@ -84,7 +84,7 @@ function formatDnsSummary(dns: LiveDnsStatus): string {
 }
 
 export async function buildStatusEmbed(env: WorkerEnv): Promise<DiscordEmbed> {
-  const { report } = await collectLiveStatus(env);
+  const { report, state } = await collectLiveStatus(env);
   const { sbc, gcp, dns, thresholds } = report;
 
   const activeHost =
@@ -94,6 +94,10 @@ export async function buildStatusEmbed(env: WorkerEnv): Promise<DiscordEmbed> {
         ? "GCP -> SBC"
         : report.activeHost.toUpperCase();
   const autoText = report.autoFailover ? "Enabled" : "Disabled";
+  const uptimeText =
+    state.modeChangedAtMs !== null
+      ? formatDuration(Math.max(0, Math.floor((Date.now() - state.modeChangedAtMs) / 1000)))
+      : "n/a";
   const sbcLabel = formatSbcStatusLabel(sbc, thresholds.failbackStableSec);
   const gcpStatus =
     gcp.error !== null ? "Unavailable" : (GCE_STATUS_LABELS[gcp.gceStatus] ?? gcp.gceStatus);
@@ -110,6 +114,7 @@ export async function buildStatusEmbed(env: WorkerEnv): Promise<DiscordEmbed> {
     fields: [
       { name: "Active", value: activeHost, inline: true },
       { name: "Auto-Failover", value: autoText, inline: true },
+      { name: "Uptime", value: uptimeText, inline: true },
       { name: "SBC", value: sbc.ip ? `${sbcLabel}\n\`${sbc.ip}\`` : sbcLabel, inline: true },
       { name: "GCP", value: gcp.gceIp ? `${gcpStatus}\n\`${gcp.gceIp}\`` : gcpStatus, inline: true },
       { name: "DNS", value: formatDnsSummary(dns), inline: false },
@@ -279,12 +284,12 @@ export function buildHelpEmbed(): DiscordEmbed {
   return {
     title: "Commands",
     description: [
-      "`/torii status` — Active host, SBC/GCP status, and DNS sync",
-      "`/torii sys [host]` — Host metrics and service status",
-      "`/torii log` — Recent failover and DDNS events",
-      "`/torii auto <enabled>` — Enable or disable automatic failover",
-      "`/torii failover [dry_run]` — Run failover evaluation",
-      "`/torii help` — Show this list",
+      "`/torii status`: Show SBC, GCP, and DNS status",
+      "`/torii sys [host]`: Show host metrics and services",
+      "`/torii log`: Show recent events",
+      "`/torii auto <enabled>`: Toggle automatic failover",
+      "`/torii failover [dry_run]`: Evaluate failover now",
+      "`/torii help`: List commands",
     ].join("\n"),
     color: COLOR_BLUE,
   };

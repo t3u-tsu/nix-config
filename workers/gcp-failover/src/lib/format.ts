@@ -36,12 +36,12 @@ export function formatRam(metrics: HostMetrics): string {
   const usedMb = Math.max(0, Math.round(metrics.memTotalMb - metrics.memAvailMb));
   const totalMb = Math.round(metrics.memTotalMb);
   const pct = totalMb > 0 ? Math.round((usedMb / totalMb) * 100) : 0;
-  return `${usedMb} / ${totalMb} MB — ${pct}%`;
+  return `${usedMb} / ${totalMb} MB (${pct}%)`;
 }
 
 export function formatServices(services: Record<string, string | boolean> | null | undefined): string {
   if (!services) return "n/a";
   return Object.entries(services)
-    .map(([name, status]) => (status === "active" ? `🟢 \`${name}\`` : `🔴 \`${name}\` — ${status}`))
+    .map(([name, status]) => (status === "active" ? `🟢 \`${name}\`` : `🔴 \`${name}\` (${status})`))
     .join("\n");
 }

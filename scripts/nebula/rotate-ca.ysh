@@ -2,7 +2,7 @@
 #
 # Rotate the whole Nebula CA. Node IPs live inside the signed certs and are
 # bounded by the CA's -networks, so a subnet change or CA expiry means issuing a
-# new CA and re-signing every node — for a single new host, sign one cert
+# new CA and re-signing every node; for a single new host, sign one cert
 # against the existing CA instead. Re-running issues a NEW CA; only the
 # passphrase in $CA_DIR/passphrase (chmod 600) is reused.
 #

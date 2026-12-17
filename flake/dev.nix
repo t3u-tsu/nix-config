@@ -191,6 +191,14 @@ in
           files = "\\.md$";
           entry = "${pkgs.perl}/bin/perl scripts/docs/check.pl";
         };
+        no-em-dash = {
+          enable = true;
+          name = "no-em-dash";
+          description = "Reject U+2014 em dashes in source code";
+          files = "\\.(nix|ts|tsx|js|mjs|go|ysh|sh|pl|tf)$";
+          excludes = [ "^scripts/docs/check\\.pl$" ];
+          entry = "${pkgs.perl}/bin/perl -CSD -ne 'if (/\\x{2014}/) { print STDERR \"$ARGV:$.: em dash found: $_\"; $ec = 1 } END { exit($ec // 0) }'";
+        };
       };
 
       devShells.default = pkgs.mkShell {

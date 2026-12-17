@@ -76,29 +76,69 @@ export async function verifyDiscordSignature(
   }
 }
 
+async function fetchBotApplicationId(botToken: string): Promise<string | null> {
+  const res = await fetch(`${DISCORD_API_BASE}/applications/@me`, {
+    headers: { Authorization: `Bot ${botToken}` },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  if (!res.ok) return null;
+  const raw: unknown = await res.json();
+  if (!isRecord(raw)) return null;
+  const id = raw["id"];
+  return typeof id === "string" && DISCORD_SNOWFLAKE_RE.test(id) ? id : null;
+}
+
+async function fetchChannelGuildId(botToken: string, channelId: string): Promise<string | null> {
+  const res = await fetch(`${DISCORD_API_BASE}/channels/${channelId}`, {
+    headers: { Authorization: `Bot ${botToken}` },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  if (!res.ok) return null;
+  const raw: unknown = await res.json();
+  if (!isRecord(raw)) return null;
+  const guildId = raw["guild_id"];
+  return typeof guildId === "string" && DISCORD_SNOWFLAKE_RE.test(guildId) ? guildId : null;
+}
+
 export async function handleDiscordSync(request: Request, env: WorkerEnv): Promise<Response> {
   if (!env.DISCORD_BOT_TOKEN) {
     return jsonResponse({ error: "discord_bot_token_not_configured" }, 500);
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return jsonResponse({ error: "invalid_json" }, 400);
-  }
-  if (!isRecord(body)) {
-    return jsonResponse({ error: "invalid_body" }, 400);
+  let body: Record<string, unknown> = {};
+  const rawText = (await request.text()).trim();
+  if (rawText !== "") {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      return jsonResponse({ error: "invalid_json" }, 400);
+    }
+    if (!isRecord(parsed)) {
+      return jsonResponse({ error: "invalid_body" }, 400);
+    }
+    body = parsed;
   }
 
   const rawApplicationId = body["applicationId"];
-  if (typeof rawApplicationId !== "string" || !DISCORD_SNOWFLAKE_RE.test(rawApplicationId)) {
-    return jsonResponse({ error: "invalid_application_id" }, 400);
+  let applicationId: string | null = null;
+  if (rawApplicationId !== undefined && rawApplicationId !== null && rawApplicationId !== "") {
+    if (typeof rawApplicationId !== "string" || !DISCORD_SNOWFLAKE_RE.test(rawApplicationId)) {
+      return jsonResponse({ error: "invalid_application_id" }, 400);
+    }
+    applicationId = rawApplicationId;
+  } else {
+    applicationId = await fetchBotApplicationId(env.DISCORD_BOT_TOKEN);
+    if (applicationId === null) {
+      return jsonResponse({ error: "failed_to_resolve_application_id" }, 502);
+    }
   }
-  const applicationId = rawApplicationId;
+
   const rawGuildId = body["guildId"];
   let scopedGuildId: string | null = null;
-  if (rawGuildId !== undefined && rawGuildId !== null && rawGuildId !== "") {
+  if (rawGuildId === "auto" && env.DISCORD_NOTIFY_CHANNEL_ID) {
+    scopedGuildId = await fetchChannelGuildId(env.DISCORD_BOT_TOKEN, env.DISCORD_NOTIFY_CHANNEL_ID);
+  } else if (rawGuildId !== undefined && rawGuildId !== null && rawGuildId !== "") {
     if (typeof rawGuildId !== "string" || !DISCORD_SNOWFLAKE_RE.test(rawGuildId)) {
       return jsonResponse({ error: "invalid_guild_id" }, 400);
     }
