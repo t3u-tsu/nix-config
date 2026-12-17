@@ -42,7 +42,10 @@ let
 
   niriTabletOutput = pkgs.writeYshApplication {
     name = "niri-tablet-output";
-    runtimeInputs = [ niriOutputFlash ];
+    runtimeInputs = [
+      pkgs.coreutils
+      niriOutputFlash
+    ];
     text =
       builtins.replaceStrings
         [

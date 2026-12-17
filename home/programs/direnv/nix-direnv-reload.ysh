@@ -1,13 +1,15 @@
-proc emit_notice (out, colored, title, ...details) {
-  if (colored) {
-    printf '\033[1;36m[direnv]\033[0m \033[1m%s\033[0m\n' $title > $out
-    for line in (details) {
-      printf '  \033[2m%s\033[0m\n' $line > $out
-    }
-  } else {
-    printf '[direnv] %s\n' $title > $out
-    for line in (details) {
-      printf '  %s\n' $line > $out
+proc emit_notice (out, title, ...details; colored) {
+  redir > $out {
+    if (colored) {
+      printf '\033[1;36m[direnv]\033[0m \033[1m%s\033[0m\n' $title
+      for line in (details) {
+        printf '  \033[2m%s\033[0m\n' $line
+      }
+    } else {
+      printf '[direnv] %s\n' $title
+      for line in (details) {
+        printf '  %s\n' $line
+      }
     }
   }
 }
@@ -15,10 +17,10 @@ proc emit_notice (out, colored, title, ...details) {
 proc print_notice (title, ...details) {
   var no_color = get(ENV, 'NO_COLOR', "") !== ""
   try {
-    emit_notice /dev/tty (not no_color) $title @details
+    emit_notice /dev/tty $title @details (not no_color)
   }
   if failed {
-    emit_notice /dev/stderr false $title @details
+    emit_notice /dev/stderr $title @details (false)
   }
 }
 
@@ -27,9 +29,7 @@ if (len(ARGV) >= 4 and ARGV[0] === '--run') {
   var unit = ARGV[2]
   var workdir = ARGV[3]
 
-  shopt --unset verbose_errexit {
-    try { $reload_bin }
-  }
+  try { $reload_bin }
   if failed {
     var code = _error.code
     if (code !== 143) {
@@ -58,7 +58,7 @@ if test -e $profile_rc && test -x $reload_bin {
   var state_file = "$runtime_dir/$unit.watches" if (runtime_dir !== '') else ''
 
   try { systemctl --user is-active --quiet $unit }
-  if (_error.code === 0) {
+  if ! failed {
     var prev_watches = ''
     if (state_file !== '') {
       if test -e $state_file {
@@ -86,7 +86,7 @@ if test -e $profile_rc && test -x $reload_bin {
   if failed {
     var code = _error.code
     try { systemctl --user is-active --quiet $unit }
-    if (_error.code === 0) {
+    if ! failed {
       exit 0
     }
     exit $code

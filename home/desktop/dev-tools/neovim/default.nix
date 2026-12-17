@@ -14,7 +14,7 @@ let
     name = "julia-lsp-build-sysimage";
     runtimeInputs = [ juliaPkg ];
     text = ''
-      var depot = "$HOME/.julia"
+      var depot = "$[ENV.HOME]/.julia"
       var depot_env = get(ENV, 'JULIA_DEPOT_PATH', "")
       if (depot_env !== "") {
         var first = depot_env.split(':')[0]

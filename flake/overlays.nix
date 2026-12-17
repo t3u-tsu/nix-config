@@ -84,7 +84,7 @@
         writeYsh =
           name: argsOrScript:
           if lib.isAttrs argsOrScript && !lib.isDerivation argsOrScript then
-            prev.writers.makeScriptWriter (argsOrScript // { inherit interpreter check; }) name
+            prev.writers.makeScriptWriter ({ inherit interpreter check; } // argsOrScript) name
           else
             prev.writers.makeScriptWriter { inherit interpreter check; } name argsOrScript;
         writeYshBin = name: writeYsh "/bin/${name}";

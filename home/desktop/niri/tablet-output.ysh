@@ -34,9 +34,7 @@ proc flashOutput(output_name) {
   }
   var color = flashColor()
   fork {
-    shopt --unset verbose_errexit {
-      try { niri-output-flash $output_name $color </dev/null >/dev/null 2>&1 }
-    }
+    try { niri-output-flash $output_name $color </dev/null >/dev/null 2>&1 }
   }
 }
 
@@ -58,13 +56,20 @@ proc writeTabletConfig(output_name) {
   mkdir -p $dir
 
   var tmp = $(mktemp "$dir/.tablet.kdl.XXXXXX")
-  write -- \
-    'input {' \
-    '    tablet {' \
-    "        map-to-output \"$output_name\"" \
-    '    }' \
-    '}' > $tmp
-  mv -f $tmp $target
+  try {
+    write -- \
+      'input {' \
+      '    tablet {' \
+      "        map-to-output \"$output_name\"" \
+      '    }' \
+      '}' > $tmp
+    mv -f $tmp $target
+  }
+  if failed {
+    var code = _error.code
+    rm -f $tmp
+    return $code
+  }
 }
 
 proc mapOutput(; argv) {
@@ -98,7 +103,7 @@ proc currentOutput(; out) {
   if test -f $path {
     var content = ''
     read --all (&content) < $path
-    for raw_line in (split(content, u'\n')) {
+    for raw_line in (content.lines()) {
       var line = raw_line.trim()
       if (line.startsWith('map-to-output "') and line.endsWith('"')) {
         var name = line[len('map-to-output "'):len(line) - 1]
@@ -125,10 +130,7 @@ proc toggleOutput {
   var outputs = null
   niri msg -j outputs | json read (&outputs)
 
-  var raw_names = []
-  for name, _ in (outputs) {
-    call raw_names->append(name)
-  }
+  var raw_names = keys(outputs)
   if (len(raw_names) === 0) {
     echo 'niri-tablet-output: no outputs found' >&2
     exit 1

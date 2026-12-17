@@ -24,14 +24,15 @@ in
           pkgs.patchelf
         ];
         text = ''
-          shopt --unset verbose_errexit
           var src = ""
           var dir = $(pwd)
           while (dir !== "/" and dir !== "") {
             var candidate = ""
-            if test -d $"''${dir}/node_modules/.pnpm" {
-              try {
-                setvar candidate = $(find $"''${dir}/node_modules/.pnpm" -maxdepth 6 -path "*/@cloudflare+workerd-linux-*/node_modules/@cloudflare/workerd-linux-*/bin/workerd" -type f 2>/dev/null | head -n 1)
+            if test -d "$dir/node_modules/.pnpm" {
+              shopt --unset verbose_errexit {
+                try {
+                  setvar candidate = $(find "$dir/node_modules/.pnpm" -maxdepth 6 -path "*/@cloudflare+workerd-linux-*/node_modules/@cloudflare/workerd-linux-*/bin/workerd" -type f -print -quit 2>/dev/null)
+                }
               }
             }
             if (candidate !== "") {
@@ -43,8 +44,10 @@ in
             setvar dir = parent
           }
           if (src === "") {
-            try {
-              setvar src = $(find "${pkgsYsh.unstable.cf}/lib/cf/node_modules/.pnpm" -maxdepth 6 -path "*/@cloudflare+workerd-linux-*/node_modules/@cloudflare/workerd-linux-*/bin/workerd" -type f 2>/dev/null | head -n 1)
+            shopt --unset verbose_errexit {
+              try {
+                setvar src = $(find "${pkgsYsh.unstable.cf}/lib/cf/node_modules/.pnpm" -maxdepth 6 -path "*/@cloudflare+workerd-linux-*/node_modules/@cloudflare/workerd-linux-*/bin/workerd" -type f -print -quit 2>/dev/null)
+              }
             }
             if (src === "") {
               echo "nix-workerd: workerd binary not found" >&2
@@ -52,7 +55,7 @@ in
             }
             exec $src @ARGV
           }
-          var hash = $(sha256sum $src | cut -d ' ' -f 1)
+          var hash = $(sha256sum $src).split(' ')[0]
           var cache_root = get(ENV, 'XDG_CACHE_HOME', "")
           if (cache_root === "") {
             var home = get(ENV, 'HOME', "")
@@ -60,13 +63,14 @@ in
               echo "nix-workerd: XDG_CACHE_HOME or HOME must be set" >&2
               exit 1
             }
-            setvar cache_root = $"''${home}/.cache"
+            setvar cache_root = "$home/.cache"
           }
-          var cache_dir = $"''${cache_root}/nix-workerd"
-          var cached = $"''${cache_dir}/workerd-''${hash}"
+          var cache_dir = "$cache_root/nix-workerd"
+          var cached = "$cache_dir/workerd-$hash"
           if ! test -x $cached {
             mkdir -p $cache_dir
-            var tmp = $(mktemp $"''${cached}.tmp.XXXXXX")
+            var tmp = $(mktemp "$cached.tmp.XXXXXX")
+            trap --add EXIT { rm -f $tmp }
             cp -f $src $tmp
             chmod u+w,u+x $tmp
             patchelf --set-interpreter "${pkgs.stdenv.cc.bintools.dynamicLinker}" $tmp
@@ -102,7 +106,17 @@ in
           name = "ysh-check";
           description = "Check syntax of YSH scripts";
           files = "\\.ysh$";
-          entry = "${pkgsYsh.oils-for-unix}/bin/ysh -n";
+          entry = "${
+            pkgsYsh.writeYshApplication {
+              name = "ysh-check";
+              runtimeInputs = [ pkgsYsh.oils-for-unix ];
+              text = ''
+                for f in (ARGV) {
+                  ysh -n $f >/dev/null
+                }
+              '';
+            }
+          }/bin/ysh-check";
         };
         ja-punctuation = {
           enable = true;
