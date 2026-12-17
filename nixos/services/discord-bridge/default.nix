@@ -18,9 +18,9 @@ let
     "var _val = ''\nvar _secret_file = ''\n"
     + lib.concatStringsSep "\n" (
       lib.mapAttrsToList (name: file: ''
-        setvar _secret_file = ${builtins.toJSON file}
+        setvar _secret_file = ${pkgs.toYshString file}
         read --all (&_val) < $_secret_file
-        setglobal ENV[${builtins.toJSON name}] = _val.trimEnd(/ u'\n'+ /)'') cfg.environmentSecretFiles
+        setglobal ENV[${pkgs.toYshString name}] = _val.trimEnd(/ u'\n'+ /)'') cfg.environmentSecretFiles
     )
   );
 
@@ -28,8 +28,8 @@ let
     name = "minecraft-discord-bridge-start";
     text = ''
       ${secretEnv}
-      const BRIDGE_BIN = ${builtins.toJSON "${bridgePkg}/bin/minecraft-discord-bridge"}
-      const CONFIG_FILE = ${builtins.toJSON configFile}
+      const BRIDGE_BIN = ${pkgs.toYshString "${bridgePkg}/bin/minecraft-discord-bridge"}
+      const CONFIG_FILE = ${pkgs.toYshString configFile}
       exec $BRIDGE_BIN -c $CONFIG_FILE
     '';
   };

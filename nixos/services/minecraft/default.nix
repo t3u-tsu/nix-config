@@ -22,8 +22,8 @@ let
         }
       }
 
-      const FORWARDING_SECRET = ${builtins.toJSON cfg.forwardingSecretPath}
-      const RCON_SECRET = ${builtins.toJSON cfg.rconSecretPath}
+      const FORWARDING_SECRET = ${pkgs.toYshString cfg.forwardingSecretPath}
+      const RCON_SECRET = ${pkgs.toYshString cfg.rconSecretPath}
 
       generate $FORWARDING_SECRET
       generate $RCON_SECRET

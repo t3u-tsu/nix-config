@@ -49,12 +49,12 @@ let
     text =
       builtins.replaceStrings
         [
-          "@default-output@"
-          "@flash-color@"
+          "'@default-output@'"
+          "'@flash-color@'"
         ]
         [
-          (lib.optionalString (cfg.defaultTabletOutput != null) cfg.defaultTabletOutput)
-          palette.primary
+          (pkgs.toYshString (lib.optionalString (cfg.defaultTabletOutput != null) cfg.defaultTabletOutput))
+          (pkgs.toYshString palette.primary)
         ]
         (builtins.readFile ./tablet-output.ysh);
   };

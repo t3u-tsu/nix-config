@@ -88,13 +88,33 @@
           else
             prev.writers.makeScriptWriter { inherit interpreter check; } name argsOrScript;
         writeYshBin = name: writeYsh "/bin/${name}";
+        toYshString =
+          s:
+          "u'${
+            lib.replaceStrings
+              [
+                "\\"
+                "'"
+                "\n"
+                "\r"
+                "\t"
+              ]
+              [
+                "\\\\"
+                "\\'"
+                "\\n"
+                "\\r"
+                "\\t"
+              ]
+              (toString s)
+          }'";
       in
       {
         writers = prev.writers // {
           inherit writeYsh writeYshBin;
         };
 
-        inherit writeYsh writeYshBin;
+        inherit writeYsh writeYshBin toYshString;
 
         writeYshApplication =
           {
