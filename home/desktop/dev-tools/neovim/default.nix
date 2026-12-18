@@ -56,7 +56,8 @@ in
       packages = lib.mkIf cfg.julia.enable [ juliaLspBuildSysimage ];
       activation.installJuliaLanguageServer = lib.mkIf cfg.julia.enable (
         lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          depot="''${JULIA_DEPOT_PATH%%:*}"
+          depot="''${JULIA_DEPOT_PATH:-}"
+          depot="''${depot%%:*}"
           depot="''${depot:-$HOME/.julia}"
           env_dir="$depot/environments/nvim-lspconfig"
           if ! grep -q "LanguageServer" "$env_dir/Project.toml" 2>/dev/null; then
