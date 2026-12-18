@@ -1,0 +1,25 @@
+#!/usr/bin/env ysh
+#
+# Shared GCP configuration resolver (env -> OpenTofu output -> fallback).
+#
+# Sourced, never executed:
+#   source $_this_dir/lib/config.ysh
+
+source $_this_dir/../../lib/common.ysh
+
+if source-guard gcp-config.ysh {
+  const _GCP_TERRAFORM_DIR = _this_dir ++ '/../../../terraform'
+
+  func resolve_gcp_config(env_key, tofu_output_name, fallback; terraform_dir=_GCP_TERRAFORM_DIR) {
+    var val = get(ENV, env_key, '').trim()
+    if (val !== '') { return (val) }
+    if (command_exists('tofu')) {
+      shopt --unset verbose_errexit {
+        try { setvar val = $(tofu -chdir=$terraform_dir output -raw $tofu_output_name 2>/dev/null).trim() }
+      }
+      if failed { setvar val = '' }
+    }
+    if (val === '' or val === 'null') { return (fallback) }
+    return (val)
+  }
+}

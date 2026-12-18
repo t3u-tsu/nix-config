@@ -5,7 +5,9 @@
 # Sourced, never executed:
 #   source $_this_dir/lib/worker.ysh
 
-if source-guard worker.ysh {
+source $_this_dir/../../lib/common.ysh
+
+if source-guard gcp-worker.ysh {
   var _worker_tmp_key = ''
   var _worker_trap_registered = false
 
@@ -16,8 +18,8 @@ if source-guard worker.ysh {
   }
 
   func worker_parse_env_var(plaintext, key) {
-    var prefix = $"${key}="
-    for line in (plaintext.split(u'\n')) {
+    var prefix = "${key}="
+    for line in (plaintext.lines()) {
       var trimmed = line.trim()
       if (trimmed.startsWith(prefix)) {
         var val = trimmed[len(prefix):].trim()
@@ -25,7 +27,7 @@ if source-guard worker.ysh {
           (val.startsWith('"') and val.endsWith('"')) or
           (val.startsWith("'") and val.endsWith("'"))
         )) {
-          setvar val = val[1:len(val) - 1]
+          setvar val = val[1:-1]
         }
         return (val)
       }
@@ -37,8 +39,8 @@ if source-guard worker.ysh {
     var admin_env = get(ENV, 'ADMIN_TOKEN', '').trim()
     if (admin_env !== '') { return (admin_env) }
 
-    var secret_path = $"${repo_root}/secrets/master/services/heartbeat/admin_token.env.age"
-    var agent_path = $"${repo_root}/scripts/secrets/lib/agent.pl"
+    var secret_path = "${repo_root}/secrets/master/services/heartbeat/admin_token.env.age"
+    var agent_path = "${repo_root}/scripts/secrets/lib/agent.pl"
     if (not file_exists(secret_path) or not command_exists('bw') or not command_exists('age')) {
       return ('')
     }
@@ -46,16 +48,22 @@ if source-guard worker.ysh {
     var bw_session = get(ENV, 'BW_SESSION', '').trim()
     var has_agent = (file_exists(agent_path) and command_exists('perl'))
     if (bw_session === '' and has_agent) {
-      try { setvar bw_session = $(perl $agent_path get 2>/dev/null).trim() }
+      shopt --unset verbose_errexit {
+        try { setvar bw_session = $(perl $agent_path get 2>/dev/null).trim() }
+      }
+      if failed { setvar bw_session = '' }
     }
-    var unlock_path = $"${repo_root}/scripts/secrets/unlock.ysh"
+    var unlock_path = "${repo_root}/scripts/secrets/unlock.ysh"
     if (bw_session === '' and allow_unlock and has_agent and file_exists(unlock_path)) {
       try { test -t 0 }
-      if (_error.code === 0) {
+      if ! failed {
         # Discard stdout so unlock.ysh never emits a raw BW_SESSION when stdout is piped.
         try { ysh $unlock_path >/dev/null }
-        if (_error.code === 0) {
-          try { setvar bw_session = $(perl $agent_path get 2>/dev/null).trim() }
+        if ! failed {
+          shopt --unset verbose_errexit {
+            try { setvar bw_session = $(perl $agent_path get 2>/dev/null).trim() }
+          }
+          if failed { setvar bw_session = '' }
         }
       }
     }
@@ -69,7 +77,9 @@ if source-guard worker.ysh {
     for item in (candidates) {
       var notes = ''
       # Redirect stdin from /dev/null so `bw` can never block on an interactive password prompt.
-      try { setvar notes = $(BW_SESSION=$bw_session bw get notes $item </dev/null 2>/dev/null) }
+      shopt --unset verbose_errexit {
+        try { setvar notes = $(BW_SESSION=$bw_session bw get notes $item </dev/null 2>/dev/null) }
+      }
       if (_error.code === 0 and notes.trim() !== '') {
         setvar master_key = notes.trim()
         break
@@ -78,8 +88,11 @@ if source-guard worker.ysh {
     if (master_key === '') { return ('') }
 
     var tmp_key = ''
-    try { setvar tmp_key = $(mktemp /dev/shm/gcp-worker-key.XXXXXX) }
-    if (_error.code !== 0 or tmp_key === '') { return ('') }
+    shopt --unset verbose_errexit {
+      try { setvar tmp_key = $(mktemp /dev/shm/gcp-worker-key.XXXXXX) }
+    }
+    if failed { return ('') }
+    if (tmp_key === '') { return ('') }
 
     setglobal _worker_tmp_key = tmp_key
     if (not _worker_trap_registered) {
@@ -92,10 +105,12 @@ if source-guard worker.ysh {
     }
 
     var plaintext = ''
-    try {
-      chmod 600 $tmp_key
-      write -- $master_key > $tmp_key
-      setvar plaintext = $(age -d -i $tmp_key $secret_path 2>/dev/null)
+    shopt --unset verbose_errexit {
+      try {
+        chmod 600 $tmp_key
+        write -- $master_key > $tmp_key
+        setvar plaintext = $(age -d -i $tmp_key $secret_path 2>/dev/null)
+      }
     }
     var decrypt_ok = (_error.code === 0)
     try { rm -f -- $tmp_key }
@@ -107,38 +122,42 @@ if source-guard worker.ysh {
   func worker_get_status(token) {
     if (token === '' or not command_exists('curl')) { return (null) }
     var url = worker_url()
-    var raw = ''
-    try {
-      setvar raw = $(write -- $"Authorization: Bearer ${token}" | curl --max-time 10 -fsS -H '@-' $"${url}/status" 2>/dev/null)
-    }
-    if (_error.code !== 0 or raw.trim() === '') { return (null) }
     var data = null
-    try { setvar data = fromJson(raw) }
-    if (_error.code !== 0 or type(data) !== 'Dict') { return (null) }
+    shopt --unset verbose_errexit {
+      try {
+        ... write -- "Authorization: Bearer ${token}"
+          | curl --max-time 10 -fsS -H '@-' "${url}/status" 2>/dev/null
+          | json read (&data) 2>/dev/null;
+      }
+    }
+    if failed { return (null) }
+    if (type(data) !== 'Dict') { return (null) }
     return (data)
   }
 
   func worker_fmt_val(v) {
-    if (type(v) === 'Null' or (type(v) === 'Str' and v === '')) { return ('(none)') }
-    return ($"${v}")
+    var t = type(v)
+    if (t === 'Null' or (t === 'Str' and v === '')) { return ('(none)') }
+    if (t === 'List' or t === 'Dict') { return (toJson(v)) }
+    return ("${v}")
   }
 
   func worker_fmt_uptime(sec) {
-    if (type(sec) === 'Null') { return ('n/a') }
+    if (type(sec) !== 'Int' and type(sec) !== 'Float') { return ('n/a') }
     var total = int(sec)
     if (total < 0) { setvar total = 0 }
     var days = total // 86400
     var rem = total % 86400
     var hours = rem // 3600
     var mins = (rem % 3600) // 60
-    if (days > 0) { return ($"${days}d ${hours}h ${mins}m") }
-    if (hours > 0) { return ($"${hours}h ${mins}m") }
-    if (total < 60) { return ($"${total}s") }
-    return ($"${mins}m")
+    if (days > 0) { return ("${days}d ${hours}h ${mins}m") }
+    if (hours > 0) { return ("${hours}h ${mins}m") }
+    if (total < 60) { return ("${total}s") }
+    return ("${mins}m")
   }
 
   func worker_fmt_duration(sec) {
-    if (type(sec) === 'Null') { return ('n/a') }
+    if (type(sec) !== 'Int' and type(sec) !== 'Float') { return ('n/a') }
     var total = int(sec)
     if (total < 0) { setvar total = 0 }
     var days = total // 86400
@@ -146,10 +165,10 @@ if source-guard worker.ysh {
     var hours = rem // 3600
     var mins = (rem % 3600) // 60
     var secs = rem % 60
-    if (days > 0) { return ($"${days}d ${hours}h ${mins}m") }
-    if (hours > 0) { return ($"${hours}h ${mins}m") }
-    if (mins > 0) { return ($"${mins}m ${secs}s") }
-    return ($"${secs}s")
+    if (days > 0) { return ("${days}d ${hours}h ${mins}m") }
+    if (hours > 0) { return ("${hours}h ${mins}m") }
+    if (mins > 0) { return ("${mins}m ${secs}s") }
+    return ("${secs}s")
   }
 
   func worker_get_non_null(d, keys) {
@@ -168,9 +187,11 @@ if source-guard worker.ysh {
       var sec = int(ts)
       if (sec > 1000000000000) { setvar sec = sec // 1000 }
       var formatted = ''
-      try { setvar formatted = $(date -u -d $"@${sec}" '+%Y-%m-%d %H:%M:%SZ' 2>/dev/null).trim() }
+      shopt --unset verbose_errexit {
+        try { setvar formatted = $(date -u -d "@${sec}" '+%Y-%m-%d %H:%M:%SZ' 2>/dev/null).trim() }
+      }
       if (_error.code === 0 and formatted !== '') { return (formatted) }
-      return ($"${sec}")
+      return ("${sec}")
     }
     return ('(unknown)')
   }
@@ -187,7 +208,7 @@ if source-guard worker.ysh {
     }
     var in_sec = get(next, 'inSec', null)
     if (type(in_sec) === 'Int' or type(in_sec) === 'Float') {
-      return ($"${kind} in $[worker_fmt_duration(in_sec)]")
+      return ("${kind} in $[worker_fmt_duration(in_sec)]")
     }
     return (kind)
   }
@@ -197,12 +218,12 @@ if source-guard worker.ysh {
 
     var temp = get(metrics, 'cpuTempC', null)
     var temp_str = 'n/a'
-    if (type(temp) !== 'Null') { setvar temp_str = $"${temp}C" }
+    if (type(temp) !== 'Null') { setvar temp_str = "${temp}C" }
 
     var load = get(metrics, 'load', null)
     var load_str = 'n/a'
     if (type(load) === 'List' and len(load) >= 3) {
-      setvar load_str = $"$[load[0]]/$[load[1]]/$[load[2]]"
+      setvar load_str = "$[load[0]]/$[load[1]]/$[load[2]]"
     } elif (type(load) === 'Str' and load !== '') {
       setvar load_str = load
     }
@@ -211,23 +232,23 @@ if source-guard worker.ysh {
     var mem_total = get(metrics, 'memTotalMb', null)
     var ram_str = 'n/a'
     if (type(mem_avail) !== 'Null' and type(mem_total) !== 'Null') {
-      setvar ram_str = $"${mem_avail}/${mem_total} MiB avail"
+      setvar ram_str = "${mem_avail}/${mem_total} MiB avail"
     }
 
     var disk = get(metrics, 'diskUsedPct', null)
     var disk_str = 'n/a'
-    if (type(disk) !== 'Null') { setvar disk_str = $"${disk}%" }
+    if (type(disk) !== 'Null') { setvar disk_str = "${disk}%" }
 
     var uptime_str = worker_fmt_uptime(get(metrics, 'uptimeSec', null))
-    echo $"${indent}Metrics        : CPU Temp ${temp_str} | Load ${load_str} | RAM ${ram_str} | Disk ${disk_str} | Uptime ${uptime_str}"
+    echo "${indent}Metrics        : CPU Temp ${temp_str} | Load ${load_str} | RAM ${ram_str} | Disk ${disk_str} | Uptime ${uptime_str}"
 
     var svcs = get(metrics, 'services', null)
     if (type(svcs) === 'Dict' and len(svcs) > 0) {
       var pairs = []
       for k, v in (svcs) {
-        call pairs->append($"${k}=${v}")
+        call pairs->append("${k}=${v}")
       }
-      echo $"${indent}Services       : $[join(pairs, ', ')]"
+      echo "${indent}Services       : $[join(pairs, ', ')]"
     }
   }
 
@@ -237,32 +258,32 @@ if source-guard worker.ysh {
     if (synced === true) {
       setvar tag = '[OK]'
     } elif (type(expected) === 'Str' and expected !== '') {
-      setvar tag = $"[MISMATCH expected=${expected}]"
+      setvar tag = "[MISMATCH expected=${expected}]"
     }
-    echo $"  ${domain} : ${ip_str} ${tag}"
+    echo "  ${domain} : ${ip_str} ${tag}"
   }
 
   proc worker_print_status(; st) {
-    echo $"Worker URL     : $[worker_url()]"
-    echo $"Active Host    : $[worker_fmt_val(get(st, 'activeHost', null))]"
-    echo $"Mode           : $[worker_fmt_val(get(st, 'mode', null))]"
+    echo "Worker URL     : $[worker_url()]"
+    echo "Active Host    : $[worker_fmt_val(get(st, 'activeHost', null))]"
+    echo "Mode           : $[worker_fmt_val(get(st, 'mode', null))]"
 
     var transition = get(st, 'transition', null)
     if (type(transition) === 'Str' and transition !== '') {
-      echo $"Transition     : ${transition}"
+      echo "Transition     : ${transition}"
     }
 
     var auto_fo = worker_fmt_val(get(st, 'autoFailover', null))
     var auto_resume = get(st, 'autoResumeAtIso', null)
     if (type(auto_resume) === 'Str' and auto_resume !== '') {
-      echo $"Auto Failover  : ${auto_fo} (auto-resume ${auto_resume})"
+      echo "Auto Failover  : ${auto_fo} (auto-resume ${auto_resume})"
     } else {
-      echo $"Auto Failover  : ${auto_fo}"
+      echo "Auto Failover  : ${auto_fo}"
     }
 
     var next_action = worker_fmt_next_action(st)
     if (next_action !== '') {
-      echo $"Next Action    : ${next_action}"
+      echo "Next Action    : ${next_action}"
     }
 
     echo '--- SBC ---'
@@ -284,19 +305,19 @@ if source-guard worker.ysh {
         (type(recover_sec) === 'Int' or type(recover_sec) === 'Float') and
         (type(failback_target) === 'Int' or type(failback_target) === 'Float')
       ) {
-        setvar sbc_status_str = $"recovering ($[worker_fmt_duration(recover_sec)] / $[worker_fmt_duration(failback_target)])"
+        setvar sbc_status_str = "recovering ($[worker_fmt_duration(recover_sec)] / $[worker_fmt_duration(failback_target)])"
       }
-      echo $"  Status         : ${sbc_status_str}"
-      echo $"  IP             : $[worker_fmt_val(get(sbc, 'ip', null))]"
+      echo "  Status         : ${sbc_status_str}"
+      echo "  IP             : $[worker_fmt_val(get(sbc, 'ip', null))]"
 
       if (sbc_status !== 'online' and sbc_status !== 'recovering') {
         var last_seen = worker_get_non_null(sbc, ['lastSeenIso', 'lastPingIso'])
         var last_seen_str = worker_fmt_val(last_seen)
         var sbc_age = get(sbc, 'ageSec', null)
         if (type(sbc_age) === 'Int' or type(sbc_age) === 'Float') {
-          setvar last_seen_str = $"${last_seen_str} ($[worker_fmt_duration(sbc_age)] ago)"
+          setvar last_seen_str = "${last_seen_str} ($[worker_fmt_duration(sbc_age)] ago)"
         }
-        echo $"  Last Seen      : ${last_seen_str}"
+        echo "  Last Seen      : ${last_seen_str}"
       }
 
       if (get(sbc, 'metricsTimedOut', false) === true) {
@@ -312,15 +333,15 @@ if source-guard worker.ysh {
       var gce_status = get(gcp, 'gceStatus', null)
       var gce_ip = get(gcp, 'gceIp', null)
       var gcp_connected = (get(gcp, 'connected', false) === true)
-      echo $"  GCE Status     : $[worker_fmt_val(gce_status)]"
+      echo "  GCE Status     : $[worker_fmt_val(gce_status)]"
       if (type(gce_ip) === 'Str' and gce_ip !== '') {
-        echo $"  GCE IP         : ${gce_ip}"
+        echo "  GCE IP         : ${gce_ip}"
       } elif (gce_status === 'RUNNING') {
         echo '  GCE IP         : (none)'
       }
       var gcp_err = get(gcp, 'error', null)
       if (type(gcp_err) === 'Str' and gcp_err !== '') {
-        echo $"  Error          : ${gcp_err}"
+        echo "  Error          : ${gcp_err}"
       }
       if (gce_status === 'RUNNING' and not gcp_connected) {
         echo '  Agent          : disconnected'
@@ -345,7 +366,7 @@ if source-guard worker.ysh {
     if (type(dns) !== 'Dict') { return }
     var dns_err = get(dns, 'error', null)
     if (type(dns_err) === 'Str' and dns_err !== '') {
-      echo $"  Error          : ${dns_err}"
+      echo "  Error          : ${dns_err}"
     }
     var records = get(dns, 'records', null)
     if (type(records) !== 'List') { return }
@@ -375,27 +396,30 @@ if source-guard worker.ysh {
     var ev_time = ''
     var ev_type = ''
     var ev_detail = ''
-    for ev in (events[0:limit]) {
+    for ev in (events[:limit]) {
       if (type(ev) !== 'Dict') { continue }
       setvar ev_time = worker_fmt_event_time(ev)
       setvar ev_type = worker_fmt_val(get(ev, 'type', null))
       setvar ev_detail = worker_fmt_val(get(ev, 'detail', null))
-      echo $"  ${ev_time} ${ev_type}: ${ev_detail}"
+      echo "  ${ev_time} ${ev_type}: ${ev_detail}"
     }
   }
 
   func worker_post_mode(token, payload_dict; gce_ip='') {
     if (token === '' or not command_exists('curl')) { return (false) }
     var url = worker_url()
-    var payload = payload_dict
+    var payload = dict(payload_dict)
     if (gce_ip !== '') { setvar payload['gceIp'] = gce_ip }
     var body = toJson(payload)
-    try {
-      write -- $"Authorization: Bearer ${token}" | curl --max-time 10 -fsS -X POST \
-        -H '@-' \
-        -H 'Content-Type: application/json' \
-        --data $body \
-        $"${url}/mode" >/dev/null 2>&1
+    shopt --unset verbose_errexit {
+      try {
+        ... write -- "Authorization: Bearer ${token}"
+          | curl --max-time 10 -fsS -X POST
+              -H '@-'
+              -H 'Content-Type: application/json'
+              --data $body
+              "${url}/mode" >/dev/null 2>&1;
+      }
     }
     return (_error.code === 0)
   }

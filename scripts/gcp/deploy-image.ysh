@@ -8,24 +8,19 @@
 #   ysh scripts/gcp/deploy-image.ysh [--keep-image]
 
 source $_this_dir/../lib/common.ysh
+source $_this_dir/lib/config.ysh
 source $_this_dir/lib/worker.ysh
 
-shopt --unset verbose_errexit
-
 proc usage(; ; to_stderr=false) {
-  var lines = [
-    'usage: ysh scripts/gcp/deploy-image.ysh [--keep-image]',
-    '',
-    'tofu apply runs interactively and requires manual approval of the plan.',
-  ]
-  for line in (lines) {
-    if (to_stderr) { echo $line >&2 } else { echo $line }
-  }
-}
+  var text = '''
+    usage: ysh scripts/gcp/deploy-image.ysh [--keep-image]
 
-proc require_cmd(name) {
-  if (not command_exists(name)) {
-    die $"required command not found: ${name}"
+    tofu apply runs interactively and requires manual approval of the plan.
+    '''
+  if (to_stderr) {
+    write --end '' -- $text >&2
+  } else {
+    write --end '' -- $text
   }
 }
 
@@ -35,7 +30,7 @@ var keep_image = false
 var worker_token = ''
 var auto_disabled_worker = false
 
-proc cleanup_staging {
+proc cleanup_staging() {
   if (auto_disabled_worker) {
     if (worker_set_auto(worker_token, true)) {
       echo 'Re-enabled Worker auto-failover'
@@ -46,24 +41,32 @@ proc cleanup_staging {
   }
   if (keep_image) { return }
   if (created_image !== '') {
-    echo $"Cleaning up temporary GCE image ${created_image}"
+    echo "Cleaning up temporary GCE image ${created_image}"
     try { gcloud compute images delete $created_image --quiet }
     setglobal created_image = ''
   }
   if (uploaded_gcs !== '') {
-    echo $"Cleaning up GCS staging object ${uploaded_gcs}"
+    echo "Cleaning up GCS staging object ${uploaded_gcs}"
     try { gcloud storage rm $uploaded_gcs }
     setglobal uploaded_gcs = ''
   }
 }
 
 proc check_vm_not_running(; zone, instance) {
-  var status = ''
-  try {
-    setvar status = $(gcloud compute instances describe $instance --zone=$zone --format='value(status)' 2>/dev/null).trim()
+  var res = io.captureAll(^(gcloud compute instances describe $instance --zone=$zone --format='value(status)'))
+  if (res.status !== 0) {
+    if (res.stderr.contains('was not found')) {
+      return
+    }
+    var err = res.stderr.trim()
+    if (err === '') {
+      setvar err = "gcloud exited with status $[res.status]"
+    }
+    die "failed to check GCE instance ${instance} in ${zone}: ${err}"
   }
-  if (_error.code === 0 and (status === 'RUNNING' or status === 'PROVISIONING' or status === 'STAGING' or status === 'STOPPING')) {
-    die $"${instance} is currently ${status}; stop it first (just gcp down) before replacing the boot image"
+  var status = res.stdout.trim()
+  if (status === 'RUNNING' or status === 'PROVISIONING' or status === 'STAGING' or status === 'STOPPING') {
+    die "${instance} is currently ${status}; stop it first (just gcp down) before replacing the boot image"
   }
 }
 
@@ -92,43 +95,30 @@ proc main(; argv) {
       die 'tofu output images_bucket is empty'
     }
 
-    var zone = get(ENV, 'GCP_ZONE', '')
-    if (zone === '') {
-      try { setvar zone = $(tofu -chdir=terraform output -raw instance_zone 2>/dev/null).trim() }
-      if (_error.code !== 0 or zone === '' or zone === 'null') {
-        setvar zone = 'asia-northeast2-a'
-      }
-    }
-
-    var instance = get(ENV, 'GCP_INSTANCE', '')
-    if (instance === '') {
-      try { setvar instance = $(tofu -chdir=terraform output -raw instance_name 2>/dev/null).trim() }
-      if (_error.code !== 0 or instance === '' or instance === 'null') {
-        setvar instance = 'torii-chan-gcp'
-      }
-    }
+    var zone = resolve_gcp_config('GCP_ZONE', 'instance_zone', 'asia-northeast2-a')
+    var instance = resolve_gcp_config('GCP_INSTANCE', 'instance_name', 'torii-chan-gcp')
 
     check_vm_not_running (zone, instance)
 
     var out_path = $(nix build '.#nixosConfigurations.torii-chan-gcp.config.system.build.googleComputeImage' --no-link --print-out-paths).trim()
-    var tarballs = glob($"${out_path}/*.raw.tar.gz")
+    var tarballs = io.glob("${out_path}/*.raw.tar.gz")
     if (len(tarballs) !== 1) {
-      die $"expected 1 *.raw.tar.gz in ${out_path}, found $[len(tarballs)]"
+      die "expected 1 *.raw.tar.gz in ${out_path}, found $[len(tarballs)]"
     }
     var tarball = tarballs[0]
 
-    var image_name = $(date -u $"+${instance}-%Y%m%d-%H%M%S")
-    var gcs_uri = $"gs://${bucket}/${image_name}.tar.gz"
+    var image_name = $(date -u "+${instance}-%Y%m%d-%H%M%S")
+    var gcs_uri = "gs://${bucket}/${image_name}.tar.gz"
 
-    echo $"Uploading ${tarball} -> ${gcs_uri}"
+    echo "Uploading ${tarball} -> ${gcs_uri}"
     gcloud storage cp $tarball $gcs_uri
     setglobal uploaded_gcs = gcs_uri
 
-    echo $"Creating GCE image ${image_name}"
-    gcloud compute images create $image_name \
-      --source-uri=$gcs_uri \
-      --guest-os-features=UEFI_COMPATIBLE \
-      --family=$instance
+    echo "Creating GCE image ${image_name}"
+    ... gcloud compute images create $image_name
+      --source-uri=$gcs_uri
+      --guest-os-features=UEFI_COMPATIBLE
+      --family=$instance;
     setglobal created_image = image_name
 
     check_vm_not_running (zone, instance)
@@ -151,31 +141,27 @@ proc main(; argv) {
       }
     }
 
-    echo $"Applying OpenTofu with boot_image=${image_name}"
-    tofu -chdir=terraform apply -var=$"boot_image=${image_name}"
+    echo "Applying OpenTofu with boot_image=${image_name}"
+    tofu -chdir=terraform apply -var="boot_image=${image_name}"
 
     var tfvars = 'terraform/terraform.tfvars'
     if (file_exists(tfvars)) {
       var content = ''
       read --all (&content) < $tfvars
-      var lines = content.split(u'\n')
-      if (len(lines) > 0 and lines[-1] === '') {
-        call lines->pop()
-      }
       var out_lines = []
       var updated = false
-      for line in (lines) {
+      for line in (content.lines()) {
         if (line ~ / ^ space* 'boot_image' space* '=' /) {
-          call out_lines->append($"boot_image = \"${image_name}\"")
+          call out_lines->append("boot_image = \"${image_name}\"")
           setvar updated = true
         } else {
           call out_lines->append(line)
         }
       }
       if (not updated) {
-        call out_lines->append($"boot_image = \"${image_name}\"")
+        call out_lines->append("boot_image = \"${image_name}\"")
       }
-      write -- $[join(out_lines, u'\n')] > $tfvars
+      write -- @out_lines > $tfvars
     }
   }
   cleanup_staging

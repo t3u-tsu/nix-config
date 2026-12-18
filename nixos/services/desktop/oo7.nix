@@ -26,7 +26,9 @@ let
         exit 0
       }
       install -d -m 0700 $cred_dir
-      var tmp = "$cred_file.tmp"
+      umask 077
+      var tmp = $(mktemp "$cred_file.tmp.XXXXXX")
+      trap --add EXIT { rm -f $tmp }
       openssl rand -base64 32 | tr -d '\n' | systemd-creds encrypt --user --name=oo7.keyring-encryption-password - $tmp
       chmod 0600 $tmp
       mv $tmp $cred_file

@@ -14,13 +14,16 @@ let
     name = "julia-lsp-build-sysimage";
     runtimeInputs = [ juliaPkg ];
     text = ''
-      var depot = "$HOME/.julia"
+      var depot = ""
       var depot_env = get(ENV, 'JULIA_DEPOT_PATH', "")
       if (depot_env !== "") {
         var first = depot_env.split(':')[0]
         if (first !== "") {
           setvar depot = first
         }
+      }
+      if (depot === "") {
+        setvar depot = "$[ENV.HOME]/.julia"
       }
       var env_dir = "$depot/environments/nvim-lspconfig"
       var builder_dir = "$depot/environments/nvim-lspconfig-builder"
@@ -53,7 +56,10 @@ in
       packages = lib.mkIf cfg.julia.enable [ juliaLspBuildSysimage ];
       activation.installJuliaLanguageServer = lib.mkIf cfg.julia.enable (
         lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          env_dir="$HOME/.julia/environments/nvim-lspconfig"
+          depot="''${JULIA_DEPOT_PATH:-}"
+          depot="''${depot%%:*}"
+          depot="''${depot:-$HOME/.julia}"
+          env_dir="$depot/environments/nvim-lspconfig"
           if ! grep -q "LanguageServer" "$env_dir/Project.toml" 2>/dev/null; then
             ${juliaPkg}/bin/julia --project="$env_dir" -e 'using Pkg; Pkg.add("LanguageServer"); Pkg.precompile()' \
               || echo "warning: failed to install Julia LanguageServer.jl"

@@ -14,16 +14,25 @@ let
   bridgePkg = inputs.minecraft-discord-bridge.packages.${pkgs.stdenv.hostPlatform.system}.default;
 
   # Read at start so the secret values never enter the world-readable Nix store.
-  secretEnv = lib.concatStringsSep "\n" (
-    lib.mapAttrsToList (
-      name: file: "export ${name}=\"$(cat ${lib.escapeShellArg file})\""
-    ) cfg.environmentSecretFiles
+  secretEnv = lib.optionalString (cfg.environmentSecretFiles != { }) (
+    "var _val = ''\nvar _secret_file = ''\n"
+    + lib.concatStringsSep "\n" (
+      lib.mapAttrsToList (name: file: ''
+        setvar _secret_file = ${pkgs.toYshString file}
+        read --all (&_val) < $_secret_file
+        setglobal ENV[${pkgs.toYshString name}] = _val.trimEnd(/ u'\n'+ /)'') cfg.environmentSecretFiles
+    )
   );
 
-  launcher = pkgs.writeShellScript "minecraft-discord-bridge-start" ''
-    ${secretEnv}
-    exec ${lib.escapeShellArg "${bridgePkg}/bin/minecraft-discord-bridge"} -c ${lib.escapeShellArg configFile}
-  '';
+  launcher = pkgs.writeYshApplication {
+    name = "minecraft-discord-bridge-start";
+    text = ''
+      ${secretEnv}
+      const BRIDGE_BIN = ${pkgs.toYshString "${bridgePkg}/bin/minecraft-discord-bridge"}
+      const CONFIG_FILE = ${pkgs.toYshString configFile}
+      exec $BRIDGE_BIN -c $CONFIG_FILE
+    '';
+  };
 in
 {
   options.my.services.minecraft-discord-bridge = {
@@ -62,7 +71,7 @@ in
       wantedBy = [ "multi-user.target" ];
 
       serviceConfig = {
-        ExecStart = launcher;
+        ExecStart = lib.getExe launcher;
         Restart = "always";
         RestartSec = 10;
         EnvironmentFile = cfg.environmentFiles;

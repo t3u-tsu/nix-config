@@ -1,0 +1,142 @@
+#!/usr/bin/env ysh
+#
+# Shared structured color logging, report rows, TTY detection, and confirmation prompts.
+#
+# Sourced, never executed:
+#   source $_this_dir/../lib/ui.ysh
+
+if source-guard lib-ui.ysh {
+  const UI_ANSI_RESET = u'\u{1b}[0m'
+  const UI_ANSI_BOLD_CYAN = u'\u{1b}[1;36m'
+  const UI_ANSI_GREEN = u'\u{1b}[32m'
+  const UI_ANSI_CYAN = u'\u{1b}[36m'
+  const UI_ANSI_YELLOW = u'\u{1b}[33m'
+  const UI_ANSI_RED = u'\u{1b}[31m'
+  const UI_LABEL_WIDTH = 22
+
+  var _ui_color_stdout = false
+  var _ui_color_stderr = false
+  var _ui_section_open = false
+
+  func ui_is_tty(fd) {
+    try { test -t $fd }
+    return (_error.code === 0)
+  }
+
+  func ui_stdin_is_tty() {
+    return (ui_is_tty(0))
+  }
+
+  # Colors are resolved per stream so `| cat` and `2>log` stay plain while
+  # NO_COLOR disables ANSI sequences on both streams.
+  proc log_init() {
+    var no_color = get(ENV, 'NO_COLOR', '') !== ''
+    setglobal _ui_color_stdout = (not no_color and ui_is_tty(1))
+    setglobal _ui_color_stderr = (not no_color and ui_is_tty(2))
+    setglobal _ui_section_open = false
+  }
+
+  log_init
+
+  func _ui_paint(text, color, enabled) {
+    if (not enabled) {
+      return (text)
+    }
+    return (color ++ text ++ UI_ANSI_RESET)
+  }
+
+  func _ui_pad(text, width) {
+    var padded = text
+    var remaining = width - len(text)
+    while (remaining > 0) {
+      setvar padded = padded ++ ' '
+      setvar remaining -= 1
+    }
+    return (padded)
+  }
+
+  func _ui_status_line(symbol, color, message, enabled) {
+    return (_ui_paint(symbol, color, enabled) ++ ' ' ++ message)
+  }
+
+  func _ui_field_line(symbol, color, label, detail, enabled) {
+    var padded = _ui_pad(label, UI_LABEL_WIDTH)
+    return ('  ' ++ _ui_paint(symbol, color, enabled) ++ ' ' ++ padded ++ ' ' ++ detail)
+  }
+
+  proc _ui_emit_status(symbol, color, msg, stream) {
+    var enabled = _ui_color_stdout
+    if (stream === 'stderr') {
+      setvar enabled = _ui_color_stderr
+    }
+    var line = _ui_status_line(symbol, color, msg, enabled)
+    if (stream === 'stderr') {
+      echo $line >&2
+    } else {
+      echo $line
+    }
+  }
+
+  proc log_section(title) {
+    if (_ui_section_open) {
+      echo ''
+    }
+    setglobal _ui_section_open = true
+    var header = _ui_paint("▸ ${title}", UI_ANSI_BOLD_CYAN, _ui_color_stdout)
+    echo $header
+  }
+
+  # `stream` matches the fd the caller expects so color detection follows it.
+  proc log_ok(msg; ; stream='stdout') {
+    _ui_emit_status '✓' $UI_ANSI_GREEN $msg $stream
+  }
+
+  proc log_info(msg; ; stream='stdout') {
+    _ui_emit_status '•' $UI_ANSI_CYAN $msg $stream
+  }
+
+  proc log_warn(msg; ; stream='stderr') {
+    _ui_emit_status '!' $UI_ANSI_YELLOW $msg $stream
+  }
+
+  proc log_error(msg; ; stream='stderr') {
+    _ui_emit_status '✗' $UI_ANSI_RED $msg $stream
+  }
+
+  proc log_die(msg) {
+    log_error $msg
+    exit 1
+  }
+
+  # Report rows stay on stdout so redirected reports keep every finding.
+  proc report_ok(label, detail) {
+    var line = _ui_field_line('✓', UI_ANSI_GREEN, label, detail, _ui_color_stdout)
+    echo $line
+  }
+
+  proc report_warn(label, detail) {
+    var line = _ui_field_line('!', UI_ANSI_YELLOW, label, detail, _ui_color_stdout)
+    echo $line
+  }
+
+  proc report_error(label, detail) {
+    var line = _ui_field_line('✗', UI_ANSI_RED, label, detail, _ui_color_stdout)
+    echo $line
+  }
+
+  # Prompts on stderr so piped stdout stays clean; non-TTY stdin returns false.
+  func ui_confirm(prompt) {
+    if (not ui_stdin_is_tty()) {
+      return (false)
+    }
+    var question = _ui_paint('?', UI_ANSI_CYAN, _ui_color_stderr) ++ ' ' ++ prompt ++ ' [y/N]: '
+    write --end '' -- $question >&2
+    var answer = ''
+    try { read --raw-line (&answer) }
+    if failed {
+      return (false)
+    }
+    var normalized = answer.trim().lower()
+    return (normalized === 'y' or normalized === 'yes')
+  }
+}

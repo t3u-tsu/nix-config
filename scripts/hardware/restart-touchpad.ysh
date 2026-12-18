@@ -9,47 +9,62 @@
 
 source $_this_dir/../lib/common.ysh
 
-shopt --unset verbose_errexit
-
 const CONTROLLER = 'AMDI0010:03'
 const PLATFORM_DIR = '/sys/bus/platform/drivers/i2c_designware'
 const I2C_DIR = '/sys/bus/i2c/drivers/i2c_hid_acpi'
 const TOUCHPAD = 'i2c-SYNA32CD:00'
 
 func resolve_parent(path) {
-  var parts = path.split(u'/')
+  var parts = path.split('/')
   if (len(parts) < 2) {
     return ('.')
   }
-  return (join(parts[0:len(parts) - 1], '/'))
+  var parent = join(parts[:-1], '/')
+  if (parent === '') {
+    return ('/')
+  }
+  return (parent)
 }
 
 func find_ysh() {
-  if (command_exists('ysh')) {
-    return ($(command -v ysh))
+  var bin = ''
+  shopt --unset verbose_errexit {
+    try { setvar bin = $(command -v ysh 2>/dev/null) }
+  }
+  if (_error.code === 0 and bin !== '') {
+    return (bin)
   }
   var exe = ''
-  try { setvar exe = $(readlink -f /proc/$$/exe) }
+  shopt --unset verbose_errexit {
+    try { setvar exe = $(readlink -f /proc/$$/exe) }
+  }
   if failed {
     return ('')
   }
-  return (resolve_parent(exe) ++ '/ysh')
+  var dir = resolve_parent(exe)
+  # /proc/$$/exe resolves to the multi-call oils-for-unix binary; sibling ysh selects YSH mode.
+  if (dir === '/') {
+    return ('/ysh')
+  }
+  return ("${dir}/ysh")
 }
 
 proc set_power_control() {
-  var control = $"/sys/bus/platform/devices/${CONTROLLER}/power/control"
+  var control = "/sys/bus/platform/devices/${CONTROLLER}/power/control"
   if (not path_exists(control)) {
     return
   }
   try { echo 'on' > $control }
   if failed {
-    echo $"WARN: cannot force ${control} to on." >&2
+    echo "WARN: cannot force ${control} to on." >&2
   }
 }
 
-proc elevate_via_pkexec(script_path; ; argv) {
+proc elevate_via_pkexec(script_path; argv) {
   var pkexec_bin = ''
-  try { setvar pkexec_bin = $(command -v pkexec 2>/dev/null) }
+  shopt --unset verbose_errexit {
+    try { setvar pkexec_bin = $(command -v pkexec 2>/dev/null) }
+  }
   if failed {
     setvar pkexec_bin = ''
   }
@@ -64,42 +79,55 @@ proc elevate_via_pkexec(script_path; ; argv) {
   exec $pkexec_bin $ysh_bin $script_path @argv
 }
 
+proc usage() {
+  echo 'usage: ysh scripts/hardware/restart-touchpad.ysh'
+}
+
 proc main(; argv) {
-  var script_path = $(readlink -f $0)
+  if (len(argv) > 0) {
+    if (len(argv) === 1 and is_help_arg(argv[0])) {
+      usage
+      return
+    }
+    usage >&2
+    exit 2
+  }
+
+  var script_path = $(readlink -f -- $0)
   if ($(id -u) !== '0') {
-    elevate_via_pkexec $script_path (argv=argv)
+    elevate_via_pkexec $script_path (argv)
   }
 
   if (not path_exists(PLATFORM_DIR)) {
-    die $"${PLATFORM_DIR} not found; this host does not use the AMD DesignWare I2C driver."
+    die "${PLATFORM_DIR} not found; this host does not use the AMD DesignWare I2C driver."
   }
 
   # The controller can stay asleep after a suspend/resume cycle, so force it on
   # before rebinding the driver.
   set_power_control
 
-  if (path_exists($"${PLATFORM_DIR}/${CONTROLLER}")) {
-    try { echo $CONTROLLER > $"${PLATFORM_DIR}/unbind" }
+  if (path_exists("${PLATFORM_DIR}/${CONTROLLER}")) {
+    try { echo $CONTROLLER > "${PLATFORM_DIR}/unbind" }
     if failed {
-      die $"cannot unbind ${CONTROLLER}."
+      die "cannot unbind ${CONTROLLER}."
     }
     sleep 0.5
   }
 
-  if (path_exists($"/sys/bus/platform/devices/${CONTROLLER}")) {
-    try { echo $CONTROLLER > $"${PLATFORM_DIR}/bind" }
+  if (path_exists("/sys/bus/platform/devices/${CONTROLLER}")) {
+    try { echo $CONTROLLER > "${PLATFORM_DIR}/bind" }
     if failed {
-      die $"cannot bind ${CONTROLLER}."
+      die "cannot bind ${CONTROLLER}."
     }
     sleep 0.5
   }
 
   set_power_control
 
-  if (path_exists($"/sys/bus/i2c/devices/${TOUCHPAD}") and not path_exists($"${I2C_DIR}/${TOUCHPAD}")) {
-    try { echo $TOUCHPAD > $"${I2C_DIR}/bind" }
+  if (path_exists("/sys/bus/i2c/devices/${TOUCHPAD}") and not path_exists("${I2C_DIR}/${TOUCHPAD}")) {
+    try { echo $TOUCHPAD > "${I2C_DIR}/bind" }
     if failed {
-      die $"cannot bind ${TOUCHPAD}."
+      die "cannot bind ${TOUCHPAD}."
     }
   }
 
