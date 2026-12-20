@@ -23,7 +23,7 @@ in
     ./chromium.nix
     ./bitwarden.nix
     ./oo7.nix
-    ./tablet
+    ./tablet.nix
   ];
 
   options.my.services.desktop = {

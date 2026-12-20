@@ -23,7 +23,11 @@
           };
         in
         {
-          inherit (pkgs) torii-agent;
+          inherit (pkgs)
+            intuos3-pad-remap
+            niri-tablet-output
+            torii-agent
+            ;
         }
         // lib.optionalAttrs (system == "x86_64-linux") {
           inherit (pkgs)
