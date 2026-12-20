@@ -240,7 +240,7 @@ static int create_uinput_device(void) {
 	struct uinput_setup usetup;
 	memset(&usetup, 0, sizeof(usetup));
 	usetup.id.bustype = BUS_VIRTUAL;
-	snprintf(usetup.name, sizeof(usetup.name), "wacom-pad-remap");
+	snprintf(usetup.name, sizeof(usetup.name), "intuos3-pad-remap");
 
 	if (ioctl(fd, UI_DEV_SETUP, &usetup) < 0 || ioctl(fd, UI_DEV_CREATE) < 0) {
 		perror("ioctl UI_DEV_CREATE");

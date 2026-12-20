@@ -1,20 +1,6 @@
-const DEFAULT_OUTPUT = '@default-output@'
-const FLASH_COLOR = '@flash-color@'
+#!/usr/bin/env ysh
 
-func defaultOutput() {
-  # Split the placeholder literal so Nix replaceStrings only substitutes DEFAULT_OUTPUT.
-  if (DEFAULT_OUTPUT === '' or DEFAULT_OUTPUT === '@' ++ 'default-output@') {
-    return ('')
-  }
-  return (DEFAULT_OUTPUT)
-}
-
-func flashColor() {
-  if (FLASH_COLOR === '' or FLASH_COLOR === '@' ++ 'flash-color@') {
-    return ('#ffc799')
-  }
-  return (FLASH_COLOR)
-}
+const DEFAULT_FLASH_COLOR = '#ffc799'
 
 func configDir() {
   var xdg = get(ENV, 'XDG_CONFIG_HOME', '')
@@ -28,13 +14,16 @@ func tabletConfigPath() {
   return ("$[configDir()]/niri/tablet.kdl")
 }
 
-proc flashOutput(output_name) {
+proc printUsage {
+  echo 'Usage: niri-tablet-output [--default-output NAME] [--flash-color #RRGGBB] [toggle | output [NAME] | reset | status]'
+}
+
+proc flashOutput(output_name, flash_color) {
   if (output_name === '') {
     return
   }
-  var color = flashColor()
   fork {
-    try { niri-output-flash $output_name $color </dev/null >/dev/null 2>&1 }
+    try { niri-output-flash $output_name $flash_color </dev/null >/dev/null 2>&1 }
   }
 }
 
@@ -74,7 +63,7 @@ proc writeTabletConfig(output_name) {
   }
 }
 
-proc mapOutput(; argv) {
+proc mapOutput(flash_color; argv) {
   var target_out = null
   if (len(argv) >= 2) {
     var name = argv[1]
@@ -96,11 +85,11 @@ proc mapOutput(; argv) {
   var output_name = target_out.name
   writeTabletConfig $output_name
   niri msg action load-config-file
-  flashOutput $output_name
+  flashOutput $output_name $flash_color
   echo $output_name
 }
 
-proc currentOutput(; out) {
+proc currentOutput(default_output; out) {
   var path = tabletConfigPath()
   if test --file $path {
     var content = ''
@@ -114,9 +103,8 @@ proc currentOutput(; out) {
     }
   }
 
-  var fallback = defaultOutput()
-  if (fallback !== '') {
-    call out->setValue(fallback)
+  if (default_output !== '') {
+    call out->setValue(default_output)
     return
   }
 
@@ -125,7 +113,7 @@ proc currentOutput(; out) {
   call out->setValue(focused_name)
 }
 
-proc toggleOutput {
+proc toggleOutput(default_output, flash_color) {
   var outputs = null
   niri msg -j outputs | json read (&outputs)
 
@@ -137,7 +125,7 @@ proc toggleOutput {
 
   var names = @(write -- @raw_names | LC_ALL=C sort)
   var cur = ''
-  currentOutput (&cur)
+  currentOutput $default_output (&cur)
 
   var idx = names.indexOf(cur)
   var next_idx = 0
@@ -148,28 +136,27 @@ proc toggleOutput {
   var next_name = names[next_idx]
   writeTabletConfig $next_name
   niri msg action load-config-file
-  flashOutput $next_name
+  flashOutput $next_name $flash_color
   echo $next_name
 }
 
-proc resetOutput {
+proc resetOutput(default_output, flash_color) {
   rm -f $[tabletConfigPath()]
   niri msg action load-config-file
-  var fallback = defaultOutput()
-  if (fallback !== '') {
-    flashOutput $fallback
-    echo $fallback
+  if (default_output !== '') {
+    flashOutput $default_output $flash_color
+    echo $default_output
   } else {
     var focused_name = ''
     focusedOutputName (&focused_name)
-    flashOutput $focused_name
+    flashOutput $focused_name $flash_color
     echo 'default'
   }
 }
 
-proc printStatus {
+proc printStatus(default_output) {
   var cur = ''
-  currentOutput (&cur)
+  currentOutput $default_output (&cur)
   if (cur !== '') {
     echo $cur
   } else {
@@ -178,22 +165,61 @@ proc printStatus {
 }
 
 proc main(; argv) {
+  var default_output = get(ENV, 'NIRI_TABLET_DEFAULT_OUTPUT', '')
+  var flash_color = DEFAULT_FLASH_COLOR
+  var env_flash = get(ENV, 'NIRI_TABLET_FLASH_COLOR', '')
+  if (env_flash !== '') {
+    setvar flash_color = env_flash
+  }
+
+  var i = 0
+  while (i < len(argv)) {
+    var arg = argv[i]
+    if (arg === '--default-output') {
+      if (i + 1 >= len(argv)) {
+        echo 'niri-tablet-output: --default-output requires an argument' >&2
+        printUsage >&2
+        exit 2
+      }
+      setvar default_output = argv[i + 1]
+      setvar i += 2
+    } elif (arg.startsWith('--default-output=')) {
+      setvar default_output = arg[len('--default-output='):]
+      setvar i += 1
+    } elif (arg === '--flash-color') {
+      if (i + 1 >= len(argv)) {
+        echo 'niri-tablet-output: --flash-color requires an argument' >&2
+        printUsage >&2
+        exit 2
+      }
+      setvar flash_color = argv[i + 1]
+      setvar i += 2
+    } elif (arg.startsWith('--flash-color=')) {
+      setvar flash_color = arg[len('--flash-color='):]
+      setvar i += 1
+    } elif (arg === '--') {
+      setvar i += 1
+      break
+    } else {
+      break
+    }
+  }
+
+  var rest = argv[i:]
   var cmd = 'toggle'
-  if (len(argv) >= 1) {
-    setvar cmd = argv[0]
+  if (len(rest) >= 1) {
+    setvar cmd = rest[0]
   }
 
   case (cmd) {
-    ('toggle') { toggleOutput }
-    ('output') { mapOutput (argv) }
-    ('reset') { resetOutput }
-    ('status') { printStatus }
-    ('-h') | ('--help') {
-      echo 'Usage: niri-tablet-output [toggle | output [NAME] | reset | status]'
-    }
+    ('toggle') { toggleOutput $default_output $flash_color }
+    ('output') { mapOutput $flash_color (rest) }
+    ('reset') { resetOutput $default_output $flash_color }
+    ('status') { printStatus $default_output }
+    ('-h') | ('--help') { printUsage }
     (else) {
       echo "niri-tablet-output: unknown command: $cmd" >&2
-      echo 'Usage: niri-tablet-output [toggle | output [NAME] | reset | status]' >&2
+      printUsage >&2
       exit 2
     }
   }

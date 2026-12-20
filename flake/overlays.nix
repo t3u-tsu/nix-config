@@ -21,6 +21,8 @@
     (final: prev: {
       cups-brother-dcp750cn = final.callPackage ../pkgs/by-name/cu/cups-brother-dcp750cn/package.nix { };
       brscan2 = final.callPackage ../pkgs/by-name/br/brscan2/package.nix { };
+      intuos3-pad-remap = final.callPackage ../pkgs/by-name/in/intuos3-pad-remap/package.nix { };
+      niri-tablet-output = final.callPackage ../pkgs/by-name/ni/niri-tablet-output/package.nix { };
       torii-agent = final.callPackage ../pkgs/by-name/to/torii-agent/package.nix { };
 
       unstable = import inputs.nixpkgs-unstable {

@@ -2,21 +2,12 @@
   config,
   lib,
   pkgs,
+  utils,
   ...
 }:
 
 let
   cfg = config.my.services.desktop.tablet;
-
-  wacomPadRemap =
-    pkgs.runCommand "wacom-pad-remap"
-      {
-        nativeBuildInputs = [ pkgs.stdenv.cc ];
-      }
-      ''
-        mkdir -p $out/bin
-        cc -O2 -Wall -Wextra -Werror ${./wacom-pad-remap.c} -o $out/bin/wacom-pad-remap
-      '';
 in
 {
   options.my.services.desktop.tablet = {
@@ -36,7 +27,10 @@ in
       description = "Remap pen tablet pad ExpressKeys and touch strips";
       wantedBy = [ "multi-user.target" ];
       serviceConfig = {
-        ExecStart = "${wacomPadRemap}/bin/wacom-pad-remap ${lib.escapeShellArg cfg.deviceName}";
+        ExecStart = utils.escapeSystemdExecArgs [
+          (lib.getExe pkgs.intuos3-pad-remap)
+          cfg.deviceName
+        ];
         Restart = "on-failure";
         RestartSec = 3;
         NoNewPrivileges = true;

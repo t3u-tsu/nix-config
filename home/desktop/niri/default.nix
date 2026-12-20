@@ -19,6 +19,9 @@ let
     home-directory = config.home.homeDirectory;
     cursor-theme = config.my.home.desktop.theme.cursor.name;
     cursor-size = toString config.my.home.desktop.theme.cursor.size;
+    tablet-default-output = lib.optionalString (
+      cfg.defaultTabletOutput != null
+    ) cfg.defaultTabletOutput;
     tablet-default-mapping =
       if cfg.defaultTabletOutput != null then
         ''map-to-output "${cfg.defaultTabletOutput}"''
@@ -30,10 +33,14 @@ let
   replacements = map (name: templateVars.${name}) templateVarNames;
 in
 {
-  imports = [ ./tablet.nix ];
-
   options.my.home.desktop.niri = {
     enable = lib.mkEnableOption "Niri scrollable-tiling Wayland compositor";
+
+    defaultTabletOutput = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Default output name for pen tablet mapping; null follows the focused output.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -48,6 +55,7 @@ in
     programs.swayimg.enable = true;
 
     home.packages = [
+      pkgs.niri-tablet-output
       pkgs.xwayland-satellite
       pkgs.wl-clipboard
       pkgs.wl-mirror
@@ -55,5 +63,12 @@ in
       pkgs.slurp
       pkgs.adwaita-icon-theme
     ];
+
+    home.sessionVariables = {
+      NIRI_TABLET_FLASH_COLOR = palette.primary;
+    }
+    // lib.optionalAttrs (cfg.defaultTabletOutput != null) {
+      NIRI_TABLET_DEFAULT_OUTPUT = cfg.defaultTabletOutput;
+    };
   };
 }
