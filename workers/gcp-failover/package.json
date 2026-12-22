@@ -12,9 +12,9 @@
     "test": "node --test test/failover.test.ts"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^2.2.0",
+    "@cloudflare/vite-plugin": "^2.2.2",
     "@types/node": "^24.19.5",
-    "cf": "^1.2.0",
+    "cf": "^1.3.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.4"
   }
