@@ -14,7 +14,6 @@ let
   nonSystemAttrs = [
     "variants"
     "deployMode"
-    "isSbc"
     "nebula"
   ];
 

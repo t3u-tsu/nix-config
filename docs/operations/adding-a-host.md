@@ -47,7 +47,7 @@ sudo ./scripts/install/init-host-key.sh
 - [scripts/install/](../../scripts/install/) は `.sh` ラッパーと `.ysh` 本体の 2 層構造である．minimal インストーラ ISO に `ysh` がない場合はラッパーが `nix-shell` で一時導入してから本体を実行する (`ysh` がある環境では `.ysh` を直接実行可)．
 - `/mnt/etc/ssh/ssh_host_ed25519_key` が既に存在する場合は再生成せず公開鍵のみ表示する (次手順で SSH 経由で自動取得)．
 
-## 2. ホスト定義の作成 (作業機)
+## 2. ホスト定義の作成 (作業マシン)
 
 ```bash
 git fetch origin main
@@ -90,7 +90,7 @@ hostOrder = [
 ];
 ```
 
-## 3. シークレットの登録と再暗号化 (作業機)
+## 3. シークレットの登録と再暗号化 (作業マシン)
 
 - root はロック済み ([シークレット & 鍵運用](secrets.md)) のため，一般ユーザーのみ設定する．
 - Nebula ノード証明書の発行 (`-name "<hostname>"`, `-networks "10.0.0.X/24"`, `-groups "mgmt"`) は [シークレット & 鍵運用](secrets.md) の手順で実行する．
@@ -103,7 +103,7 @@ just secret rekey
 
 `secrets/rekeyed/hosts/<hostname>/` に当該マシンの SSH ホスト鍵で復号可能な暗号化ファイル群が生成される (手順 5 で使用する `*-deploy_key.age` を含む)．
 
-## 4. 事前検証と push (作業機)
+## 4. 事前検証と push (作業マシン)
 
 Flake は Git 管理下のファイルのみを参照するため，変更をインデックスへ追加してから検証する．
 
