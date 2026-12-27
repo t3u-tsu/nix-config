@@ -36,6 +36,13 @@
 
   # Power and thermal management lives in services/power.nix.
   services = {
+    # i915 takes ~2.4s in initrd: starting kmscon earlier hits ENODEV on
+    # simpledrm teardown, while waiting for i915 races with switch-root.
+    bootvine.phases = {
+      initrdModuleLoading.terminal = "virtual-terminal";
+      initrdStartup.terminal = "virtual-terminal";
+    };
+
     logind.settings.Login.HandleLidSwitchExternalPower = "lock";
 
     fprintd.enable = true;

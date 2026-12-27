@@ -21,5 +21,6 @@ description: 外部 Flake パッケージ導入時の follows 制約と，extra-
 | `41` | コミュニティ枠 (公式キャッシュの直後) | `nix-community` (`nix-community.cachix.org`) |
 | `42` | AI エージェント・ツール枠 | `llm-agents.nix` (`cache.numtide.com`) |
 | `45` | 特定用途枠 | `ezkea` (`ezkea.cachix.org`, aagl ゲームランチャー) |
+| `46` | 特定用途枠 | `wvhulle` (`wvhulle.cachix.org`, bootvine) |
 
 `extra-substituters` と `extra-trusted-public-keys` のリスト順序は完全に一致させる．[nixos/base/nix.nix](../../../nixos/base/nix.nix) で一括管理し，外部 Flake の `nixConfig` (`nix.settings = <flake>.nixConfig;`)は参照しない．substituter URL と trusted-public-keys を [nixos/base/nix.nix](../../../nixos/base/nix.nix) に明示し，優先度と順序を揃える．
