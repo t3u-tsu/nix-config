@@ -3,10 +3,10 @@ import { getGceInstance, getGcpAccessToken } from "./clients/gcp.ts";
 import { loadConfig } from "./config.ts";
 import { getFailoverStub } from "./state.ts";
 import type {
-  ActiveHost,
   FailoverConfig,
   FailoverSnapshot,
   GceInstance,
+  GcpLivenessStatus,
   LiveAgentReport,
   LiveDnsRecord,
   LiveDnsStatus,
@@ -15,21 +15,217 @@ import type {
   LiveStatusReport,
   NextAction,
   SbcLivenessStatus,
+  ServiceHealthState,
   WorkerEnv,
 } from "./types.ts";
 
-export interface SbcLivenessComputation {
-  status: SbcLivenessStatus;
-  ageSec: number | null;
-  failoverInSec: number | null;
-  recoverStableSec: number | null;
-  failbackInSec: number | null;
+export type SbcLivenessComputation =
+  | {
+      status: "online";
+      ageSec: number | null;
+      failoverInSec: null;
+      recoverStableSec: null;
+      failbackInSec: null;
+    }
+  | {
+      status: "disconnected" | "offline" | "unknown";
+      ageSec: number | null;
+      failoverInSec: number | null;
+      recoverStableSec: null;
+      failbackInSec: null;
+    }
+  | {
+      status: "recovering";
+      ageSec: number | null;
+      failoverInSec: null;
+      recoverStableSec: number;
+      failbackInSec: number | null;
+    };
+
+function toSbcHealthFields(liveness: SbcLivenessComputation) {
+  if (liveness.status === "recovering") {
+    return {
+      sbcStatus: "recovering" as const,
+      recoverStableSec: liveness.recoverStableSec,
+      failbackInSec: liveness.failbackInSec,
+    };
+  }
+  if (liveness.status === "online") {
+    return {
+      sbcStatus: "online" as const,
+      recoverStableSec: null,
+      failbackInSec: null,
+    };
+  }
+  return {
+    sbcStatus: liveness.status,
+    recoverStableSec: null,
+    failbackInSec: null,
+  };
 }
 
-export function resolveActiveHost(state: FailoverSnapshot): ActiveHost {
-  if (state.transition === "failing_over") return "sbc->gcp";
-  if (state.transition === "failing_back") return "gcp->sbc";
-  return state.mode === "FAILOVER" ? "gcp" : "sbc";
+function computeServiceHealthFromLiveness(
+  state: FailoverSnapshot,
+  liveness: SbcLivenessComputation,
+  gcpConnected: boolean,
+  now: number,
+  sbcConnectedAtMs: number | null = null,
+  gcpConnectedAtMs: number | null = null,
+): ServiceHealthState {
+  const gcpStatus: GcpLivenessStatus = gcpConnected ? "online" : "offline";
+  const modeDurationSec =
+    state.modeChangedAtMs !== null
+      ? Math.max(0, Math.floor((now - state.modeChangedAtMs) / 1000))
+      : null;
+  const sbcConnectedForSec =
+    liveness.status === "online" && sbcConnectedAtMs !== null
+      ? Math.max(0, Math.floor((now - sbcConnectedAtMs) / 1000))
+      : null;
+  const gcpConnectedForSec =
+    gcpStatus === "online" && gcpConnectedAtMs !== null
+      ? Math.max(0, Math.floor((now - gcpConnectedAtMs) / 1000))
+      : null;
+  const lastSeenAgoSec =
+    (liveness.status === "disconnected" || liveness.status === "offline") && liveness.ageSec !== null
+      ? liveness.ageSec
+      : null;
+  const autoFailover = Boolean(state.autoFailover);
+  const sbcFields = toSbcHealthFields(liveness);
+
+  if (state.transition === "failing_over") {
+    return {
+      status: "switching_to_gcp",
+      httpStatus: 503,
+      mode: state.mode,
+      transition: "failing_over",
+      activeHost: null,
+      ...sbcFields,
+      gcpStatus,
+      modeDurationSec,
+      sbcConnectedForSec,
+      gcpConnectedForSec,
+      autoFailover,
+      failoverInSec: liveness.failoverInSec,
+      lastSeenAgoSec,
+    };
+  }
+
+  if (state.transition === "failing_back") {
+    return {
+      status: "switching_to_sbc",
+      httpStatus: 503,
+      mode: state.mode,
+      transition: "failing_back",
+      activeHost: null,
+      ...sbcFields,
+      gcpStatus,
+      modeDurationSec,
+      sbcConnectedForSec,
+      gcpConnectedForSec,
+      autoFailover,
+      failoverInSec: null,
+      lastSeenAgoSec,
+    };
+  }
+
+  if (state.mode === "FAILOVER") {
+    if (gcpStatus === "online") {
+      return {
+        status: "failover",
+        httpStatus: 200,
+        mode: "FAILOVER",
+        transition: null,
+        activeHost: "gcp",
+        ...sbcFields,
+        gcpStatus: "online",
+        modeDurationSec,
+        sbcConnectedForSec,
+        gcpConnectedForSec,
+        autoFailover,
+        failoverInSec: null,
+        lastSeenAgoSec,
+      };
+    }
+    return {
+      status: "down",
+      httpStatus: 503,
+      mode: "FAILOVER",
+      transition: null,
+      activeHost: null,
+      ...sbcFields,
+      gcpStatus: "offline",
+      modeDurationSec,
+      sbcConnectedForSec,
+      gcpConnectedForSec: null,
+      autoFailover,
+      failoverInSec: null,
+      lastSeenAgoSec,
+    };
+  }
+
+  if (liveness.status === "online") {
+    return {
+      status: "healthy",
+      httpStatus: 200,
+      mode: "NORMAL",
+      transition: null,
+      activeHost: "sbc",
+      sbcStatus: "online",
+      gcpStatus,
+      modeDurationSec,
+      sbcConnectedForSec,
+      gcpConnectedForSec,
+      autoFailover,
+      failoverInSec: null,
+      recoverStableSec: null,
+      failbackInSec: null,
+      lastSeenAgoSec: null,
+    };
+  }
+
+  // computeSbcLiveness only emits "recovering" in FAILOVER mode, which is handled above.
+  if (liveness.status === "recovering") {
+    throw new Error("Invalid health state: recovering SBC in NORMAL mode");
+  }
+
+  return {
+    status: "degraded",
+    httpStatus: 503,
+    mode: "NORMAL",
+    transition: null,
+    activeHost: null,
+    sbcStatus: liveness.status,
+    gcpStatus,
+    modeDurationSec,
+    sbcConnectedForSec: null,
+    gcpConnectedForSec,
+    autoFailover,
+    failoverInSec: liveness.failoverInSec,
+    recoverStableSec: null,
+    failbackInSec: null,
+    lastSeenAgoSec,
+  };
+}
+
+/**
+ * Derives the discriminated service health state from persisted failover state
+ * and live SBC/GCP WebSocket connectivity. `activeHost` is non-null only when
+ * the host designated by `mode` is online and no transition is in progress.
+ *
+ * @example
+ * const health = computeServiceHealth(state, sbcConn.connected, gcpConn.connected, Date.now(), config, sbcConn.connectedAtMs, gcpConn.connectedAtMs);
+ */
+export function computeServiceHealth(
+  state: FailoverSnapshot,
+  sbcConnected: boolean,
+  gcpConnected: boolean,
+  now: number,
+  config: FailoverConfig,
+  sbcConnectedAtMs: number | null = null,
+  gcpConnectedAtMs: number | null = null,
+): ServiceHealthState {
+  const liveness = computeSbcLiveness(state, sbcConnected, now, config);
+  return computeServiceHealthFromLiveness(state, liveness, gcpConnected, now, sbcConnectedAtMs, gcpConnectedAtMs);
 }
 
 export function computeSbcLiveness(
@@ -153,7 +349,7 @@ function buildDnsStatus(
 
 export async function collectLiveStatus(
   env: WorkerEnv,
-): Promise<{ report: LiveStatusReport; state: FailoverSnapshot }> {
+): Promise<{ report: LiveStatusReport; state: FailoverSnapshot; health: ServiceHealthState }> {
   const stub = getFailoverStub(env);
   const config = loadConfig(env);
   const dnsHostnames = [...prodDomains(env), ...(env.SBC_DNS_HOST ? [env.SBC_DNS_HOST] : [])];
@@ -179,6 +375,14 @@ export async function collectLiveStatus(
   }
 
   const liveness = computeSbcLiveness(state, sbcAgent.connected, now, config);
+  const health = computeServiceHealthFromLiveness(
+    state,
+    liveness,
+    gcpAgent.connected,
+    now,
+    sbcAgent.connectedAtMs,
+    gcpAgent.connectedAtMs,
+  );
   const sbcIp = sbcAgent.ip ?? state.sbcIp;
   const sbc: LiveSbcStatus = {
     status: liveness.status,
@@ -216,12 +420,22 @@ export async function collectLiveStatus(
     dnsRes ?? { status: "rejected", reason: new Error("DNS query did not run") },
   );
 
+  const hostUptimeSec =
+    health.activeHost === "sbc"
+      ? (sbc.metrics?.uptimeSec ?? null)
+      : health.activeHost === "gcp"
+        ? (gcp.metrics?.uptimeSec ?? null)
+        : null;
+
   const report: LiveStatusReport = {
     nowIso: new Date(now).toISOString(),
-    mode: state.mode,
-    activeHost: resolveActiveHost(state),
+    status: health.status,
+    mode: health.mode,
+    activeHost: health.activeHost,
+    modeDurationSec: health.modeDurationSec,
+    hostUptimeSec,
     transition: state.transition,
-    autoFailover: Boolean(state.autoFailover),
+    autoFailover: health.autoFailover,
     autoResumeAtIso: toIso(state.autoResumeAtMs),
     nextAction: computeNextAction(state, sbc, now, config),
     thresholds: config,
@@ -231,5 +445,5 @@ export async function collectLiveStatus(
     events: state.events,
   };
 
-  return { report, state };
+  return { report, state, health };
 }

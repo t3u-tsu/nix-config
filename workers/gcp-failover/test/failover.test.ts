@@ -927,8 +927,20 @@ function flushAsyncWork(): Promise<void> {
     assert.equal(healthyRes.status, 200);
     const healthyBody = await jsonBody(healthyRes);
     assert.equal(healthyBody["status"], "healthy");
+    assert.equal(healthyBody["active_host"], "sbc");
+    assert.equal("uptime" in healthyBody, false);
     assert.equal("last_heartbeat_ago" in healthyBody, false);
     assert.equal("last_seen_ago" in healthyBody, false);
+    assert.ok(isRecord(healthyBody["mode"]));
+    assert.equal(healthyBody["mode"]["current"], "NORMAL");
+    assert.equal(typeof healthyBody["mode"]["duration"], "string");
+    assert.equal(healthyBody["mode"]["auto_failover"], true);
+    assert.equal("transition" in healthyBody["mode"], false);
+    assert.ok(isRecord(healthyBody["hosts"]));
+    assert.ok(isRecord(healthyBody["hosts"]["sbc"]));
+    assert.equal(healthyBody["hosts"]["sbc"]["status"], "online");
+    assert.equal(typeof healthyBody["hosts"]["sbc"]["connected_for"], "string");
+    assert.deepEqual(healthyBody["hosts"]["gcp"], { status: "offline" });
 
     const serverWs = harness.getWebSockets("sbc")[0];
     assert.ok(serverWs !== undefined);
@@ -950,10 +962,15 @@ function flushAsyncWork(): Promise<void> {
     assert.equal(degradedRes.status, 503);
     const degradedBody = await jsonBody(degradedRes);
     assert.equal(degradedBody["status"], "degraded");
-    assert.equal(degradedBody["sbc_status"], "disconnected");
-    assert.equal(typeof degradedBody["failover_in_sec"], "number");
-    assert.equal(typeof degradedBody["last_seen_ago"], "string");
+    assert.equal(degradedBody["active_host"], null);
+    assert.ok(isRecord(degradedBody["hosts"]) && isRecord(degradedBody["hosts"]["sbc"]));
+    assert.equal(degradedBody["hosts"]["sbc"]["status"], "disconnected");
+    assert.equal("connected_for" in degradedBody["hosts"]["sbc"], false);
+    assert.equal(typeof degradedBody["hosts"]["sbc"]["failover_in_sec"], "number");
+    assert.equal(typeof degradedBody["hosts"]["sbc"]["last_seen_ago"], "string");
+    assert.deepEqual(degradedBody["hosts"]["gcp"], { status: "offline" });
     assert.equal("last_heartbeat_ago" in degradedBody, false);
+    assert.equal("last_seen_ago" in degradedBody, false);
 
     await harness.stub.patchState(asFailoverPatch({ lastPingMs: Date.now() - 95_000 }));
     await harness.stub.alarm();
@@ -1024,8 +1041,10 @@ function flushAsyncWork(): Promise<void> {
     );
     assert.equal(statusRes.status, 200);
     const body = await jsonBody(statusRes);
+    assert.equal(body["status"], "degraded");
     assert.equal(body["mode"], "NORMAL");
-    assert.equal(body["activeHost"], "sbc");
+    assert.equal(body["activeHost"], null);
+    assert.equal(body["hostUptimeSec"], null);
     for (const legacyKey of [
       "lastPingIso",
       "ageSec",
@@ -1049,13 +1068,16 @@ function flushAsyncWork(): Promise<void> {
 
     const statusEmbed = await embedsMod.buildStatusEmbed(env);
     assert.equal(statusEmbed.fields?.find((f) => f.name === "Last Heartbeat"), undefined);
+    assert.equal(statusEmbed.fields?.find((f) => f.name === "Uptime"), undefined);
     const activeField = statusEmbed.fields?.find((f) => f.name === "Active");
     const autoField = statusEmbed.fields?.find((f) => f.name === "Auto-Failover");
+    const durationField = statusEmbed.fields?.find((f) => f.name === "Mode Duration");
     const sbcField = statusEmbed.fields?.find((f) => f.name === "SBC");
     const gcpField = statusEmbed.fields?.find((f) => f.name === "GCP");
     const dnsField = statusEmbed.fields?.find((f) => f.name === "DNS");
-    assert.equal(activeField?.value, "🟢 SBC");
+    assert.equal(activeField?.value, "🟡 None");
     assert.equal(autoField?.value, "🟢 Enabled");
+    assert.ok(durationField !== undefined);
     assert.ok(sbcField !== undefined && sbcField.value.includes("🟡 Disconnected (failover in"));
     assert.equal(gcpField?.value, "⚫ Stopped");
     assert.ok(dnsField !== undefined && dnsField.value.startsWith("🟢 `app.example.test`"));
@@ -1095,7 +1117,19 @@ function flushAsyncWork(): Promise<void> {
       }
     };
 
+    const onlineStatusRes = await fetchHandler(
+      workerRequest("/torii-chan/status", { method: "GET", token: "admin-token" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    const onlineStatusBody = await jsonBody(onlineStatusRes);
+    assert.equal(onlineStatusBody["status"], "healthy");
+    assert.equal(onlineStatusBody["activeHost"], "sbc");
+    assert.equal(onlineStatusBody["hostUptimeSec"], 3600);
+
     const onlineStatusEmbed = await embedsMod.buildStatusEmbed(env);
+    const onlineActiveField = onlineStatusEmbed.fields?.find((f) => f.name === "Active");
+    assert.equal(onlineActiveField?.value, "🟢 SBC");
     const onlineSbcField = onlineStatusEmbed.fields?.find((f) => f.name === "SBC");
     assert.ok(onlineSbcField !== undefined && onlineSbcField.value.startsWith("🟢 Online\n"));
     assert.equal(onlineSbcField.value.includes("(WS)"), false);
@@ -1225,11 +1259,19 @@ function flushAsyncWork(): Promise<void> {
       }),
     );
 
-    const healthPaused = await jsonBody(
-      await fetchHandler(workerRequest("/torii-chan/health", { method: "GET" }), env, asExecutionContext(workerCtx())),
+    const healthPausedRes = await fetchHandler(
+      workerRequest("/torii-chan/health", { method: "GET" }),
+      env,
+      asExecutionContext(workerCtx()),
     );
-    assert.equal(healthPaused["sbc_status"], "disconnected");
-    assert.equal("failover_in_sec" in healthPaused, false);
+    assert.equal(healthPausedRes.status, 503);
+    const healthPaused = await jsonBody(healthPausedRes);
+    assert.equal(healthPaused["status"], "degraded");
+    assert.equal(healthPaused["active_host"], null);
+    assert.ok(isRecord(healthPaused["hosts"]) && isRecord(healthPaused["hosts"]["sbc"]));
+    assert.equal(healthPaused["hosts"]["sbc"]["status"], "disconnected");
+    assert.equal("connected_for" in healthPaused["hosts"]["sbc"], false);
+    assert.equal("failover_in_sec" in healthPaused["hosts"]["sbc"], false);
 
     const statusPaused = await jsonBody(
       await fetchHandler(
@@ -1243,7 +1285,7 @@ function flushAsyncWork(): Promise<void> {
     assert.ok(isRecord(statusPaused["nextAction"]));
     assert.equal(statusPaused["nextAction"]["kind"], "none");
 
-    // Recovering SBC in FAILOVER with autoFailover=true -> /health emits recover_stable_sec and failback_in_sec.
+    // Recovering SBC in FAILOVER with GCP online and autoFailover=true -> /health emits failover + recovering fields.
     await harness.stub.patchState(
       asFailoverPatch({
         mode: "FAILOVER",
@@ -1257,24 +1299,44 @@ function flushAsyncWork(): Promise<void> {
       env,
       asExecutionContext(workerCtx()),
     );
+    await fetchHandler(
+      wsUpgradeRequest("gcp", { token: "metrics-token", ip: "198.51.100.92" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
     await harness.flushWaitUntil();
 
-    const healthRecovering = await jsonBody(
-      await fetchHandler(workerRequest("/torii-chan/health", { method: "GET" }), env, asExecutionContext(workerCtx())),
+    const healthRecoveringRes = await fetchHandler(
+      workerRequest("/torii-chan/health", { method: "GET" }),
+      env,
+      asExecutionContext(workerCtx()),
     );
+    assert.equal(healthRecoveringRes.status, 200);
+    const healthRecovering = await jsonBody(healthRecoveringRes);
     assert.equal(healthRecovering["status"], "failover");
-    assert.equal(healthRecovering["sbc_status"], "recovering");
-    assert.equal(typeof healthRecovering["recover_stable_sec"], "number");
-    assert.equal(typeof healthRecovering["failback_in_sec"], "number");
+    assert.equal(healthRecovering["active_host"], "gcp");
+    assert.ok(isRecord(healthRecovering["hosts"]) && isRecord(healthRecovering["hosts"]["sbc"]));
+    assert.equal(healthRecovering["hosts"]["sbc"]["status"], "recovering");
+    assert.equal("connected_for" in healthRecovering["hosts"]["sbc"], false);
+    assert.equal(typeof healthRecovering["hosts"]["sbc"]["stable_for_sec"], "number");
+    assert.equal(typeof healthRecovering["hosts"]["sbc"]["failback_in_sec"], "number");
+    assert.ok(isRecord(healthRecovering["hosts"]["gcp"]));
+    assert.equal(healthRecovering["hosts"]["gcp"]["status"], "online");
+    assert.equal(typeof healthRecovering["hosts"]["gcp"]["connected_for"], "string");
 
     // With autoFailover=false while recovering, failback_in_sec is suppressed.
     await harness.stub.patchState(asFailoverPatch({ autoFailover: false }));
-    const healthRecoveringPaused = await jsonBody(
-      await fetchHandler(workerRequest("/torii-chan/health", { method: "GET" }), env, asExecutionContext(workerCtx())),
+    const healthRecoveringPausedRes = await fetchHandler(
+      workerRequest("/torii-chan/health", { method: "GET" }),
+      env,
+      asExecutionContext(workerCtx()),
     );
-    assert.equal(healthRecoveringPaused["sbc_status"], "recovering");
-    assert.equal(typeof healthRecoveringPaused["recover_stable_sec"], "number");
-    assert.equal("failback_in_sec" in healthRecoveringPaused, false);
+    assert.equal(healthRecoveringPausedRes.status, 200);
+    const healthRecoveringPaused = await jsonBody(healthRecoveringPausedRes);
+    assert.ok(isRecord(healthRecoveringPaused["hosts"]) && isRecord(healthRecoveringPaused["hosts"]["sbc"]));
+    assert.equal(healthRecoveringPaused["hosts"]["sbc"]["status"], "recovering");
+    assert.equal(typeof healthRecoveringPaused["hosts"]["sbc"]["stable_for_sec"], "number");
+    assert.equal("failback_in_sec" in healthRecoveringPaused["hosts"]["sbc"], false);
   });
 
   test("performFailback closes lingering GCP sockets once GCE is TERMINATED (L-2)", async (t) => {
@@ -1309,5 +1371,137 @@ function flushAsyncWork(): Promise<void> {
     assert.equal(gcpWs.closeCode, 1000);
     assert.equal(gcpWs.closeReason, "vm_stopped");
     assert.equal(harness.getWebSockets("gcp").length, 0);
+  });
+
+  test("GET /health reports down with active_host=null when FAILOVER has GCP offline, and switching states during transitions", async (t) => {
+    mockGcpCloudflareFetch(t, { fixedStatus: "TERMINATED" });
+    const { harness, env } = createWsEnv({ FAILOVER_AFTER_SEC: "90" });
+
+    // FAILOVER mode with both SBC and GCP offline -> down, active_host=null, mode.duration set, no uptime key.
+    await harness.stub.patchState(
+      asFailoverPatch({
+        mode: "FAILOVER",
+        modeChangedAtMs: Date.now() - 3_600_000,
+        lastPingMs: Date.now() - 3_600_000,
+        autoFailover: false,
+      }),
+    );
+
+    const outageRes = await fetchHandler(
+      workerRequest("/torii-chan/health", { method: "GET" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(outageRes.status, 503);
+    const outageBody = await jsonBody(outageRes);
+    assert.equal(outageBody["status"], "down");
+    assert.equal(outageBody["active_host"], null);
+    assert.equal("uptime" in outageBody, false);
+    assert.ok(isRecord(outageBody["mode"]));
+    assert.equal(outageBody["mode"]["current"], "FAILOVER");
+    assert.equal(outageBody["mode"]["auto_failover"], false);
+    assert.equal(typeof outageBody["mode"]["duration"], "string");
+    assert.ok(isRecord(outageBody["hosts"]) && isRecord(outageBody["hosts"]["sbc"]));
+    assert.equal(outageBody["hosts"]["sbc"]["status"], "offline");
+    assert.equal(typeof outageBody["hosts"]["sbc"]["last_seen_ago"], "string");
+    assert.equal("connected_for" in outageBody["hosts"]["sbc"], false);
+    assert.deepEqual(outageBody["hosts"]["gcp"], { status: "offline" });
+
+    const outageEmbed = await embedsMod.buildStatusEmbed(env);
+    assert.equal(outageEmbed.color, embedsMod.COLOR_RED);
+    assert.equal(outageEmbed.fields?.find((f) => f.name === "Active")?.value, "🔴 DOWN (SBC & GCP offline)");
+
+    // Transitioning to GCP -> switching_to_gcp, active_host=null, mode.transition="failing_over".
+    await harness.stub.patchState(
+      asFailoverPatch({
+        mode: "NORMAL",
+        transition: "failing_over",
+        autoFailover: true,
+      }),
+    );
+    const switchingRes = await fetchHandler(
+      workerRequest("/torii-chan/health", { method: "GET" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(switchingRes.status, 503);
+    const switchingBody = await jsonBody(switchingRes);
+    assert.equal(switchingBody["status"], "switching_to_gcp");
+    assert.equal(switchingBody["active_host"], null);
+    assert.ok(isRecord(switchingBody["mode"]));
+    assert.equal(switchingBody["mode"]["current"], "NORMAL");
+    assert.equal(switchingBody["mode"]["transition"], "failing_over");
+    assert.ok(isRecord(switchingBody["hosts"]) && isRecord(switchingBody["hosts"]["sbc"]));
+    assert.equal("connected_for" in switchingBody["hosts"]["sbc"], false);
+    assert.deepEqual(switchingBody["hosts"]["gcp"], { status: "offline" });
+
+    // Transitioning back to SBC -> switching_to_sbc, active_host=null, mode.transition="failing_back", recovering SBC.
+    await harness.stub.patchState(
+      asFailoverPatch({
+        mode: "FAILOVER",
+        transition: "failing_back",
+        autoFailover: true,
+        recoveredSinceMs: Date.now() - 120_000,
+        sbcDisconnectedAtMs: null,
+      }),
+    );
+    await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "heartbeat-token", ip: "203.0.113.94" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    await harness.flushWaitUntil();
+
+    const switchingBackRes = await fetchHandler(
+      workerRequest("/torii-chan/health", { method: "GET" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(switchingBackRes.status, 503);
+    const switchingBackBody = await jsonBody(switchingBackRes);
+    assert.equal(switchingBackBody["status"], "switching_to_sbc");
+    assert.equal(switchingBackBody["active_host"], null);
+    assert.ok(isRecord(switchingBackBody["mode"]));
+    assert.equal(switchingBackBody["mode"]["current"], "FAILOVER");
+    assert.equal(switchingBackBody["mode"]["transition"], "failing_back");
+    assert.equal(switchingBackBody["mode"]["auto_failover"], true);
+    assert.ok(isRecord(switchingBackBody["hosts"]) && isRecord(switchingBackBody["hosts"]["sbc"]));
+    assert.equal(switchingBackBody["hosts"]["sbc"]["status"], "recovering");
+    assert.equal("connected_for" in switchingBackBody["hosts"]["sbc"], false);
+    assert.equal(typeof switchingBackBody["hosts"]["sbc"]["stable_for_sec"], "number");
+    assert.equal(typeof switchingBackBody["hosts"]["sbc"]["failback_in_sec"], "number");
+    assert.deepEqual(switchingBackBody["hosts"]["gcp"], { status: "offline" });
+
+    const switchingBackEmbed = await embedsMod.buildStatusEmbed(env);
+    assert.equal(switchingBackEmbed.color, embedsMod.COLOR_AMBER);
+    assert.equal(switchingBackEmbed.fields?.find((f) => f.name === "Active")?.value, "🟡 GCP -> SBC");
+    const switchingBackSbcField = switchingBackEmbed.fields?.find((f) => f.name === "SBC");
+    assert.ok(switchingBackSbcField !== undefined && switchingBackSbcField.value.includes("🟡 Recovering ("));
+
+    // Manual FAILOVER while SBC WS is online and GCP is offline -> down with "GCP offline" label.
+    await harness.stub.patchState(
+      asFailoverPatch({
+        mode: "FAILOVER",
+        transition: null,
+        recoveredSinceMs: null,
+      }),
+    );
+    const manualDownRes = await fetchHandler(
+      workerRequest("/torii-chan/health", { method: "GET" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(manualDownRes.status, 503);
+    const manualDownBody = await jsonBody(manualDownRes);
+    assert.equal(manualDownBody["status"], "down");
+    assert.equal(manualDownBody["active_host"], null);
+    assert.ok(isRecord(manualDownBody["hosts"]) && isRecord(manualDownBody["hosts"]["sbc"]));
+    assert.equal(manualDownBody["hosts"]["sbc"]["status"], "online");
+    assert.equal(typeof manualDownBody["hosts"]["sbc"]["connected_for"], "string");
+    assert.deepEqual(manualDownBody["hosts"]["gcp"], { status: "offline" });
+
+    const manualDownEmbed = await embedsMod.buildStatusEmbed(env);
+    assert.equal(manualDownEmbed.color, embedsMod.COLOR_RED);
+    assert.equal(manualDownEmbed.fields?.find((f) => f.name === "Active")?.value, "🔴 DOWN (GCP offline)");
   });
 })();

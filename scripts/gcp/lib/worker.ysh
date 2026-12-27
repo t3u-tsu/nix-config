@@ -201,8 +201,17 @@ if source-guard gcp-worker.ysh {
 
   proc worker_print_status(; st) {
     echo "Worker URL     : $[worker_url()]"
+    var svc_status = get(st, 'status', null)
+    if (type(svc_status) === 'Str' and svc_status !== '') {
+      echo "Status         : ${svc_status}"
+    }
     echo "Active Host    : $[worker_fmt_val(get(st, 'activeHost', null))]"
     echo "Mode           : $[worker_fmt_val(get(st, 'mode', null))]"
+
+    var mode_dur = get(st, 'modeDurationSec', null)
+    if (type(mode_dur) === 'Int' or type(mode_dur) === 'Float') {
+      echo "Mode Duration  : $[worker_fmt_duration(mode_dur)]"
+    }
 
     var transition = get(st, 'transition', null)
     if (type(transition) === 'Str' and transition !== '') {
