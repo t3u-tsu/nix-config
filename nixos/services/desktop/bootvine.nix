@@ -40,8 +40,11 @@ in
     services.bootvine = {
       enable = true;
       kmscon.enable = true;
-      # Keep bootvine on VT until initrd GPU driver loading finishes, avoiding a mid-boot blackout.
-      phases.initrdModuleLoading.terminal = "virtual-terminal";
+      # Start kmscon in stage 2 to avoid a race with initrd switch-root and keep initrd smaller.
+      phases = {
+        initrdModuleLoading.terminal = "virtual-terminal";
+        initrdStartup.terminal = "virtual-terminal";
+      };
     };
 
     services.kmscon.config = {
