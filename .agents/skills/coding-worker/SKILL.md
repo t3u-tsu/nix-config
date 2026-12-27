@@ -1,13 +1,13 @@
 ---
 name: coding-worker
 description: >-
-  Delegate implementation, refactoring, investigation, documentation, and review tasks to external workers (pi, dsh, codewhale) via .agents/skills/coding-worker/scripts/run.ysh to combine non-Gemini model strengths.
+  Delegate implementation, refactoring, investigation, documentation, and review tasks to external workers (pi, dsh) via .agents/skills/coding-worker/scripts/run.ysh to combine non-Gemini model strengths.
   Proactively use on an equal footing with subagents without waiting for explicit user requests.
 ---
 
 # Coding Worker
 
-[scripts/run.ysh](scripts/run.ysh) を用いて外部ワーカー (`pi`, `dsh`, `codewhale`)にコード実装・リファクタリング・原因調査・設計検証・ドキュメント作成・レビューを委譲する手順．ユーザーの明示的な指示を待たず，内蔵サブエージェント (`invoke_subagent`)と同列の手段として自律的にディスパッチし，Gemini 以外のモデルの特性を組み合わせる．親セッション専用であり，サブエージェントや `run.ysh` で起動されたワーカー自身は本スキルを実行しない．複数の独立タスクを並列ディスパッチする際の判断基準は `dispatching-parallel-agents` スキル (`~/.agents/skills/dispatching-parallel-agents/`)を参照．
+[scripts/run.ysh](scripts/run.ysh) を用いて外部ワーカー (`pi`, `dsh`)にコード実装・リファクタリング・原因調査・設計検証・ドキュメント作成・レビューを委譲する手順．ユーザーの明示的な指示を待たず，内蔵サブエージェント (`invoke_subagent`)と同列の手段として自律的にディスパッチし，Gemini 以外のモデルの特性を組み合わせる．親セッション専用であり，サブエージェントや `run.ysh` で起動されたワーカー自身は本スキルを実行しない．複数の独立タスクを並列ディスパッチする際の判断基準は `dispatching-parallel-agents` スキル (`~/.agents/skills/dispatching-parallel-agents/`)を参照．
 
 ## 基本使用方法
 
@@ -44,7 +44,7 @@ cd .worktrees/<topic>/main && TASK_ID="worker-b" .agents/skills/coding-worker/sc
 
 | 変数 | デフォルト | 説明 |
 | :--- | :--- | :--- |
-| `WORKER` | `pi` | 使用するワーカーバックエンド (`pi`, `dsh`, `codewhale`)． |
+| `WORKER` | `pi` | 使用するワーカーバックエンド (`pi`, `dsh`)． |
 | `TASK_ID` | (空) | タスク識別子を指定してセッションを個別に保存する (`[a-zA-Z0-9._-]` 以外の文字は `_` に置換される)． |
 | `CONTINUE` | `0` | `1` (文字列 `'1'` のみ有効)でセッションを継続する (`TASK_ID` 併用時はそのタスク，未指定時は直前セッション)． |
 | `READ_ONLY` | `0` | `1` (`true` / `yes` 可)で `--read-only` モードを有効化する (`worker=pi` 専用)． |

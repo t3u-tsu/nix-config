@@ -1,9 +1,9 @@
 #!/usr/bin/env ysh
 #
-# Delegate a coding task to an external worker (pi, dsh, codewhale).
+# Delegate a coding task to an external worker (pi, dsh).
 # Usage: ./run.ysh [--read-only] "<prompt in English>"
 # Environment:
-#   WORKER       (default: pi; options: pi, dsh, codewhale)
+#   WORKER       (default: pi; options: pi, dsh)
 #   TASK_ID      (optional task label to group turns, e.g. "feat-dns")
 #   CONTINUE     (set to 1 to continue session; with TASK_ID resumes that task, otherwise resumes last session)
 #   EXTRA_FLAGS  (extra flags forwarded to the worker)
@@ -59,20 +59,6 @@ func extract_dsh_session(paths) {
     }
   }
   return ('')
-}
-
-func extract_codewhale_session(path) {
-  if (not file_exists(path)) { return ('') }
-  var text = ''
-  try { read --all (&text) < $path }
-  if failed { return ('') }
-  var found = ''
-  for line in (text.lines()) {
-    if (line ~ / ('resumed ')? 'session: ' <capture [0-9 a-f]{8} [0-9 a-f]* as sid> /) {
-      setvar found = _group('sid')
-    }
-  }
-  return (found)
 }
 
 proc stream_pi_events(log_file, resp_file) {
@@ -317,25 +303,8 @@ proc main(; argv) {
         setvar session_id = dsh_session_id
       }
     }
-    ('codewhale') {
-      var cw_args = ['--auto']
-      if (session_id !== '' and (is_resumed or continue_flag === '1')) {
-        call cw_args->extend(['--session-id', session_id])
-      } elif (continue_flag === '1') {
-        call cw_args->extend(['--continue'])
-      }
-      try {
-        codewhale exec @cw_args @extra_args -- $prompt < /dev/null > $resp_file 2>> $log_file
-      }
-      setvar exit_code = _error.code
-
-      var cw_session_id = extract_codewhale_session(log_file)
-      if (cw_session_id !== '') {
-        setvar session_id = cw_session_id
-      }
-    }
     (else) {
-      echo "Unknown worker: ${worker} (supported: pi, dsh, codewhale)" >&2
+      echo "Unknown worker: ${worker} (supported: pi, dsh)" >&2
       exit 1
     }
   }
