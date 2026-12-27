@@ -10,7 +10,7 @@
 #   ysh scripts/nebula/rotate-ca.ysh [CA_DIR]
 #
 #   CA_DIR defaults to ~/.nebula-ca. The node list and subnet are loaded from
-#   lib/nebula-fleet.nix by scripts/nebula/lib/fleet.ysh.
+#   lib/fleet.nix by scripts/nebula/lib/fleet.ysh.
 #
 # Re-importing the new certs into agenix is a separate step:
 #   ysh scripts/nebula/import-secrets.ysh "$CA_DIR"
@@ -98,7 +98,7 @@ proc main(; argv) {
   }
 
   if (not load_fleet_from_nix()) {
-    die 'failed to load the Nebula fleet from lib/nebula-fleet.nix'
+    die 'failed to load the Nebula fleet from lib/fleet.nix'
   }
 
   var subnet = FLEET_SUBNET

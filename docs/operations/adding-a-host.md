@@ -67,19 +67,27 @@ sed -i "s|# age.rekey.hostPubkey = \"SSH_HOST_PUBKEY\";|age.rekey.hostPubkey = \
 ```
 
 - `hosts/<hostname>/hardware.nix` のデバイスパスは必要に応じて `/dev/disk/by-id/` へ置き換える．
-- `hosts/<hostname>/services/nebula.nix` は個別調整が必要な場合のみ触る (`my.networking.nebula.enable = true` で [lib/nebula-fleet.nix](../../lib/nebula-fleet.nix) の設定が自動適用される)．
-- [flake/hosts.nix](../../flake/hosts.nix) の `fleet` へホストを登録する．SBC 制約は `profile` ではなく `extraModules`，複数起動媒体は `variants` で扱う ([設計メモ](../architecture/design-notes.md))．
-- [lib/nebula-fleet.nix](../../lib/nebula-fleet.nix) の `nodes` へ登録し，`octet` を割り当て IP の第 4 オクテットと一致させる (NixOS 設定と運用スクリプトの双方が参照)．
+- `hosts/<hostname>/services/nebula.nix` は個別調整が必要な場合のみ触る (`my.networking.nebula.enable = true` で [lib/fleet.nix](../../lib/fleet.nix) の設定が自動適用される)．
+- [lib/fleet.nix](../../lib/fleet.nix) の `hosts` と `hostOrder` へホストを登録し，`nebula.octet` を割り当て IP の第 4 オクテットと一致させる (NixOS 設定・デプロイ対象・Nebula 運用スクリプトのすべてが参照する)．SBC 制約は `profile` ではなく `extraModules`，複数起動媒体は `variants` で扱う ([設計メモ](../architecture/design-notes.md))．
 
 ```nix
-# flake/hosts.nix (fleet)
-<hostname> = {
-  system = "x86_64-linux";
-  profile = "tower-server";
+# lib/fleet.nix
+hosts = {
+  # ...
+  <hostname> = {
+    system = "x86_64-linux";
+    profile = "tower-server";
+    nebula = {
+      octet = X;
+      groups = [ "mgmt" ];
+    };
+  };
 };
 
-# lib/nebula-fleet.nix (nodes)
-<hostname> = mkNode X [ "mgmt" ];
+hostOrder = [
+  # ...
+  "<hostname>"
+];
 ```
 
 ## 3. シークレットの登録と再暗号化 (作業機)

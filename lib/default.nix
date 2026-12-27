@@ -3,6 +3,7 @@
   overlays ? [ ],
 }:
 let
+  inherit (import ./fleet.nix) defaultUser;
   inherit (inputs)
     nixpkgs
     home-manager
@@ -17,7 +18,7 @@ in
     {
       name,
       system,
-      username ? "t3u",
+      username ? defaultUser,
       profile,
       extraModules ? [ ],
     }:

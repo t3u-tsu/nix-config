@@ -1,4 +1,4 @@
-# Register this host in lib/nebula-fleet.nix to assign its IP and groups.
+# Register this host's nebula block in lib/fleet.nix to assign its IP and groups.
 _:
 
 {

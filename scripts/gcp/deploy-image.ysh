@@ -83,6 +83,8 @@ proc main(; argv) {
     }
   }
 
+  age_swap_guard "${_this_dir}/deploy-image.ysh" @[argv]
+
   for cmd in (['tofu', 'gcloud', 'nix']) {
     require_cmd $cmd
   }

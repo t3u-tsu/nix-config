@@ -9,7 +9,7 @@ let
   serviceUser = "nebula-${networkName}";
 
   cfg = config.my.networking.nebula;
-  fleet = import ../../lib/nebula-fleet.nix;
+  fleet = (import ../../lib/fleet.nix).nebula;
   nodeInfo = fleet.nodes.${config.networking.hostName} or null;
 
   inboundRules = [

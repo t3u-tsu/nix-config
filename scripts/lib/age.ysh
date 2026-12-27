@@ -1,0 +1,349 @@
+#!/usr/bin/env ysh
+#
+# age identity handling, runtime swap/cleanup hardening, and atomic encryption/decryption.
+#
+# Sourced, never executed:
+#   source $_this_dir/../lib/age.ysh
+
+if source-guard lib-age.ysh {
+  ulimit -c 0
+  umask 077
+
+  const _AGE_LIB_DIR = _this_dir
+
+  source $_AGE_LIB_DIR/common.ysh
+  source $_AGE_LIB_DIR/ui.ysh
+
+  var AGE_KEY_DIR = ''
+  var AGE_KEY_PATH = ''
+  var _age_tmp_key_path = ''
+  var _age_temp_files = []
+  var _age_trap_installed = false
+
+  proc age_cleanup() {
+    push-registers {
+      if (_age_tmp_key_path !== '') {
+        try { rm -f -- $_age_tmp_key_path }
+        setglobal _age_tmp_key_path = ''
+      }
+      if (AGE_KEY_PATH !== '') {
+        try { rm -f -- $AGE_KEY_PATH }
+        setglobal AGE_KEY_PATH = ''
+      }
+      if (len(_age_temp_files) > 0) {
+        try { rm -f -- @_age_temp_files }
+        call _age_temp_files->clear()
+      }
+    }
+  }
+
+  proc age_install_cleanup_trap() {
+    if (_age_trap_installed) {
+      return
+    }
+    setglobal _age_trap_installed = true
+    trap --add EXIT { age_cleanup }
+    trap --add INT { exit 130 }
+    trap --add TERM { exit 143 }
+    trap --add HUP { exit 129 }
+    trap --add QUIT { exit 131 }
+  }
+
+  proc age_register_temp(path) {
+    age_install_cleanup_trap
+    call _age_temp_files->append(path)
+  }
+
+  # Longest-prefix mount lookup from /proc/mounts. Kernel escapes whitespace in
+  # mount points, so paths containing spaces safely fall back to "/".
+  func age_mount_entry(path) {
+    var mounts = ''
+    try { read --all (&mounts) < /proc/mounts }
+    if failed {
+      return (null)
+    }
+    var best = null
+    for line in (mounts.lines()) {
+      var fields = line.split(u' ')
+      if (len(fields) < 4) {
+        continue
+      }
+      var point = fields[1]
+      var matches = false
+      if (point === '/') {
+        setvar matches = path.startsWith('/')
+      } elif (path === point or path.startsWith(point ++ '/')) {
+        setvar matches = true
+      }
+      if (matches) {
+        if (best === null) {
+          setvar best = { point, fstype: fields[2], options: fields[3] }
+        } elif (len(point) > len(best.point)) {
+          setvar best = { point, fstype: fields[2], options: fields[3] }
+        }
+      }
+    }
+    return (best)
+  }
+
+  func age_mount_has_option(entry, name) {
+    if (entry === null) {
+      return (false)
+    }
+    return (entry.options.split(u',').indexOf(name) >= 0)
+  }
+
+  func _age_forbidden_key_dir(dir) {
+    if (dir === '/dev/shm' or dir.startsWith('/dev/shm/')) {
+      return (true)
+    }
+    return (['/', '/run', '/dev', '/tmp', '/var', '/home'].indexOf(dir) >= 0)
+  }
+
+  func age_safe_key_dir(dir) {
+    if (dir === '' or _age_forbidden_key_dir(dir)) {
+      return (false)
+    }
+    var entry = age_mount_entry(dir)
+    if (entry === null or entry.fstype !== 'tmpfs') {
+      return (false)
+    }
+    return (age_mount_has_option(entry, 'noswap'))
+  }
+
+  # Re-exec under a systemd user scope with MemorySwapMax=0 so neither the
+  # identity file nor the process memory can reach unencrypted swap.
+  proc age_swap_guard(caller, ...args) {
+    if (get(ENV, 'AGENIX_SWAP_GUARD', '') === '1') {
+      return
+    }
+    var failure = ''
+    if (not command_exists('systemd-run')) {
+      setvar failure = 'systemd-run not found'
+    }
+    var ysh_exe = ''
+    if (failure === '') {
+      shopt --unset verbose_errexit {
+        try { setvar ysh_exe = $(command -v ysh 2>/dev/null) }
+      }
+      if failed {
+        setvar failure = 'cannot locate ysh'
+      }
+    }
+    if (failure === '') {
+      # A probe separates a scope that never started from a child that ran and
+      # failed on its own; the child's status must reach the caller unchanged.
+      try { systemd-run --user --scope --quiet -p MemorySwapMax=0 true }
+      if failed {
+        setvar failure = 'could not enter a no-swap systemd scope'
+      }
+    }
+    if (failure === '') {
+      try {
+        systemd-run --user --scope --quiet --setenv=AGENIX_SWAP_GUARD=1 \
+          -p MemorySwapMax=0 -- $ysh_exe $caller @[args]
+      }
+      if failed {
+        exit $[_error.code]
+      }
+      exit 0
+    }
+    if (get(ENV, 'AGENIX_REQUIRE_SWAP_GUARD', '') === '1') {
+      log_die "${failure}; refusing to expose the master identity to swap"
+    }
+    log_warn "${failure}; the master identity may be swappable"
+  }
+
+  func age_extract_identity(text) {
+    for line in (text.lines()) {
+      var candidate = line.trim()
+      if (
+        candidate ~ / %start 'AGE-SECRET-KEY-1' ['QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L']{58} %end / or
+        candidate ~ / %start 'AGE-SECRET-KEY-PQ-1' ['QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L']{58,} %end / or
+        candidate ~ / %start 'AGE-PLUGIN-' [A-Z 0-9 '-']+ '-1' ['QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L']{16,} %end /
+      ) {
+        return (candidate)
+      }
+    }
+    return ('')
+  }
+
+  proc age_install_identity(identity) {
+    if (identity === '') {
+      log_die 'empty age identity'
+    }
+    var key_dir = get(ENV, 'AGENIX_MASTER_KEY_DIR', '')
+    if (key_dir === '') {
+      setvar key_dir = '/run/agenix-master'
+    }
+    if (not key_dir.startsWith('/')) {
+      log_die "identity directory must be absolute: ${key_dir}"
+    }
+    for part in (key_dir.split(u'/')) {
+      if (part === '..') {
+        log_die "identity directory must not contain '..': ${key_dir}"
+      }
+    }
+    if test --symlink $key_dir {
+      log_die "refusing symlinked identity directory: ${key_dir}"
+    }
+
+    var canonical = ''
+    shopt --unset verbose_errexit {
+      try { setvar canonical = $(realpath -m -- $key_dir) }
+    }
+    if failed {
+      log_die "cannot resolve identity directory: ${key_dir}"
+    }
+    setvar key_dir = canonical.trim()
+    if (_age_forbidden_key_dir(key_dir)) {
+      log_die "refusing to use system or shared directory as identity storage: ${key_dir}"
+    }
+    var allow_unsafe = get(ENV, 'AGENIX_MASTER_KEY_DIR_ALLOW_UNSAFE', '') === '1'
+    var entry = age_mount_entry(key_dir)
+    if (not allow_unsafe) {
+      if (entry === null or entry.fstype !== 'tmpfs') {
+        var fstype = 'unknown'
+        if (entry !== null) {
+          setvar fstype = entry.fstype
+        }
+        log_die "refusing non-tmpfs identity directory: ${key_dir} (${fstype}); set AGENIX_MASTER_KEY_DIR_ALLOW_UNSAFE=1 to override"
+      }
+      if (not age_mount_has_option(entry, 'noswap')) {
+        log_die "identity directory ${key_dir} is not mounted with noswap; apply nixos/security/agenix.nix or set AGENIX_MASTER_KEY_DIR_ALLOW_UNSAFE=1"
+      }
+    }
+
+    if ! test --dir $key_dir {
+      try { mkdir -p $key_dir }
+      if failed {
+        log_die "cannot create ${key_dir}; apply nixos/security/agenix.nix or set AGENIX_MASTER_KEY_DIR"
+      }
+    }
+    if ! test -w $key_dir {
+      log_die "${key_dir} is not writable; apply nixos/security/agenix.nix or set AGENIX_MASTER_KEY_DIR"
+    }
+    shopt --unset verbose_errexit {
+      try { setvar canonical = $(realpath -m -- $key_dir) }
+    }
+    if failed {
+      log_die "cannot resolve identity directory: ${key_dir}"
+    }
+    setvar key_dir = canonical.trim()
+    if (not age_safe_key_dir(key_dir) and not allow_unsafe) {
+      var mount_check = age_mount_entry(key_dir)
+      if (mount_check !== null and mount_check.fstype === 'tmpfs' and not age_mount_has_option(mount_check, 'noswap')) {
+        log_die "identity directory ${key_dir} is not mounted with noswap; apply nixos/security/agenix.nix or set AGENIX_MASTER_KEY_DIR_ALLOW_UNSAFE=1"
+      }
+      log_die "refusing unsafe identity directory: ${key_dir}"
+    }
+    chmod 700 $key_dir
+
+    setglobal AGE_KEY_DIR = key_dir
+    setglobal AGE_KEY_PATH = AGE_KEY_DIR ++ '/master-key.txt'
+
+    var mount_entry = age_mount_entry(key_dir)
+    if (not age_mount_has_option(mount_entry, 'noswap')) {
+      log_warn "${key_dir} is not mounted with noswap; the master identity may be swappable"
+    }
+
+    age_install_cleanup_trap
+
+    var tmp_path = ''
+    shopt --unset verbose_errexit {
+      try { setvar tmp_path = $(mktemp -- "${AGE_KEY_DIR}/master-key.XXXXXX") }
+    }
+    if (tmp_path === '') {
+      log_die "cannot create a temporary file in ${key_dir}"
+    }
+    setglobal _age_tmp_key_path = tmp_path
+    try { write -- $identity > $_age_tmp_key_path }
+    if failed {
+      log_die "cannot write ${AGE_KEY_PATH}"
+    }
+    chmod 400 $_age_tmp_key_path
+    mv -fT -- $_age_tmp_key_path $AGE_KEY_PATH
+    setglobal _age_tmp_key_path = ''
+    chmod 400 $AGE_KEY_PATH
+  }
+
+  func age_primary_recipient(key_path) {
+    if (key_path === '' or not command_exists('age-keygen')) {
+      return ('')
+    }
+    var pubkey = ''
+    shopt --unset verbose_errexit {
+      try { setvar pubkey = $(age-keygen -y $key_path 2>/dev/null) }
+    }
+    if failed {
+      return ('')
+    }
+    return (pubkey.trim())
+  }
+
+  # Streams the identity via stdin so no key material ever lands on disk or /dev/shm.
+  func age_decrypt_file(path, identity) {
+    if (path === '' or identity === '' or not file_exists(path) or not command_exists('age')) {
+      return ('')
+    }
+    var plaintext = ''
+    shopt --unset verbose_errexit {
+      try {
+        setvar plaintext = $(write -- $identity | age -d -i - $path 2>/dev/null)
+      }
+    }
+    if failed {
+      return ('')
+    }
+    return (plaintext)
+  }
+
+  proc _age_encrypt_atomic(target, recipient; ; source='', text=null) {
+    age_install_cleanup_trap
+    if (not command_exists('age')) {
+      error "required tool 'age' not found; run within nix develop, or add it to PATH" (code=1)
+    }
+    var dir = parent_dir(target)
+    var tmp = ''
+    shopt --unset verbose_errexit {
+      try { setvar tmp = $(mktemp -- "${dir}/.age-tmp.XXXXXX") }
+    }
+    if (tmp === '') {
+      error "cannot create temporary file in ${dir}" (code=1)
+    }
+    age_register_temp $tmp
+    var code = 0
+    if (text !== null) {
+      shopt --unset verbose_errexit {
+        try { write --end '' -- $text | age -r $recipient -o $tmp }
+      }
+      if failed {
+        setvar code = _error.code
+        rm -f -- $tmp
+        error "age failed to encrypt ${target}" (code=code)
+      }
+    } else {
+      try { age -r $recipient -o $tmp < $source }
+      if failed {
+        setvar code = _error.code
+        rm -f -- $tmp
+        error "age failed to encrypt ${source}" (code=code)
+      }
+    }
+    chmod 644 $tmp
+    try { mv -fT -- $tmp $target }
+    if failed {
+      setvar code = _error.code
+      rm -f -- $tmp
+      error "cannot install ${target}" (code=code)
+    }
+  }
+
+  proc age_encrypt_file(; source, target, recipient) {
+    _age_encrypt_atomic $target $recipient (source=source)
+  }
+
+  proc age_encrypt_text(; text, target, recipient) {
+    _age_encrypt_atomic $target $recipient (text=text)
+  }
+}

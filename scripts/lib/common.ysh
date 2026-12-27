@@ -21,9 +21,103 @@ if source-guard lib-common.ysh {
     return (_error.code === 0)
   }
 
+  func parent_dir(path) {
+    var trimmed = path
+    while (len(trimmed) > 1 and trimmed.endsWith('/')) {
+      setvar trimmed = trimmed[:-1]
+    }
+    if (trimmed === '/') {
+      return ('/')
+    }
+    var idx = trimmed.findLast('/')
+    if (idx === -1) {
+      return ('.')
+    }
+    if (idx === 0) {
+      return ('/')
+    }
+    var parent = trimmed[:idx]
+    while (len(parent) > 1 and parent.endsWith('/')) {
+      setvar parent = parent[:-1]
+    }
+    return (parent)
+  }
+
+  func find_repo_root(start_dir) {
+    var dir = start_dir
+    if (dir === '') {
+      return ('')
+    }
+    if (not dir.startsWith('/')) {
+      var pwd = get(ENV, 'PWD', '')
+      setvar dir = "${pwd}/${dir}"
+    }
+    while (true) {
+      if (path_exists("${dir}/.git")) {
+        return (dir)
+      }
+      var parent = parent_dir(dir)
+      if (parent === dir) {
+        return ('')
+      }
+      setvar dir = parent
+    }
+  }
+
   func is_symlink(path) {
     try { test --symlink $path }
     return (_error.code === 0)
+  }
+
+  func read_file(path) {
+    var content = ''
+    try { read --all (&content) < $path } 2>/dev/null
+    if failed {
+      return (null)
+    }
+    return (content)
+  }
+
+  func current_hostname() {
+    var name = ''
+    shopt --unset verbose_errexit {
+      try { setvar name = $(hostname 2>/dev/null) }
+    }
+    return (name.trim())
+  }
+
+  func valid_hostname(name) {
+    return (name ~ / %start [a-z A-Z 0-9] [a-z A-Z 0-9 '._-']* %end /)
+  }
+
+  func json_dict(raw) {
+    if (raw.trim() === '') {
+      return (null)
+    }
+    var obj = null
+    try { setvar obj = fromJson(raw) }
+    if failed {
+      return (null)
+    }
+    if (type(obj) !== 'Dict') {
+      return (null)
+    }
+    return (obj)
+  }
+
+  func json_list(raw) {
+    if (raw.trim() === '') {
+      return ([])
+    }
+    var obj = null
+    try { setvar obj = fromJson(raw) }
+    if failed {
+      return ([])
+    }
+    if (type(obj) !== 'List') {
+      return ([])
+    }
+    return (obj)
   }
 
   func is_help_arg(arg) {

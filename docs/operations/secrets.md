@@ -12,7 +12,7 @@ agenix-rekey による暗号化シークレットの実行手順と鍵モデル�
 | 実行時復号先 | `/run/agenix/` (RAM 上) | 各ホスト起動時の復号先 |
 
 - `/run/agenix-master` は [nixos/security/agenix.nix](../../nixos/security/agenix.nix) が `noswap` 付き tmpfs でマウントし，tmpfs 以外への展開は `AGENIX_MASTER_KEY_DIR_ALLOW_UNSAFE=1` がない限り拒否する．
-- 操作スクリプト ([scripts/secrets/lib/bitwarden.ysh](../../scripts/secrets/lib/bitwarden.ysh)) は systemd user scope (`MemorySwapMax=0`) で実行し，秘密鍵とセッショントークンをディスクやスワップへ書き出さない．
+- 操作スクリプト ([scripts/lib/bitwarden.ysh](../../scripts/lib/bitwarden.ysh) / [scripts/lib/age.ysh](../../scripts/lib/age.ysh)) は systemd user scope (`MemorySwapMax=0`) で実行し，秘密鍵とセッショントークンをディスクやスワップへ書き出さない．
 - `trap` (EXIT/INT/TERM/HUP/QUIT) により，一時ファイルは終了・エラー・割り込みのいずれでも即時削除する．
 
 ## 日常操作
@@ -117,10 +117,9 @@ CA の再作成は `just nebula rotate-ca` ([scripts/nebula/rotate-ca.ysh](../..
 
 ### ホストの失効
 
-1. `hosts/<hostname>/` を削除し，[flake/hosts.nix](../../flake/hosts.nix) の `fleet` から該当エントリを削除する．
-2. [lib/nebula-fleet.nix](../../lib/nebula-fleet.nix) の `nodes` から該当ホストを削除する ([scripts/nebula/lib/fleet.ysh](../../scripts/nebula/lib/fleet.ysh) が同じ値を読む)．
-3. `secrets/master/hosts/<hostname>/`, `secrets/rekeyed/hosts/<hostname>/`, `secrets/rekeyed/home/<hostname>/` を削除する．
-4. `just secret rekey` を実行して破棄ホスト向けの再暗号化ファイルを消去する．
+1. `hosts/<hostname>/` を削除し，[lib/fleet.nix](../../lib/fleet.nix) の `hosts` と `hostOrder` から該当ホストを削除する (NixOS 設定・デプロイ対象・Nebula 運用スクリプトのすべてが同じ定義を読む)．
+2. `secrets/master/hosts/<hostname>/`, `secrets/rekeyed/hosts/<hostname>/`, `secrets/rekeyed/home/<hostname>/` を削除する．
+3. `just secret rekey` を実行して破棄ホスト向けの再暗号化ファイルを消去する．
 
 ## デスクトップキーリング (oo7)
 

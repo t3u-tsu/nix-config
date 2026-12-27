@@ -1,0 +1,32 @@
+#!/usr/bin/env ysh
+
+source $_this_dir/common.ysh
+
+if source-guard lib-nix.ysh {
+  func nix_eval_json_file(nix_file, out; attr='') {
+    if (not file_exists(nix_file)) {
+      echo "ERROR: ${nix_file} not found" >&2
+      return (false)
+    }
+    if (not command_exists('nix')) {
+      echo "ERROR: nix is required to evaluate ${nix_file}; run within nix develop" >&2
+      return (false)
+    }
+    var parsed = null
+    shopt --unset verbose_errexit {
+      try {
+        if (attr === '') {
+          nix eval --json --file $nix_file | json read (&parsed)
+        } else {
+          nix eval --json --file $nix_file $attr | json read (&parsed)
+        }
+      }
+    }
+    if failed {
+      echo "ERROR: failed to evaluate ${nix_file} as JSON: $[get(_error, 'message', 'nix eval failed')]" >&2
+      return (false)
+    }
+    call out->setValue(parsed)
+    return (true)
+  }
+}

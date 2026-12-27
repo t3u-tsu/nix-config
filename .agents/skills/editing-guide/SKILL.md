@@ -37,4 +37,4 @@ description: パッケージ，モジュール，サービス，プロファイ�
 ## 新プロファイルを追加するとき
 
 1. `nixos/profiles/<name>/default.nix` を作成し，役割共通の設定を集約する．
-2. 使うホストの [flake/hosts.nix](../../../flake/hosts.nix) で `profile = "<name>";` を指定する．
+2. 使うホストの [lib/fleet.nix](../../../lib/fleet.nix) で `profile = "<name>";` を指定する．

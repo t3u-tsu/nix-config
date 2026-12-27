@@ -1,0 +1,172 @@
+#!/usr/bin/env ysh
+
+source $_this_dir/../lib/common.ysh
+source $_this_dir/../lib/nix.ysh
+
+const ACTIONS = {
+  'list': true,
+  'switch': true,
+  'test': true,
+  'boot': true,
+  'dry-activate': true,
+  'build': true,
+}
+
+const SYSTEM_ARCH = {
+  'aarch64-linux': 'aarch64',
+  'x86_64-linux': 'x86_64',
+}
+
+proc usage() {
+  echo 'Usage: ysh scripts/deploy/deploy.ysh <list | switch | test | boot | dry-activate | build> [host] [--flake <path>] [--] [nixos-rebuild args...]'
+  echo 'Environment: FLAKE=<path> (default: repo root), DEPLOY_SKIP_ARCH_CHECK=1 (skip remote uname -m check)'
+}
+
+proc validate_flake(; value) {
+  if (value === '') {
+    die '--flake requires a non-empty path'
+  }
+  if (value.startsWith('-')) {
+    die "--flake path must not start with '-': ${value}"
+  }
+  if (value.contains('#')) {
+    die "--flake path must not contain '#': ${value}"
+  }
+}
+
+func load_deploy(flake) {
+  var nix_file = "${flake}/lib/fleet.nix"
+  var deploy = null
+  if (not nix_eval_json_file(nix_file, &deploy, attr='deploy')) {
+    die "failed to load deploy targets from ${nix_file}"
+  }
+  if (type(deploy) !== 'Dict') {
+    die "deploy targets in ${nix_file} must be an attribute set"
+  }
+  return (deploy)
+}
+
+proc list_hosts(; deploy) {
+  var order = get(deploy, 'order', [])
+  var targets = get(deploy, 'targets', {})
+  echo 'Allowlisted remote deploy hosts:'
+  for name in (order) {
+    var entry = get(targets, name, {})
+    echo "  ${name} -> $[get(entry, 'target')]"
+  }
+}
+
+proc verify_remote_arch(; host, target, system) {
+  var expected = get(SYSTEM_ARCH, system, '')
+  if (expected === '') {
+    die "unsupported target system '${system}' for ${host}"
+  }
+  var remote = ''
+  shopt --unset verbose_errexit {
+    try {
+      setvar remote = $(ssh -o BatchMode=yes -o ConnectTimeout=10 $target uname -m)
+    }
+  }
+  if failed {
+    die "failed to verify remote architecture on ${target} before deploying ${host}"
+  }
+  setvar remote = remote.trim()
+  if (remote !== expected) {
+    die "architecture mismatch for ${host} (${target}): expected ${expected} (${system}), got '${remote}' (failover VM may be active on this IP)"
+  }
+}
+
+proc main(; argv) {
+  var flake = get(ENV, 'FLAKE', '')
+  var positionals = []
+  var i = 0
+  var argc = len(argv)
+  while (i < argc) {
+    var arg = argv[i]
+    if (arg === '--') {
+      call positionals->extend(argv[i + 1:])
+      break
+    } elif (arg === '--flake') {
+      if (i + 1 >= argc) {
+        die '--flake requires a path'
+      }
+      validate_flake (argv[i + 1])
+      setvar flake = argv[i + 1]
+      setvar i = i + 1
+    } elif (arg.startsWith('--flake=')) {
+      validate_flake (arg[8:])
+      setvar flake = arg[8:]
+    } elif (arg === '-h' or arg === '--help') {
+      usage
+      exit 0
+    } else {
+      call positionals->append(arg)
+    }
+    setvar i = i + 1
+  }
+  if (flake === '') {
+    setvar flake = find_repo_root(_this_dir)
+    if (flake === '') {
+      setvar flake = '.'
+    }
+  }
+  validate_flake (flake)
+  if (len(positionals) === 0) {
+    usage >&2
+    exit 1
+  }
+
+  var action = positionals[0]
+  if (not get(ACTIONS, action, false)) {
+    die "unknown action '${action}'"
+  }
+
+  var deploy = load_deploy(flake)
+  var order = get(deploy, 'order', [])
+  var targets = get(deploy, 'targets', {})
+
+  if (action === 'list') {
+    list_hosts (deploy)
+    return
+  }
+  if (len(positionals) < 2) {
+    die "action '${action}' requires a host; run 'just deploy list' to see allowlisted hosts"
+  }
+
+  var host = positionals[1]
+  var entry = get(targets, host, null)
+  if (entry === null) {
+    echo "ERROR: host '${host}' is not allowlisted for remote deployment" >&2
+    echo "Allowlisted hosts: $[join(order, ', ')]" >&2
+    exit 1
+  }
+  if (get(entry, 'mode') !== 'ssh') {
+    die $[get(entry, 'reason', "host '${host}' is not a remote deploy target")]
+  }
+
+  var passthrough = positionals[2:]
+  var target = get(entry, 'target')
+  var extra = get(entry, 'extra', [])
+  var cmd = []
+  if (action === 'build') {
+    setvar cmd = ['nixos-rebuild', 'build', '--flake', "${flake}#${host}"]
+  } else {
+    if (get(ENV, 'DEPLOY_SKIP_ARCH_CHECK', '') !== '1') {
+      verify_remote_arch (host, target, get(entry, 'system', ''))
+    }
+    setvar cmd = [
+      'nixos-rebuild', action,
+      '--flake', "${flake}#${host}",
+      '--target-host', target,
+      '--sudo', '--ask-sudo-password'
+    ]
+  }
+  call cmd->extend(extra)
+  call cmd->extend(passthrough)
+  echo "Running: $[join(cmd, ' ')]"
+  exec @cmd
+}
+
+if is-main {
+  main (ARGV)
+}
