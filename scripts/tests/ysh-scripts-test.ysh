@@ -497,6 +497,31 @@ proc main() {
       setvar copy['gceIp'] = '1.2.3.4'
       assert [not ('gceIp' in orig)]
       assert [copy['gceIp'] === '1.2.3.4']
+
+      var st_full = {
+        status: 'healthy',
+        activeHost: 'sbc',
+        mode: 'NORMAL',
+        modeDurationSec: 3665,
+        autoFailover: true,
+      }
+      var full_out = io.captureAll(^(worker_print_status (st_full)))
+      assert [full_out.status === 0]
+      assert [full_out.stdout.contains('Status         : healthy')]
+      assert [full_out.stdout.contains('Active Host    : sbc')]
+      assert [full_out.stdout.contains('Mode           : NORMAL')]
+      assert [full_out.stdout.contains('Mode Duration  : 1h 1m')]
+
+      var st_legacy = {
+        activeHost: 'sbc',
+        mode: 'NORMAL',
+        autoFailover: true,
+      }
+      var legacy_out = io.captureAll(^(worker_print_status (st_legacy)))
+      assert [legacy_out.status === 0]
+      assert [not legacy_out.stdout.contains('Status         :')]
+      assert [not legacy_out.stdout.contains('Mode Duration  :')]
+      assert [legacy_out.stdout.contains('Mode           : NORMAL')]
     }
 
     run_case 'restart-touchpad.ysh: uses common parent_dir' {

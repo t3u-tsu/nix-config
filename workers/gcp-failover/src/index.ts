@@ -4,11 +4,16 @@ import { evaluateFailover } from "./failover.ts";
 import { isAuthorized, jsonResponse } from "./lib/auth.ts";
 import { formatDuration, isIpv4 } from "./lib/format.ts";
 import { getFailoverStub } from "./state.ts";
-import { collectLiveStatus, computeSbcLiveness, resolveActiveHost } from "./status.ts";
+import { collectLiveStatus, computeServiceHealth } from "./status.ts";
 import type {
   FailoverMode,
   FailoverPatch,
   FailoverSnapshot,
+  GcpHostHealth,
+  HealthResponseBody,
+  SbcHostHealth,
+  SbcLivenessStatus,
+  ServiceHealthState,
   WorkerEnv,
 } from "./types.ts";
 import { isRecord } from "./types.ts";
@@ -23,51 +28,133 @@ function normalizePathname(pathname: string): string {
   return pathname;
 }
 
+function formatNonOnlineSbcHealth(
+  health: Extract<ServiceHealthState, { sbcStatus: Exclude<SbcLivenessStatus, "online"> }>,
+): Exclude<SbcHostHealth, { status: "online" }> {
+  switch (health.sbcStatus) {
+    case "disconnected":
+      return {
+        status: "disconnected",
+        ...(health.lastSeenAgoSec !== null ? { last_seen_ago: formatDuration(health.lastSeenAgoSec) } : {}),
+        ...(health.failoverInSec !== null ? { failover_in_sec: health.failoverInSec } : {}),
+      };
+    case "offline":
+      return {
+        status: "offline",
+        ...(health.lastSeenAgoSec !== null ? { last_seen_ago: formatDuration(health.lastSeenAgoSec) } : {}),
+      };
+    case "recovering":
+      return {
+        status: "recovering",
+        stable_for_sec: health.recoverStableSec,
+        ...(health.failbackInSec !== null ? { failback_in_sec: health.failbackInSec } : {}),
+      };
+    case "unknown":
+      return { status: "unknown" };
+  }
+}
+
+function formatOnlineSbcHealth(health: ServiceHealthState): { status: "online"; connected_for?: string } {
+  return {
+    status: "online",
+    ...(health.sbcConnectedForSec !== null ? { connected_for: formatDuration(health.sbcConnectedForSec) } : {}),
+  };
+}
+
+function formatOnlineGcpHealth(health: ServiceHealthState): { status: "online"; connected_for?: string } {
+  return {
+    status: "online",
+    ...(health.gcpConnectedForSec !== null ? { connected_for: formatDuration(health.gcpConnectedForSec) } : {}),
+  };
+}
+
+function formatSbcHostHealth(health: ServiceHealthState): SbcHostHealth {
+  return health.sbcStatus === "online" ? formatOnlineSbcHealth(health) : formatNonOnlineSbcHealth(health);
+}
+
+function formatGcpHostHealth(health: ServiceHealthState): GcpHostHealth {
+  return health.gcpStatus === "online" ? formatOnlineGcpHealth(health) : { status: "offline" };
+}
+
+function buildHealthResponseBody(health: ServiceHealthState): HealthResponseBody {
+  const duration = health.modeDurationSec !== null ? formatDuration(health.modeDurationSec) : null;
+  const gcp = formatGcpHostHealth(health);
+
+  switch (health.status) {
+    case "healthy":
+      return {
+        status: "healthy",
+        active_host: "sbc",
+        mode: { current: "NORMAL", duration, auto_failover: health.autoFailover },
+        hosts: { sbc: formatOnlineSbcHealth(health), gcp },
+      };
+    case "failover":
+      return {
+        status: "failover",
+        active_host: "gcp",
+        mode: { current: "FAILOVER", duration, auto_failover: health.autoFailover },
+        hosts: { sbc: formatSbcHostHealth(health), gcp: formatOnlineGcpHealth(health) },
+      };
+    case "switching_to_gcp":
+      return {
+        status: "switching_to_gcp",
+        active_host: null,
+        mode: {
+          current: health.mode,
+          duration,
+          auto_failover: health.autoFailover,
+          transition: "failing_over",
+        },
+        hosts: { sbc: formatSbcHostHealth(health), gcp },
+      };
+    case "switching_to_sbc":
+      return {
+        status: "switching_to_sbc",
+        active_host: null,
+        mode: {
+          current: health.mode,
+          duration,
+          auto_failover: health.autoFailover,
+          transition: "failing_back",
+        },
+        hosts: { sbc: formatSbcHostHealth(health), gcp },
+      };
+    case "degraded":
+      return {
+        status: "degraded",
+        active_host: null,
+        mode: { current: "NORMAL", duration, auto_failover: health.autoFailover },
+        hosts: { sbc: formatNonOnlineSbcHealth(health), gcp },
+      };
+    case "down":
+      return {
+        status: "down",
+        active_host: null,
+        mode: { current: "FAILOVER", duration, auto_failover: health.autoFailover },
+        hosts: { sbc: formatSbcHostHealth(health), gcp: { status: "offline" } },
+      };
+  }
+}
+
 async function handleHealth(env: WorkerEnv): Promise<Response> {
   const stub = getFailoverStub(env);
-  const [state, sbcConn] = await Promise.all([stub.getState(), stub.getAgentConnection("sbc")]);
-  const now = Date.now();
-  const liveness = computeSbcLiveness(state, sbcConn.connected, now, loadConfig(env));
-  const healthy = state.mode === "NORMAL" && state.transition === null && liveness.status === "online";
-
-  const status =
-    state.transition === "failing_over"
-      ? "switching_to_gcp"
-      : state.transition === "failing_back"
-        ? "switching_to_sbc"
-        : state.mode === "FAILOVER"
-          ? "failover"
-          : healthy
-            ? "healthy"
-            : "degraded";
-
-  const uptime =
-    state.modeChangedAtMs !== null
-      ? formatDuration(Math.max(0, Math.floor((now - state.modeChangedAtMs) / 1000)))
-      : null;
-
-  const lastSeenAgo =
-    (liveness.status === "disconnected" || liveness.status === "offline") && liveness.ageSec !== null
-      ? formatDuration(liveness.ageSec)
-      : null;
-
-  const body = {
-    status,
-    active_host: resolveActiveHost(state),
-    sbc_status: liveness.status,
-    ...(liveness.failoverInSec !== null ? { failover_in_sec: liveness.failoverInSec } : {}),
-    ...(liveness.status === "recovering" && liveness.recoverStableSec !== null
-      ? { recover_stable_sec: liveness.recoverStableSec }
-      : {}),
-    ...(liveness.status === "recovering" && liveness.failbackInSec !== null
-      ? { failback_in_sec: liveness.failbackInSec }
-      : {}),
-    ...(lastSeenAgo !== null ? { last_seen_ago: lastSeenAgo } : {}),
-    uptime,
-    auto_failover: Boolean(state.autoFailover),
-  };
+  const [state, sbcConn, gcpConn] = await Promise.all([
+    stub.getState(),
+    stub.getAgentConnection("sbc"),
+    stub.getAgentConnection("gcp"),
+  ]);
+  const health = computeServiceHealth(
+    state,
+    sbcConn.connected,
+    gcpConn.connected,
+    Date.now(),
+    loadConfig(env),
+    sbcConn.connectedAtMs,
+    gcpConn.connectedAtMs,
+  );
+  const body = buildHealthResponseBody(health);
   return new Response(`${JSON.stringify(body, null, 2)}\n`, {
-    status: healthy ? 200 : 503,
+    status: health.httpStatus,
     headers: { "Content-Type": "application/json" },
   });
 }

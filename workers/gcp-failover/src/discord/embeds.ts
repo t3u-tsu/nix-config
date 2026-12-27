@@ -10,6 +10,7 @@ import type {
   FailoverOutcome,
   LiveDnsStatus,
   LiveSbcStatus,
+  ServiceHealthState,
   WorkerEnv,
 } from "../types.ts";
 
@@ -83,49 +84,63 @@ function formatDnsSummary(dns: LiveDnsStatus): string {
     .join("\n");
 }
 
+function formatActiveHostLabel(health: ServiceHealthState): string {
+  switch (health.status) {
+    case "healthy":
+      return "🟢 SBC";
+    case "failover":
+      return "🔴 GCP";
+    case "switching_to_gcp":
+      return "🟡 SBC -> GCP";
+    case "switching_to_sbc":
+      return "🟡 GCP -> SBC";
+    case "degraded":
+      return health.sbcStatus === "disconnected" ? "🟡 None" : "🔴 None";
+    case "down":
+      return health.sbcStatus === "offline" ? "🔴 DOWN (SBC & GCP offline)" : "🔴 DOWN (GCP offline)";
+  }
+}
+
+function healthEmbedColor(health: ServiceHealthState): number {
+  switch (health.status) {
+    case "healthy":
+      return COLOR_GREEN;
+    case "switching_to_gcp":
+    case "switching_to_sbc":
+      return COLOR_AMBER;
+    case "degraded":
+      return health.sbcStatus === "disconnected" ? COLOR_AMBER : COLOR_RED;
+    case "failover":
+    case "down":
+      return COLOR_RED;
+  }
+}
+
 export async function buildStatusEmbed(env: WorkerEnv): Promise<DiscordEmbed> {
-  const { report, state } = await collectLiveStatus(env);
+  const { report, health } = await collectLiveStatus(env);
   const { sbc, gcp, dns, thresholds } = report;
 
-  const activeHost =
-    report.activeHost === "sbc->gcp"
-      ? "🟡 SBC -> GCP"
-      : report.activeHost === "gcp->sbc"
-        ? "🟡 GCP -> SBC"
-        : report.activeHost === "gcp"
-          ? "🔴 GCP"
-          : "🟢 SBC";
   const autoText = report.autoFailover
     ? "🟢 Enabled"
     : report.nextAction.kind === "auto_resume"
       ? `🟡 Disabled (resumes in ${formatDuration(report.nextAction.inSec)})`
       : "🔴 Disabled";
-  const uptimeText =
-    state.modeChangedAtMs !== null
-      ? formatDuration(Math.max(0, Math.floor((Date.now() - state.modeChangedAtMs) / 1000)))
-      : "n/a";
+  const modeDurationText = health.modeDurationSec !== null ? formatDuration(health.modeDurationSec) : "n/a";
   const sbcLabel = formatSbcStatusLabel(sbc, thresholds.failbackStableSec);
   const gcpStatus =
     gcp.error !== null ? "🔴 Unavailable" : (GCE_STATUS_LABELS[gcp.gceStatus] ?? gcp.gceStatus);
 
-  const color =
-    report.transition !== null || sbc.status === "disconnected"
-      ? COLOR_AMBER
-      : report.mode === "NORMAL" && sbc.status === "online"
-        ? COLOR_GREEN
-        : COLOR_RED;
-
   return {
     title: "Status",
     fields: [
-      { name: "Active", value: activeHost, inline: true },
+      { name: "Active", value: formatActiveHostLabel(health), inline: true },
       { name: "Auto-Failover", value: autoText, inline: true },
-      { name: "Uptime", value: uptimeText, inline: true },
+      { name: "Mode Duration", value: modeDurationText, inline: true },
       { name: "SBC", value: sbc.ip ? `${sbcLabel}\n\`${sbc.ip}\`` : sbcLabel, inline: true },
       { name: "GCP", value: gcp.gceIp ? `${gcpStatus}\n\`${gcp.gceIp}\`` : gcpStatus, inline: true },
       { name: "DNS", value: formatDnsSummary(dns), inline: false },
     ],
-    color,
+    color: healthEmbedColor(health),
     timestamp: report.nowIso,
   };
 }
