@@ -17,10 +17,7 @@ in
     };
     supportedLocales = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [
-        "ja_JP.UTF-8/UTF-8"
-        "en_US.UTF-8/UTF-8"
-      ];
+      default = [ "all" ];
       description = "List of locales to generate";
     };
     consoleKeyMap = lib.mkOption {
