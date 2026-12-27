@@ -72,7 +72,6 @@ let
         hdd = {
           system = "aarch64-linux";
           deployMode = "ssh";
-          isSbc = true;
           extraModules = [
             ../hosts/torii-chan/sbc.nix
             ../hosts/torii-chan/fs-hdd.nix
@@ -81,7 +80,6 @@ let
         sd = {
           system = "aarch64-linux";
           deployMode = "ssh";
-          isSbc = true;
           extraModules = [
             ../hosts/torii-chan/sbc.nix
             ../hosts/torii-chan/fs-sd.nix
@@ -151,7 +149,6 @@ let
       inherit (merged) system;
       deployMode = merged.deployMode or (mkDeployMode merged.profile);
       username = merged.username or defaultUser;
-      isSbc = merged.isSbc or false;
     };
 
   hostConfigEntries =
@@ -178,18 +175,7 @@ let
         mode = "ssh";
         inherit (entry) system;
         target = "${entry.username}@${nebula.nodes.${entry.hostName}.ip}";
-        extra =
-          if entry.isSbc then
-            [
-              "--option"
-              "sandbox"
-              "false"
-              "--option"
-              "filter-syscalls"
-              "false"
-            ]
-          else
-            [ ];
+        extra = [ ];
       }
     else if entry.deployMode == "gcp-image" then
       {

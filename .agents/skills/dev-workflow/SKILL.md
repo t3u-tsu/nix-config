@@ -84,9 +84,9 @@ description: このリポジトリで設定変更を適用するときの手順�
    sudo nixos-rebuild dry-activate --flake .#<hostname>
    sudo nixos-rebuild switch --flake .#<hostname>
    ```
-   torii-chan へのリモートデプロイ (手動/SBC 用，ユーザー実行):
+   torii-chan へのリモートデプロイ (ユーザー実行):
    ```bash
-   nixos-rebuild switch --flake .#torii-chan-hdd --target-host t3u@10.0.0.1 --sudo --ask-sudo-password --option sandbox false --option filter-syscalls false
+   just deploy switch torii-chan-hdd
    ```
 
 6. コミットとプッシュ (メッセージは英語，Conventional Commits 準拠):

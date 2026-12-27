@@ -360,7 +360,7 @@ proc main() {
       assert [join(deploy.order, ',') === 'shosoin-tan,kagutsuchi-sama,sando-kun,torii-chan-hdd,torii-chan-sd']
       assert [len(deploy.targets) === 9]
       assert [deploy.targets['torii-chan-hdd'].mode === 'ssh']
-      assert [deploy.targets['torii-chan-hdd'].extra.indexOf('sandbox') >= 0]
+      assert [len(deploy.targets['torii-chan-hdd'].extra) === 0]
       assert [deploy.targets['BrokenPC'].mode === 'local']
       assert [deploy.targets['torii-chan-gcp'].mode === 'gcp-image']
       assert [deploy.targets['torii-chan-sd-installer'].mode === 'installer']
@@ -452,8 +452,9 @@ proc main() {
 
       var sbc_res = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=aarch64 ysh scripts/deploy/deploy.ysh switch torii-chan-hdd))
       assert [sbc_res.status === 0]
-      assert [sbc_res.stdout.contains('--option')]
-      assert [sbc_res.stdout.contains('filter-syscalls')]
+      assert [not sbc_res.stdout.contains('--option')]
+      assert [not sbc_res.stdout.contains(u'\nsandbox\n')]
+      assert [not sbc_res.stdout.contains('filter-syscalls')]
 
       var arch_mismatch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 ysh scripts/deploy/deploy.ysh switch torii-chan-hdd))
       assert [arch_mismatch.status === 1]
