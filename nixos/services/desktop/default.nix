@@ -13,6 +13,7 @@ in
     ./gaming.nix
     ./niri.nix
     ./greetd.nix
+    ./bootvine.nix
     ./pipewire.nix
     ./bluetooth.nix
     ./unity.nix
@@ -43,6 +44,7 @@ in
       services.desktop = {
         niri.enable = lib.mkDefault true;
         greetd.enable = lib.mkDefault true;
+        bootvine.enable = lib.mkDefault true;
         pipewire.enable = lib.mkDefault true;
         thunar.enable = lib.mkDefault true;
         graphics.enable = lib.mkDefault true;

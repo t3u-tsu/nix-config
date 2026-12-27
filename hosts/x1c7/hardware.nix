@@ -6,6 +6,7 @@ _: {
       "usb_storage"
       "sd_mod"
     ];
+    initrd.kernelModules = [ "i915" ];
     kernelModules = [ "kvm-intel" ];
 
     # Arch Wiki's zram tuning; the NixOS reclaim defaults are late enough that
