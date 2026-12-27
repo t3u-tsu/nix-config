@@ -22,9 +22,9 @@ sudo hdparm -I /dev/disk/by-label/NIXOS_HDD | grep -i "Advanced power management
 
 ## Allwinner カーネルのサンドボックス制約
 
-Allwinner H618 向けカーネルは `user_namespaces` と `seccomp BPF` のサポートが不完全で，SBC 実機上での Nix ビルドがサンドボックス環境の作成やシステムコールフィルタでエラーになる．[nixos/profiles/sbc/default.nix](../../nixos/profiles/sbc/default.nix) は SBC 実機ビルド向けに `sandbox = false`, `filter-syscalls = false` を設定する．一方，作業機 (`x86_64-linux` + binfmt) からのリモートデプロイでは作業機側の Nix が既定のサンドボックスを有効にしたまま `aarch64-linux` のビルドを行えるため，サンドボックス無効化オプションは不要である．
+Allwinner H618 向けカーネルは `user_namespaces` と `seccomp BPF` のサポートが不完全で，SBC 実機上での Nix ビルドがサンドボックス環境の作成やシステムコールフィルタでエラーになる．[nixos/profiles/sbc/default.nix](../../nixos/profiles/sbc/default.nix) は SBC 実機ビルド向けに `sandbox = false`, `filter-syscalls = false` を設定する．一方，作業マシン (`x86_64-linux` + binfmt) からのリモートデプロイでは作業マシン側の Nix が既定のサンドボックスを有効にしたまま `aarch64-linux` のビルドを行えるため，サンドボックス無効化オプションは不要である．
 
-1 GB 物理 RAM では Nix 評価や並列タスクで OOM Killer が発動しやすいため，4 GB のスワップファイルを確保し `vm.swappiness = 10` でディスクスワップへの書き出しを遅延させる．大規模評価とビルドは作業機からのリモートビルドに寄せる．
+1 GB 物理 RAM では Nix 評価や並列タスクで OOM Killer が発動しやすいため，4 GB のスワップファイルを確保し `vm.swappiness = 10` でディスクスワップへの書き出しを遅延させる．大規模評価とビルドは作業マシンからのリモートビルドに寄せる．
 
 ```bash
 just deploy switch torii-chan-hdd
