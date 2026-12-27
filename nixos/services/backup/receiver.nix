@@ -43,5 +43,7 @@ in
       inherit (cfg) group home;
       openssh.authorizedKeys.keys = cfg.authorizedKeys;
     };
+
+    services.openssh.settings.AllowUsers = [ cfg.user ];
   };
 }

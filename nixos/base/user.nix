@@ -26,7 +26,7 @@ in
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB3QNRSxPauISsWs7nob0tXfxjTsMpBEIYIjasRD9bpT t3u@BrokenPC"
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDcgVKvJVkA7KBmdO7ogwb5v9f1qUGOCiKu1CHpOLjYU t3u@x1c7"
       ];
-      description = "SSH public keys for the primary user and root";
+      description = "SSH public keys for the primary user";
     };
     shell = lib.mkOption {
       type = lib.types.package;
@@ -45,10 +45,6 @@ in
         extraGroups = lib.unique ([ "wheel" ] ++ config.my.user.extraGroups);
         shell = config.my.user.shell;
         hashedPasswordFile = config.age.secrets.user_password_hash.path;
-        openssh.authorizedKeys.keys = lib.mkIf config.services.openssh.enable config.my.user.authorizedKeys;
-      };
-
-      users.root = {
         openssh.authorizedKeys.keys = lib.mkIf config.services.openssh.enable config.my.user.authorizedKeys;
       };
     };
