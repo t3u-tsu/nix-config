@@ -14,6 +14,7 @@ in
       settings = {
         PermitRootLogin = "no";
         PasswordAuthentication = false;
+        KbdInteractiveAuthentication = false;
         MaxAuthTries = 3;
         LoginGraceTime = 30;
         ClientAliveInterval = 60;
@@ -21,6 +22,9 @@ in
         AllowUsers = [
           config.my.user.name
         ];
+        AllowAgentForwarding = false;
+        AllowTcpForwarding = false;
+        PermitTunnel = false;
       };
     };
   };
