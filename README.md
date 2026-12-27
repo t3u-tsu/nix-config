@@ -72,13 +72,15 @@ Inside `nix develop`, the [justfile](justfile) wraps these operations: `just dif
 
 Deploy to a remote machine over Nebula:
 ```bash
-nixos-rebuild switch --flake .#shosoin-tan --target-host t3u@10.0.0.4 --sudo --ask-sudo-password
+just deploy switch shosoin-tan
 ```
 
 Deploy to SBC (`torii-chan`):
 ```bash
-nixos-rebuild switch --flake .#torii-chan-hdd --target-host t3u@10.0.0.1 --build-host localhost --sudo --ask-sudo-password --option sandbox false --option filter-syscalls false
+just deploy switch torii-chan-hdd
 ```
+
+`just deploy <action> <host>` wraps `nixos-rebuild` with `--target-host`, `--sudo`, and `--ask-sudo-password` for an explicit allowlist of remote hosts; `just deploy list` prints the allowed targets. To deploy a worktree's flake from the main checkout, pass `--flake .worktrees/<topic>/main`.
 
 ## CI/CD & Automation
 

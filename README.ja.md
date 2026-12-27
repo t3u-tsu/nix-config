@@ -72,13 +72,15 @@ sudo nixos-rebuild switch --flake .#BrokenPC
 
 Nebula 経由でのリモートサーバーへのデプロイ:
 ```bash
-nixos-rebuild switch --flake .#shosoin-tan --target-host t3u@10.0.0.4 --sudo --ask-sudo-password
+just deploy switch shosoin-tan
 ```
 
 SBC (`torii-chan`)へのリモートデプロイ:
 ```bash
-nixos-rebuild switch --flake .#torii-chan-hdd --target-host t3u@10.0.0.1 --build-host localhost --sudo --ask-sudo-password --option sandbox false --option filter-syscalls false
+just deploy switch torii-chan-hdd
 ```
+
+`just deploy <action> <host>` は許可ホストを明示的に限定し，`nixos-rebuild` に `--target-host`・`--sudo`・`--ask-sudo-password` を付与して実行する．`just deploy list` でデプロイ可能なホストを確認でき，メインチェックアウトからワークツリーの Flake をデプロイする場合は `--flake .worktrees/<topic>/main` を渡す．
 
 ## CI/CD & 自動化
 

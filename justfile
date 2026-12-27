@@ -28,6 +28,9 @@ mod hardware 'just/hardware.just'
 # GCP failover instance and image deployment operations.
 mod gcp 'just/gcp.just'
 
+# Remote SSH deployment with an explicit host allowlist.
+mod deploy 'just/deploy.just'
+
 # Shortcut: Build and activate system configuration.
 switch *args:
     @just system switch "$@"
