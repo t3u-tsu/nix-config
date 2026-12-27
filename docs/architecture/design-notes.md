@@ -22,7 +22,7 @@ my.services.emergencySsh.enable = lib.mkForce false;
 
 ## `variants` による起動媒体・プラットフォームの切替
 
-- [flake/hosts.nix](../../flake/hosts.nix) の `fleet` に `variants` を定義すると (`torii-chan` の `sd-installer`, `hdd`, `sd`, `gcp`)，`mkHostConfigs` が `<hostname>-<variant>` の `nixosConfiguration` を生成する．
+- [lib/fleet.nix](../../lib/fleet.nix) の `hosts` に `variants` を定義すると (`torii-chan` の `sd-installer`, `hdd`, `sd`, `gcp`)，[flake/hosts.nix](../../flake/hosts.nix) の `mkHostConfigs` が `<hostname>-<variant>` の `nixosConfiguration` を生成する．
 - `system` 等の単一属性は媒体・プラットフォームごとに 1 つに決まるため variant 側で上書きし，`extraModules` は `(host.extraModules or []) ++ (variant.extraModules or [])` で追記する．
 - `torii-chan` の `gcp` variant は非 SBC (`x86_64-linux` VM) であるため，[hosts/torii-chan/sbc.nix](../../hosts/torii-chan/sbc.nix) はホスト直下には置かず，各 SBC variant (`sd-installer`, `hdd`, `sd`) の `extraModules` にファイルシステム差分 ([fs-hdd.nix](../../hosts/torii-chan/fs-hdd.nix), [fs-sd.nix](../../hosts/torii-chan/fs-sd.nix)) と合わせて渡す．`gcp` には [gcp.nix](../../hosts/torii-chan/gcp.nix) のみを渡す．
 - [nixos/profiles/sbc/default.nix](../../nixos/profiles/sbc/default.nix) は `fleet` の `profile` には指定せず，[hosts/torii-chan/sbc.nix](../../hosts/torii-chan/sbc.nix) から制約モジュールとして import する．ハードウェア制約をロール (`gateway` 等) と分離し，プロファイルの組み合わせ増加を防ぐためである．
@@ -44,14 +44,15 @@ my.services.emergencySsh.enable = lib.mkForce false;
 
 `mkSystem` はサーバーを含む全ホストへ [home/default.nix](../../home/default.nix) の共通設定 (シェル，CLI ツール，agenix) を注入する．どのホストでも同じ CLI 環境を維持でき，サーバー専用の構成管理も不要になる．ユーザー SSH 鍵で復号する `secrets/rekeyed/home/` (Git 署名鍵等) もこの注入で動作する．
 
-## `fleet` と `nodes` 台帳の分離
+## [lib/fleet.nix](../../lib/fleet.nix) によるフリート台帳の一元管理
 
-ビルド対象とネットワーク台帳を 2 ファイルに分け，Nix 評価対象へシェルスクリプトの依存を持ち込まない．新規ホストは両方に登録する ([新規ホスト追加手順](../operations/adding-a-host.md))．
+ビルド対象，Nebula ノード情報，デプロイ対象を純粋な Nix 式である [lib/fleet.nix](../../lib/fleet.nix) へ集約する．外部 flake 入力に依存しないため，NixOS 評価とシェルスクリプト (`nix eval --json --file lib/fleet.nix <attr>`) の双方が同一の定義を直接参照できる．新規ホストの登録は 1 か所で完結する ([新規ホスト追加手順](../operations/adding-a-host.md))．
 
-| 台帳 | 定義ファイル | 参照元 | 役割 |
-| :--- | :--- | :--- | :--- |
-| `fleet` | [flake/hosts.nix](../../flake/hosts.nix) | Nix のみ | ビルド対象 (`nixosConfigurations`) の定義 |
-| `nodes` | [lib/nebula-fleet.nix](../../lib/nebula-fleet.nix) | [nixos/networking/nebula.nix](../../nixos/networking/nebula.nix), [scripts/nebula/lib/fleet.ysh](../../scripts/nebula/lib/fleet.ysh) | Nebula 参加ノードの台帳 (`fleet.ysh` が JSON として読む) |
+| 属性 | 参照元 | 役割 |
+| :--- | :--- | :--- |
+| `hosts` | [flake/hosts.nix](../../flake/hosts.nix) | ビルド対象 (`nixosConfigurations`) と `variants` の定義 |
+| `nebula` | [nixos/networking/nebula.nix](../../nixos/networking/nebula.nix), [nixos/services/gateway/firewall.nix](../../nixos/services/gateway/firewall.nix), [scripts/nebula/lib/fleet.ysh](../../scripts/nebula/lib/fleet.ysh) | Nebula サブネットおよび参加ノード台帳 (`nodes` / `fleet`) |
+| `deploy` | [scripts/deploy/deploy.ysh](../../scripts/deploy/deploy.ysh) | デプロイ対象と実行順 (`order` / `targets`) |
 
 ## 関連ドキュメント
 

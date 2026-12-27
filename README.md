@@ -52,7 +52,7 @@ Sensitive data is isolated in a private repository ([nix-config-private](https:/
 
 ## Quick Start
 
-Available host configurations (defined in [flake/hosts.nix](flake/hosts.nix)):
+Available host configurations (defined in [lib/fleet.nix](lib/fleet.nix)):
 
 | Configuration | Role / Target Environment |
 | :--- | :--- |

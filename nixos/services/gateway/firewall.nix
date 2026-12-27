@@ -2,7 +2,7 @@
 
 let
   cfg = config.my.services.gateway;
-  minecraftHostIp = (import ../../../lib/nebula-fleet.nix).nodes.shosoin-tan.ip;
+  minecraftHostIp = (import ../../../lib/fleet.nix).nebula.nodes.shosoin-tan.ip;
 in
 {
   config = lib.mkIf cfg.enable {

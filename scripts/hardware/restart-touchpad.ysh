@@ -14,18 +14,6 @@ const PLATFORM_DIR = '/sys/bus/platform/drivers/i2c_designware'
 const I2C_DIR = '/sys/bus/i2c/drivers/i2c_hid_acpi'
 const TOUCHPAD = 'i2c-SYNA32CD:00'
 
-func resolve_parent(path) {
-  var parts = path.split('/')
-  if (len(parts) < 2) {
-    return ('.')
-  }
-  var parent = join(parts[:-1], '/')
-  if (parent === '') {
-    return ('/')
-  }
-  return (parent)
-}
-
 func find_ysh() {
   var bin = ''
   shopt --unset verbose_errexit {
@@ -41,7 +29,7 @@ func find_ysh() {
   if failed {
     return ('')
   }
-  var dir = resolve_parent(exe)
+  var dir = parent_dir(exe)
   # /proc/$$/exe resolves to the multi-call oils-for-unix binary; sibling ysh selects YSH mode.
   if (dir === '/') {
     return ('/ysh')

@@ -1,0 +1,378 @@
+#!/usr/bin/env ysh
+#
+# Bitwarden session management, in-memory agent bridge, and master identity lookup.
+#
+# Sourced, never executed:
+#   source $_this_dir/../lib/bitwarden.ysh
+
+if source-guard lib-bitwarden.ysh {
+  ulimit -c 0
+  umask 077
+
+  const _BW_LIB_DIR = _this_dir
+  const BW_AGENT_PROGRAM = _BW_LIB_DIR ++ '/bw-agent.pl'
+
+  source $_BW_LIB_DIR/common.ysh
+  source $_BW_LIB_DIR/ui.ysh
+  source $_BW_LIB_DIR/age.ysh
+
+  var BW_SESSION_TOKEN = get(ENV, 'BW_SESSION', '') or ''
+  var BW_SESSION_FROM_ENV = (BW_SESSION_TOKEN !== '')
+  var BW_SESSION_FROM_AGENT = false
+  var BW_MASTER_IDENTITY = ''
+
+  func bw_master_key_candidates() {
+    var item_name = (get(ENV, 'BW_MASTER_KEY_ITEM', '') or '').trim()
+    if (item_name !== '') {
+      return ([item_name])
+    }
+    # Older vaults used different item names; keep the fallback order stable.
+    return ([
+      'agenix-master-key',
+      'nix-config/agenix-master-key',
+      'nix-config/master-key',
+      'master-key',
+      'nix-config-master-key',
+    ])
+  }
+
+  func bw_is_session_error(stderr_text) {
+    return (stderr_text ~ / 'vault is locked' | 'not logged in' | 'session' | 'master password' ; reg_icase /)
+  }
+
+  func _bw_item_field_text(item, field) {
+    if (field === 'notes') {
+      return (get(item, 'notes', '') or '')
+    }
+    if (field === 'password') {
+      var login = get(item, 'login', {}) or {}
+      return (get(login, 'password', '') or '')
+    }
+    var fields = get(item, 'fields', []) or []
+    for f in (fields) {
+      if (get(f, 'name', '') === field) {
+        return (get(f, 'value', '') or '')
+      }
+    }
+    return ('')
+  }
+
+  # bw-agent.pl keeps the token in its own memory and never writes it to a
+  # file; each GET refreshes its inactivity timer.
+  func bw_agent_get() {
+    if (not command_exists('perl')) {
+      return ('')
+    }
+    var token = ''
+    shopt --unset verbose_errexit {
+      try { setvar token = $(perl $BW_AGENT_PROGRAM get 2>/dev/null) }
+    }
+    if failed {
+      return ('')
+    }
+    return (token.trim())
+  }
+
+  proc bw_agent_set(token) {
+    if (token === '' or not command_exists('perl')) {
+      return
+    }
+    try { env -u BW_SESSION perl $BW_AGENT_PROGRAM set - <<< $token }
+    if failed {
+      log_warn 'could not hand the Bitwarden session to the in-memory agent'
+    }
+  }
+
+  func bw_agent_status() {
+    if (not command_exists('perl')) {
+      return ('')
+    }
+    var line = ''
+    shopt --unset verbose_errexit {
+      try { setvar line = $(perl $BW_AGENT_PROGRAM status 2>/dev/null) }
+    }
+    if failed {
+      return ('')
+    }
+    return (line.trim())
+  }
+
+  proc bw_agent_lock() {
+    if (not command_exists('perl')) {
+      error "required tool 'perl' not found" (code=1)
+    }
+    try { perl $BW_AGENT_PROGRAM lock >/dev/null 2>&1 }
+    if failed {
+      error 'failed to lock Bitwarden vault via in-memory agent' (code=_error.code)
+    }
+  }
+
+  proc bw_adopt_agent_session() {
+    if (BW_SESSION_TOKEN !== '') {
+      return
+    }
+    var token = bw_agent_get()
+    if (token === '') {
+      return
+    }
+    setglobal BW_SESSION_TOKEN = token
+    setglobal BW_SESSION_FROM_ENV = false
+    setglobal BW_SESSION_FROM_AGENT = true
+    setglobal ENV.BW_SESSION = token
+  }
+
+  proc bw_forget_session() {
+    setglobal BW_SESSION_TOKEN = ''
+    setglobal BW_SESSION_FROM_ENV = false
+    setglobal BW_SESSION_FROM_AGENT = false
+    setglobal ENV.BW_SESSION = null
+  }
+
+  proc bw_clear_cached_session() {
+    var lock_err = null
+    try { bw_agent_lock }
+    if failed {
+      setvar lock_err = _error
+    }
+    bw_forget_session
+    if (lock_err !== null) {
+      error $[get(lock_err, 'message', 'failed to lock Bitwarden vault')] (code=lock_err.code)
+    }
+  }
+
+  func bw_try_session(; allow_unlock=true) {
+    var env_token = (get(ENV, 'BW_SESSION', '') or '').trim()
+    if (env_token !== '') {
+      return (env_token)
+    }
+    var agent_token = bw_agent_get()
+    if (agent_token !== '') {
+      return (agent_token)
+    }
+    if (not allow_unlock or not ui_stdin_is_tty() or not command_exists('bw')) {
+      return ('')
+    }
+
+    var status_raw = ''
+    shopt --unset verbose_errexit {
+      try { setvar status_raw = $(bw status --raw </dev/null 2>/dev/null) }
+    }
+    var status_obj = json_dict(status_raw)
+    var state = ''
+    if (status_obj !== null) {
+      setvar state = get(status_obj, 'status', '') or ''
+    }
+
+    var unlocked = ''
+    if (state === 'unauthenticated') {
+      shopt --unset verbose_errexit {
+        try { setvar unlocked = $(env -u BW_SESSION bw login --raw) }
+      }
+    } else {
+      shopt --unset verbose_errexit {
+        try { setvar unlocked = $(env -u BW_SESSION bw unlock --raw) }
+      }
+    }
+    setvar unlocked = unlocked.trim()
+    if (unlocked === '') {
+      return ('')
+    }
+    bw_agent_set $unlocked
+    return (unlocked)
+  }
+
+  func _bw_load_item(candidates; session='') {
+    var raw = ''
+    var name = ''
+    var err_msg = ''
+    var session_rejected = false
+    for candidate in (candidates) {
+      var result = null
+      # Redirect stdin from /dev/null so bw never blocks on a password prompt.
+      if (session !== '') {
+        setvar result = io.captureAll(^(BW_SESSION=$session bw get item --raw -- $candidate </dev/null))
+      } else {
+        setvar result = io.captureAll(^(bw get item --raw -- $candidate </dev/null))
+      }
+      if (result.status !== 0) {
+        setvar err_msg = result.stderr.trim()
+        if (bw_is_session_error(result.stderr)) {
+          setvar session_rejected = true
+        }
+        continue
+      }
+      setvar raw = result.stdout
+      setvar name = candidate
+      break
+    }
+    return ({ raw, name, error: err_msg, session_rejected })
+  }
+
+  func bw_try_master_identity(session; allow_sync=true) {
+    if (session === '' or not command_exists('bw')) {
+      return ('')
+    }
+    var candidates = bw_master_key_candidates()
+    var field = get(ENV, 'BW_MASTER_KEY_FIELD', '') or 'notes'
+    var loaded = _bw_load_item(candidates; session=session)
+    if (loaded.raw === '' and allow_sync and not loaded.session_rejected) {
+      shopt --unset verbose_errexit {
+        try { BW_SESSION=$session bw sync </dev/null >/dev/null 2>&1 }
+      }
+      setvar loaded = _bw_load_item(candidates; session=session)
+    }
+    if (loaded.raw === '') {
+      return ('')
+    }
+    var item = json_dict(loaded.raw)
+    setvar loaded = null
+    if (item === null) {
+      return ('')
+    }
+    var text = _bw_item_field_text(item, field)
+    setvar item = null
+    var identity = age_extract_identity(text)
+    setvar text = ''
+    return (identity)
+  }
+
+  proc bw_require_tool(name) {
+    if (not command_exists(name)) {
+      log_die "required tool '${name}' not found; run within nix develop, or add it to PATH"
+    }
+  }
+
+  proc bw_unlock() {
+    bw_require_tool 'bw'
+    if (not ui_stdin_is_tty()) {
+      log_die 'a Bitwarden session is required and stdin is not a TTY; set BW_SESSION or run interactively'
+    }
+    log_info 'unlocking Bitwarden' (stream='stderr')
+    var unlocked = ''
+    shopt --unset verbose_errexit {
+      try { setvar unlocked = $(env -u BW_SESSION bw unlock --raw) }
+    }
+    if failed {
+      log_die 'could not unlock Bitwarden; run bw login if you are logged out'
+    }
+    setvar unlocked = unlocked.trim()
+    if (unlocked === '') {
+      log_die 'bw unlock returned an empty session key'
+    }
+    setglobal BW_SESSION_TOKEN = unlocked
+    setglobal BW_SESSION_FROM_ENV = false
+    setglobal BW_SESSION_FROM_AGENT = false
+    setglobal ENV.BW_SESSION = BW_SESSION_TOKEN
+    bw_agent_set $unlocked
+  }
+
+  proc bw_login() {
+    bw_require_tool 'bw'
+    if (not ui_stdin_is_tty()) {
+      log_die 'not logged in to Bitwarden and stdin is not a TTY; run bw login first'
+    }
+    log_info 'logging in to Bitwarden' (stream='stderr')
+    var unlocked = ''
+    shopt --unset verbose_errexit {
+      try { setvar unlocked = $(env -u BW_SESSION bw login --raw) }
+    }
+    if failed {
+      log_die 'could not log in to Bitwarden'
+    }
+    setvar unlocked = unlocked.trim()
+    if (unlocked === '') {
+      log_die 'could not log in to Bitwarden'
+    }
+    setglobal BW_SESSION_TOKEN = unlocked
+    setglobal BW_SESSION_FROM_ENV = false
+    setglobal BW_SESSION_FROM_AGENT = false
+    setglobal ENV.BW_SESSION = BW_SESSION_TOKEN
+    bw_agent_set $unlocked
+  }
+
+  proc bw_session_init() {
+    bw_require_tool 'bw'
+    bw_adopt_agent_session
+    var status_raw = ''
+    shopt --unset verbose_errexit {
+      try { setvar status_raw = $(bw status --raw </dev/null) }
+    }
+    if failed {
+      log_die 'bw status failed; check that the Bitwarden CLI is configured'
+    }
+
+    var status_obj = json_dict(status_raw)
+    if (status_obj === null) {
+      log_die 'bw status returned unexpected output'
+    }
+
+    var state = get(status_obj, 'status', '') or ''
+    if (state === 'unauthenticated') {
+      bw_login
+      return
+    }
+    if (BW_SESSION_TOKEN === '') {
+      bw_unlock
+      return
+    }
+    if (state === 'locked') {
+      bw_forget_session
+      bw_unlock
+      return
+    }
+    if (state !== 'unlocked') {
+      log_warn "unexpected Bitwarden status '${state}'; using the stored session"
+    }
+    setglobal ENV.BW_SESSION = BW_SESSION_TOKEN
+  }
+
+  proc bw_fetch_master_identity() {
+    var candidates = bw_master_key_candidates()
+    var loaded = _bw_load_item(candidates)
+    if (loaded.raw === '' and loaded.session_rejected) {
+      log_warn "Bitwarden session was rejected ($[loaded.error]); unlocking again"
+      bw_unlock
+      setvar loaded = _bw_load_item(candidates)
+    }
+    var sync_ok = true
+    if (loaded.raw === '' and not loaded.session_rejected) {
+      log_info 'item not found locally; syncing Bitwarden vault (bw sync)'
+      try { bw sync </dev/null >/dev/null }
+      setvar sync_ok = (_error.code === 0)
+      if (not sync_ok) {
+        log_warn 'bw sync failed; continuing with the local cache'
+      }
+      setvar loaded = _bw_load_item(candidates)
+    }
+    if (loaded.raw === '' and BW_SESSION_FROM_ENV and not sync_ok) {
+      log_info 'stored BW_SESSION was rejected; unlocking again'
+      bw_unlock
+      setvar loaded = _bw_load_item(candidates)
+    }
+    if (loaded.raw === '') {
+      if (loaded.session_rejected) {
+        log_die "Bitwarden session is locked or expired ($[loaded.error]); run just secret unlock"
+      }
+      var tried = join(candidates, ', ')
+      log_die "could not read Bitwarden master key item (tried: ${tried}); run bw sync if it is new"
+    }
+
+    var item_name = loaded.name
+    var item = json_dict(loaded.raw)
+    setvar loaded = null
+    if (item === null) {
+      log_die "Bitwarden item '${item_name}' returned unexpected or ambiguous output; use its item ID"
+    }
+
+    var field = get(ENV, 'BW_MASTER_KEY_FIELD', '') or 'notes'
+    var text = _bw_item_field_text(item, field)
+    setvar item = null
+
+    var identity = age_extract_identity(text)
+    setvar text = ''
+    if (identity === '') {
+      log_die "item '${item_name}' field '${field}' does not contain an age identity"
+    }
+    setglobal BW_MASTER_IDENTITY = identity
+  }
+}

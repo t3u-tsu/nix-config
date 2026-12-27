@@ -265,6 +265,7 @@ proc cmd_down(; instance, zone, cf_zone, sbc_host, skip_dns, target_ip) {
 
 proc main(; argv) {
   if (len(argv) === 0 or argv[0] === '-h' or argv[0] === '--help') { usage; exit 0 }
+  age_swap_guard "${_this_dir}/failover.ysh" @[argv]
   var instance = resolve_gcp_config('GCP_INSTANCE', 'instance_name', 'torii-chan-gcp')
   var zone = resolve_gcp_config('GCP_ZONE', 'instance_zone', 'asia-northeast2-a')
   var cf_zone = get(ENV, 'CF_ZONE', 't3u.uk')

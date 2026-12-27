@@ -48,7 +48,7 @@ flowchart TD
 
 ## オーバーレイメッシュ層 (Nebula)
 
-ノードの Nebula IP とグループは [lib/nebula-fleet.nix](../../lib/nebula-fleet.nix) の `nodes` が唯一の定義元であり，NixOS 設定 ([nixos/networking/nebula.nix](../../nixos/networking/nebula.nix)) と運用スクリプト ([scripts/nebula/lib/fleet.ysh](../../scripts/nebula/lib/fleet.ysh)) が同じ値を読む．新規ノードはこの台帳へ追記し，`octet` を割り当て IP の第 4 オクテットと一致させる．
+ノードの Nebula IP とグループは [lib/fleet.nix](../../lib/fleet.nix) の `hosts.<name>.nebula` (導出された `nebula.nodes`) が唯一の定義元であり，NixOS 設定 ([nixos/networking/nebula.nix](../../nixos/networking/nebula.nix)) と運用スクリプト ([scripts/nebula/lib/fleet.ysh](../../scripts/nebula/lib/fleet.ysh)) が同じ値を読む．新規ノードはこの台帳へ追記し，`octet` を割り当て IP の第 4 オクテットと一致させる．
 
 | ホスト名 | Nebula IP | 拠点 / 内部 LAN | グループ | 役割 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -60,7 +60,7 @@ flowchart TD
 | `BrokenPC` | `10.0.0.100` | 拠点A / モバイル | `mgmt, app` | サブ機 (可搬ノートPC)，ローカル LLM 推論 |
 | `x1c7` | `10.0.0.101` | 拠点A / モバイル | `mgmt, app` | モバイルノートPC (ThinkPad X1C7) |
 
-`torii-chan-gcp` は `networking.hostName = "torii-chan"` として構築されるため，`nodes` 上は `torii-chan` の定義を共有する．
+`torii-chan-gcp` は `networking.hostName = "torii-chan"` として構築されるため，`nebula.nodes` 上は `torii-chan` の定義を共有する．
 
 `torii-chan` と `torii-chan-gcp` は `10.0.0.1` を排他共有する．ダウンストリームの設定 (Minecraft DNAT 転送先，バックアップ経路，クライアントの SSH 接続先) はすべて `10.0.0.1` を固定で参照するため，どちらが稼働していても同じアドレスを向けばよい．
 

@@ -31,8 +31,51 @@ proc main() {
 
       assert [file_exists('flake.nix')]
       assert [dir_exists('scripts')]
+      assert [path_exists('flake.nix')]
       assert [is_help_arg('--help')]
       assert [not is_help_arg('--other')]
+
+      var sample_file = "${_tmp_dir}/read-sample.txt"
+      write -- 'hello world' > $sample_file
+      assert [read_file(sample_file) === u'hello world\n']
+      assert [read_file("${_tmp_dir}/missing.txt") === null]
+
+      assert [current_hostname() !== '']
+      assert [valid_hostname('x1c7')]
+      assert [valid_hostname('torii-chan.local')]
+      assert [not valid_hostname('')]
+      assert [not valid_hostname('-bad')]
+      assert [not valid_hostname('../escape')]
+
+      var parsed_dict = json_dict('{"a": 1}')
+      assert [parsed_dict !== null and parsed_dict.a === 1]
+      assert [json_dict('[1, 2]') === null]
+      assert [json_dict('not json') === null]
+      assert [json_dict('') === null]
+
+      var parsed_list = json_list('[1, 2]')
+      assert [len(parsed_list) === 2 and parsed_list[0] === 1]
+      assert [len(json_list('{"a": 1}')) === 0]
+      assert [len(json_list('not json')) === 0]
+      assert [len(json_list('')) === 0]
+
+      assert [parent_dir('/') === '/']
+      assert [parent_dir('/ysh') === '/']
+      assert [parent_dir('/a/b/c') === '/a/b']
+      assert [parent_dir('/a/b/c/') === '/a/b']
+      assert [parent_dir('/a/b///') === '/a']
+      assert [parent_dir('relative/path') === 'relative']
+      assert [parent_dir('single') === '.']
+
+      assert [find_repo_root(repo_root) === repo_root]
+      assert [find_repo_root("${repo_root}/scripts/lib") === repo_root]
+      assert [find_repo_root('/') === '']
+      assert [find_repo_root('') === '']
+
+      var fake_root = "${_tmp_dir}/fake-repo"
+      mkdir -p "${fake_root}/nested/dir"
+      write -- 'gitdir: /nonexistent' > "${fake_root}/.git"
+      assert [find_repo_root("${fake_root}/nested/dir") === fake_root]
 
       var h = sha512_crypt_hash('pass with spaces')
       assert [h.startsWith('$6$')]
@@ -56,27 +99,236 @@ proc main() {
       assert [$(umask) === before]
     }
 
-    run_case 'secrets libs: split modules, facade, pubkey parsers, and push-registers cleanup' {
+    run_case 'bitwarden, age, agenix, ssh-vault libs: double source, parsers, and cleanup' {
       source scripts/lib/ui.ysh
       source scripts/lib/ui.ysh
-      source scripts/secrets/lib/session.ysh
+      source scripts/lib/bitwarden.ysh
+      source scripts/lib/bitwarden.ysh
+      source scripts/lib/age.ysh
+      source scripts/lib/age.ysh
+      source scripts/secrets/lib/agenix.ysh
+      source scripts/secrets/lib/agenix.ysh
       source scripts/secrets/lib/ssh-vault.ysh
-      source scripts/secrets/lib/age.ysh
-      source scripts/secrets/lib/bitwarden.ysh
-      source scripts/secrets/lib/bitwarden.ysh
+      source scripts/secrets/lib/ssh-vault.ysh
 
-      assert [agenix_bw_is_session_error('Vault Is Locked!')]
-      assert [not agenix_bw_is_session_error('network timeout')]
+      assert [bw_is_session_error('Vault Is Locked!')]
+      assert [not bw_is_session_error('network timeout')]
 
-      var master_pub = agenix_bw_master_recipient_pubkey('lib/agenix.nix')
+      assert [not age_safe_key_dir('/dev/shm')]
+      assert [not age_safe_key_dir('/dev/shm/sub')]
+      assert [not age_safe_key_dir('/run/non-noswap-sub')]
+      assert [not age_safe_key_dir('/tmp')]
+      assert [not age_safe_key_dir('/tmp/sub')]
+      assert [not age_safe_key_dir('/')]
+
+      assert [age_extract_identity('AGE-SECRET-KEY-') === '']
+      assert [age_extract_identity('AGE-SECRET-KEY-1') === '']
+      assert [age_extract_identity('AGE-SECRET-KEY-1SHORT') === '']
+      assert [age_extract_identity('AGE-SECRET-KEY-1AAAAAAAAAAAAAAAA') === '']
+      assert [age_extract_identity('AGE-SECRET-KEY-1' ++ 'B' ++ 'QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7LQPZRY9X8GF2TVDW0S3JN54KHC') === '']
+      var valid_x25519 = 'AGE-SECRET-KEY-1N5DVWD06UYGRX4CW9UV2X0Q63XKA8ELGZ08KVZT7RJGXWFA3637Q6LDEWE'
+      assert [age_extract_identity(valid_x25519) === valid_x25519]
+      var valid_pq = 'AGE-SECRET-KEY-PQ-1N5DVWD06UYGRX4CW9UV2X0Q63XKA8ELGZ08KVZT7RJGXWFA3637Q6LDEWE'
+      assert [age_extract_identity(valid_pq) === valid_pq]
+      assert [age_extract_identity('AGE-SECRET-KEY-PQ-1QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L') === '']
+      var valid_plugin = 'AGE-PLUGIN-YUBIKEY-1QVPQ555555555555'
+      assert [age_extract_identity(valid_plugin) === valid_plugin]
+      assert [age_extract_identity('AGE-PLUGIN-YUBIKEY-1QVPQ555555') === '']
+
+      var master_pub = agenix_master_recipient_pubkey('lib/agenix.nix')
       assert [master_pub.startsWith('age1')]
 
-      var home_pub = agenix_bw_host_home_ssh_pubkey('x1c7')
+      var home_pub = agenix_host_home_ssh_pubkey('x1c7')
       assert [home_pub.startsWith('ssh-')]
 
+      var hosts = agenix_available_hosts()
+      assert [len(hosts) > 0]
+      assert [hosts.indexOf('_template') === -1]
+      assert [hosts.indexOf('x1c7') >= 0]
+
       try { sh -c 'exit 7' }
-      agenix_bw_cleanup
+      age_cleanup
       assert [_error.code === 7]
+    }
+
+    run_case 'age.ysh: real age-keygen, age_encrypt_text, age_encrypt_file, and age_decrypt_file' {
+      source scripts/lib/age.ysh
+
+      var key_file = "${_tmp_dir}/test-age.key"
+      age-keygen -o $key_file 2>/dev/null
+      var raw_key = read_file(key_file)
+      var identity = age_extract_identity(raw_key)
+      assert [identity.startsWith('AGE-SECRET-KEY-')]
+
+      var pub = age_primary_recipient(key_file)
+      assert [pub.startsWith('age1')]
+
+      var enc_text = "${_tmp_dir}/secret-text.age"
+      age_encrypt_text ('ADMIN_TOKEN=s3cr3t-value', enc_text, pub)
+      assert [age_decrypt_file(enc_text, identity) === 'ADMIN_TOKEN=s3cr3t-value']
+      assert [age_decrypt_file(enc_text, 'AGE-SECRET-KEY-1INVALID') === '']
+
+      var age_plain_file = "${_tmp_dir}/plain.txt"
+      write -- 'file-secret-payload' > $age_plain_file
+      var enc_file = "${_tmp_dir}/secret-file.age"
+      age_encrypt_file (age_plain_file, enc_file, pub)
+      assert [age_decrypt_file(enc_file, identity) === 'file-secret-payload']
+    }
+
+    run_case 'bw-agent.pl: socket set, get, status, env isolation, argv rejection, and lock propagation' {
+      source scripts/lib/bitwarden.ysh
+
+      var rel_res = io.captureAll(^(env AGENIX_BW_AGENT_SOCK=relative.sock perl scripts/lib/bw-agent.pl status))
+      assert [rel_res.status === 2]
+      assert [rel_res.stderr.contains('must be absolute')]
+
+      var no_dir_res = io.captureAll(^(env -u AGENIX_BW_AGENT_SOCK -u XDG_RUNTIME_DIR perl scripts/lib/bw-agent.pl status))
+      assert [no_dir_res.status === 2]
+      assert [no_dir_res.stderr.contains('XDG_RUNTIME_DIR')]
+
+      var argv_res = io.captureAll(^(env "AGENIX_BW_AGENT_SOCK=${_tmp_dir}/unused.sock" perl scripts/lib/bw-agent.pl set some-token))
+      assert [argv_res.status === 2]
+      assert [argv_res.stderr.contains('stdin only')]
+
+      var ok_bin = "${_tmp_dir}/bw-ok-bin"
+      mkdir -p $ok_bin
+      write --end '' -- u'#!/bin/sh\nexit 0\n' > "${ok_bin}/bw"
+      chmod +x "${ok_bin}/bw"
+
+      var orig_path = ENV.PATH
+      setglobal ENV.PATH = "${ok_bin}:${orig_path}"
+
+      var sock = "${_tmp_dir}/bw-agent-test.sock"
+      setglobal ENV.AGENIX_BW_AGENT_SOCK = sock
+      setglobal ENV.AGENIX_BW_SESSION_TTL = '60'
+
+      assert [bw_agent_get() === '']
+      var leak_set = io.captureAll(^(env BW_SESSION=leak-test "AGENIX_BW_AGENT_SOCK=${sock}" AGENIX_BW_SESSION_TTL=60 perl scripts/lib/bw-agent.pl set - <<< 'test-session-token-123'))
+      assert [leak_set.status === 0]
+      assert [bw_agent_get() === 'test-session-token-123']
+
+      var env_check = io.captureAll(^(perl -e '
+        my $found = 0;
+        for my $dir (glob("/proc/[0-9]*")) {
+          open my $cfh, "<", "$dir/cmdline" or next;
+          local $/;
+          my $cmd = <$cfh>;
+          close $cfh;
+          next unless defined $cmd && $cmd =~ /bw-agent\.pl\0--daemon\0/;
+          open my $efh, "<", "$dir/environ" or next;
+          my $raw = <$efh>;
+          close $efh;
+          next unless defined $raw;
+          my %vars = map { split /=/, $_, 2 } grep { length } split /\0/, $raw;
+          next unless defined $vars{AGENIX_BW_AGENT_SOCK} && $vars{AGENIX_BW_AGENT_SOCK} eq $ARGV[0];
+          $found++;
+          if (exists $vars{BW_SESSION}) {
+            print STDERR "leaked BW_SESSION in $dir/environ\n";
+            exit 1;
+          }
+        }
+        if ($found == 0) {
+          print STDERR "daemon process not found for $ARGV[0]\n";
+          exit 2;
+        }
+      ' $sock))
+      assert [env_check.status === 0]
+
+      var st = bw_agent_status()
+      assert [st.startsWith('OK active ')]
+
+      bw_agent_lock
+      var tries = 0
+      while (tries < 20 and path_exists(sock)) {
+        sleep 0.05
+        setvar tries += 1
+      }
+      assert [bw_agent_get() === '']
+
+      var fail_bin = "${_tmp_dir}/bw-fail-bin"
+      mkdir -p $fail_bin
+      write --end '' -- u'#!/bin/sh\nexit 7\n' > "${fail_bin}/bw"
+      chmod +x "${fail_bin}/bw"
+
+      var fail_sock = "${_tmp_dir}/bw-agent-fail.sock"
+      var fail_path = "${fail_bin}:${orig_path}"
+      var start_fail = io.captureAll(^(env "PATH=${fail_path}" "AGENIX_BW_AGENT_SOCK=${fail_sock}" AGENIX_BW_SESSION_TTL=60 perl scripts/lib/bw-agent.pl set - <<< 'fail-token'))
+      assert [start_fail.status === 0]
+
+      var lock_fail = io.captureAll(^(env "PATH=${fail_path}" "AGENIX_BW_AGENT_SOCK=${fail_sock}" perl scripts/lib/bw-agent.pl lock))
+      assert [lock_fail.status === 7]
+
+      var lock_cli_fail = io.captureAll(^(env "PATH=${fail_path}" "AGENIX_BW_AGENT_SOCK=${fail_sock}" ysh scripts/secrets/lock.ysh))
+      assert [lock_cli_fail.status === 7]
+      assert [not lock_cli_fail.stdout.contains('Bitwarden vault locked')]
+
+      setglobal ENV.PATH = orig_path
+    }
+
+    run_case 'bitwarden.ysh & worker.ysh: mock bw PATH for bw_try_session, bw_try_master_identity, worker_try_token' {
+      var mock_dir = "${_tmp_dir}/mock-bw-env"
+      var mock_bin = "${mock_dir}/bin"
+      var mock_repo = "${mock_dir}/repo"
+      mkdir -p $mock_bin "${mock_repo}/secrets/master/services/heartbeat"
+
+      var mock_key_file = "${mock_dir}/master.key"
+      age-keygen -o $mock_key_file 2>/dev/null
+      var mock_pub = $(age-keygen -y $mock_key_file 2>/dev/null).trim()
+      var mock_raw_key = ''
+      read --all (&mock_raw_key) < $mock_key_file
+
+      var secret_file = "${mock_repo}/secrets/master/services/heartbeat/admin_token.env.age"
+      write -- 'ADMIN_TOKEN="mock-admin-token-42"' | age -r $mock_pub -o $secret_file
+
+      var item_json = toJson({
+        name: 'agenix-master-key',
+        notes: mock_raw_key,
+        fields: [{ name: 'custom_key', value: mock_raw_key }],
+      })
+      write --end '' -- $item_json > "${mock_dir}/item.json"
+
+      var mock_bw = '''
+        #!/bin/sh
+        if [ "$1" = "get" ] && [ "$2" = "item" ]; then
+          if [ "$BW_SESSION" != "mock-sess-xyz" ]; then
+            echo "Vault is locked." >&2
+            exit 1
+          fi
+          cat "$MOCK_BW_ITEM_FILE"
+          exit 0
+        fi
+        if [ "$1" = "sync" ]; then
+          exit 0
+        fi
+        exit 1
+        '''
+      write --end '' -- $mock_bw > "${mock_bin}/bw"
+      chmod +x "${mock_bin}/bw"
+
+      var sub_test = '''
+        source scripts/lib/bitwarden.ysh
+        source scripts/gcp/lib/worker.ysh
+
+        var sess = bw_try_session(allow_unlock=false)
+        assert [sess === 'mock-sess-xyz']
+
+        var id1 = bw_try_master_identity(sess; allow_sync=false)
+        assert [id1.startsWith('AGE-SECRET-KEY-')]
+
+        setglobal ENV.BW_MASTER_KEY_FIELD = 'custom_key'
+        var id2 = bw_try_master_identity(sess; allow_sync=false)
+        assert [id2 === id1]
+        setglobal ENV.BW_MASTER_KEY_FIELD = null
+
+        var bad_id = bw_try_master_identity('wrong-session'; allow_sync=false)
+        assert [bad_id === '']
+
+        var tok = worker_try_token(ARGV[0]; allow_unlock=false)
+        assert [tok === 'mock-admin-token-42']
+        '''
+      var mock_path = "${mock_bin}:$[ENV.PATH]"
+      env -u ADMIN_TOKEN "PATH=${mock_path}" "BW_SESSION=mock-sess-xyz" "MOCK_BW_ITEM_FILE=${mock_dir}/item.json" "AGENIX_BW_AGENT_SOCK=${mock_dir}/unused.sock" \
+        ysh -c $sub_test -- $mock_repo
     }
 
     run_case 'fleet.ysh: double source and cross-depth load_fleet_from_nix' {
@@ -89,6 +341,141 @@ proc main() {
         '''
       # Run at top-level scope so setglobal FLEET updates the sourced variable.
       ysh -c $fleet_test
+    }
+
+    run_case 'nix.ysh: nix_eval_json_file full file and attr projection' {
+      source scripts/lib/common.ysh
+      source scripts/lib/nix.ysh
+      source scripts/lib/nix.ysh
+
+      var fleet = null
+      assert [nix_eval_json_file('lib/fleet.nix', &fleet, attr='nebula')]
+      assert [type(fleet) === 'Dict']
+      assert [fleet.subnet === '10.0.0.0/24']
+      assert [len(get(fleet, 'fleet', [])) > 0]
+
+      var deploy = null
+      assert [nix_eval_json_file('lib/fleet.nix', &deploy, attr='deploy')]
+      assert [type(deploy) === 'Dict']
+      assert [join(deploy.order, ',') === 'shosoin-tan,kagutsuchi-sama,sando-kun,torii-chan-hdd,torii-chan-sd']
+      assert [len(deploy.targets) === 9]
+      assert [deploy.targets['torii-chan-hdd'].mode === 'ssh']
+      assert [deploy.targets['torii-chan-hdd'].extra.indexOf('sandbox') >= 0]
+      assert [deploy.targets['BrokenPC'].mode === 'local']
+      assert [deploy.targets['torii-chan-gcp'].mode === 'gcp-image']
+      assert [deploy.targets['torii-chan-sd-installer'].mode === 'installer']
+    }
+
+    run_case 'deploy.ysh: SSOT list, errors, flake validation, and mocked commands' {
+      var list_res = io.captureAll(^(ysh scripts/deploy/deploy.ysh list))
+      assert [list_res.status === 0]
+      assert [list_res.stdout.contains('shosoin-tan -> t3u@10.0.0.4')]
+      assert [list_res.stdout.contains('torii-chan-hdd -> t3u@10.0.0.1')]
+      assert [not list_res.stdout.contains('BrokenPC')]
+
+      var help_res = io.captureAll(^(ysh scripts/deploy/deploy.ysh --help))
+      assert [help_res.status === 0]
+      assert [help_res.stdout.contains('scripts/deploy/deploy.ysh')]
+
+      var gcp_res = io.captureAll(^(ysh scripts/deploy/deploy.ysh switch torii-chan-gcp))
+      assert [gcp_res.status === 1]
+      assert [gcp_res.stderr.contains("torii-chan-gcp is deployed via 'just gcp deploy-image'")]
+
+      var installer_res = io.captureAll(^(ysh scripts/deploy/deploy.ysh switch torii-chan-sd-installer))
+      assert [installer_res.status === 1]
+      assert [installer_res.stderr.contains('installer image')]
+
+      var local_res = io.captureAll(^(ysh scripts/deploy/deploy.ysh switch BrokenPC))
+      assert [local_res.status === 1]
+      assert [local_res.stderr.contains("BrokenPC is a local machine; use 'just switch' locally")]
+
+      var unknown_res = io.captureAll(^(ysh scripts/deploy/deploy.ysh switch nonexistent-host))
+      assert [unknown_res.status === 1]
+      assert [unknown_res.stderr.contains("host 'nonexistent-host' is not allowlisted for remote deployment")]
+      assert [unknown_res.stderr.contains('shosoin-tan')]
+      assert [unknown_res.stderr.contains('torii-chan-sd')]
+
+      var missing_flake = io.captureAll(^(ysh scripts/deploy/deploy.ysh switch shosoin-tan --flake))
+      assert [missing_flake.status === 1]
+      assert [missing_flake.stderr.contains('--flake requires a path')]
+
+      var empty_flake = io.captureAll(^(ysh scripts/deploy/deploy.ysh switch shosoin-tan --flake=))
+      assert [empty_flake.status === 1]
+      assert [empty_flake.stderr.contains('--flake requires a non-empty path')]
+
+      var dash_flake = io.captureAll(^(ysh scripts/deploy/deploy.ysh switch shosoin-tan --flake -dash))
+      assert [dash_flake.status === 1]
+      assert [dash_flake.stderr.contains("--flake path must not start with '-'")]
+
+      var hash_flake = io.captureAll(^(ysh scripts/deploy/deploy.ysh switch shosoin-tan '--flake=foo#bar'))
+      assert [hash_flake.status === 1]
+      assert [hash_flake.stderr.contains("--flake path must not contain '#")]
+
+      var env_dash_flake = io.captureAll(^(env FLAKE=-bad ysh scripts/deploy/deploy.ysh list))
+      assert [env_dash_flake.status === 1]
+      assert [env_dash_flake.stderr.contains("--flake path must not start with '-'")]
+
+      var env_hash_flake = io.captureAll(^(env 'FLAKE=foo#bar' ysh scripts/deploy/deploy.ysh list))
+      assert [env_hash_flake.status === 1]
+      assert [env_hash_flake.stderr.contains("--flake path must not contain '#")]
+
+      var fake_bin = "${_tmp_dir}/deploy-bin"
+      mkdir -p $fake_bin
+      var mock = r'''
+        #!/bin/sh
+        for arg in "$@"; do
+          printf '%s\n' "$arg"
+        done
+        '''
+      write --end '' -- $mock > "${fake_bin}/nixos-rebuild"
+      chmod +x "${fake_bin}/nixos-rebuild"
+
+      var mock_ssh = r'''
+        #!/bin/sh
+        if [ -n "${MOCK_SSH_FAIL:-}" ]; then
+          exit "${MOCK_SSH_FAIL}"
+        fi
+        printf '%s\n' "${MOCK_SSH_ARCH:-x86_64}"
+        '''
+      write --end '' -- $mock_ssh > "${fake_bin}/ssh"
+      chmod +x "${fake_bin}/ssh"
+
+      var base_path = ENV.PATH
+      var test_path = "${fake_bin}:${base_path}"
+
+      var switch_res = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 ysh scripts/deploy/deploy.ysh switch shosoin-tan -- --flag-after-dash))
+      assert [switch_res.status === 0]
+      assert [switch_res.stdout.contains('switch')]
+      assert [switch_res.stdout.contains('--target-host')]
+      assert [switch_res.stdout.contains('t3u@10.0.0.4')]
+      assert [switch_res.stdout.contains('--flag-after-dash')]
+
+      var sbc_res = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=aarch64 ysh scripts/deploy/deploy.ysh switch torii-chan-hdd))
+      assert [sbc_res.status === 0]
+      assert [sbc_res.stdout.contains('--option')]
+      assert [sbc_res.stdout.contains('filter-syscalls')]
+
+      var arch_mismatch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 ysh scripts/deploy/deploy.ysh switch torii-chan-hdd))
+      assert [arch_mismatch.status === 1]
+      assert [arch_mismatch.stderr.contains('architecture mismatch')]
+
+      var skip_arch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 DEPLOY_SKIP_ARCH_CHECK=1 ysh scripts/deploy/deploy.ysh switch torii-chan-hdd))
+      assert [skip_arch.status === 0]
+      assert [skip_arch.stdout.contains('t3u@10.0.0.1')]
+
+      var ssh_fail = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_FAIL=255 ysh scripts/deploy/deploy.ysh switch shosoin-tan))
+      assert [ssh_fail.status === 1]
+      assert [ssh_fail.stderr.contains('failed to verify remote architecture')]
+
+      var build_res = io.captureAll(^(env "PATH=${test_path}" ysh scripts/deploy/deploy.ysh build shosoin-tan))
+      assert [build_res.status === 0]
+      assert [build_res.stdout.contains('build')]
+      assert [build_res.stdout.contains('--flake')]
+      assert [not build_res.stdout.contains('--target-host')]
+
+      var flake_res = io.captureAll(^(env "PATH=${test_path}" ysh scripts/deploy/deploy.ysh build shosoin-tan "--flake=${repo_root}"))
+      assert [flake_res.status === 0]
+      assert [flake_res.stdout.contains("${repo_root}#shosoin-tan")]
     }
 
     run_case 'gcp libs: config.ysh and worker.ysh helpers' {
@@ -111,10 +498,10 @@ proc main() {
       assert [copy['gceIp'] === '1.2.3.4']
     }
 
-    run_case 'restart-touchpad.ysh: resolve_parent' {
+    run_case 'restart-touchpad.ysh: uses common parent_dir' {
       source scripts/hardware/restart-touchpad.ysh
-      assert [resolve_parent('/ysh') === '/']
-      assert [resolve_parent('/a/b/c') === '/a/b']
+      assert [parent_dir('/ysh') === '/']
+      assert [parent_dir('/a/b/c') === '/a/b']
     }
 
     run_case 'nix-direnv-reload.ysh: emit_notice colored vs plain' {

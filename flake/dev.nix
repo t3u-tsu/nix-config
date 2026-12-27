@@ -257,9 +257,11 @@ in
         ysh-test = pkgs.mkShell {
           packages = [
             pkgsYsh.oils-for-unix
+            pkgs.age
             pkgs.coreutils
             pkgs.just
             pkgs.openssl
+            pkgs.perl
           ];
         };
       };

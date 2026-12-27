@@ -6,11 +6,10 @@
 #   source $_this_dir/lib/worker.ysh
 
 source $_this_dir/../../lib/common.ysh
+source $_this_dir/../../lib/bitwarden.ysh
+source $_this_dir/../../lib/age.ysh
 
 if source-guard gcp-worker.ysh {
-  var _worker_tmp_key = ''
-  var _worker_trap_registered = false
-
   func worker_url() {
     var url = get(ENV, 'GCP_FAILOVER_WORKER_URL', '').trim()
     if (url === '') { return ('https://099102.xyz/torii-chan') }
@@ -40,82 +39,19 @@ if source-guard gcp-worker.ysh {
     if (admin_env !== '') { return (admin_env) }
 
     var secret_path = "${repo_root}/secrets/master/services/heartbeat/admin_token.env.age"
-    var agent_path = "${repo_root}/scripts/secrets/lib/agent.pl"
     if (not file_exists(secret_path) or not command_exists('bw') or not command_exists('age')) {
       return ('')
     }
 
-    var bw_session = get(ENV, 'BW_SESSION', '').trim()
-    var has_agent = (file_exists(agent_path) and command_exists('perl'))
-    if (bw_session === '' and has_agent) {
-      shopt --unset verbose_errexit {
-        try { setvar bw_session = $(perl $agent_path get 2>/dev/null).trim() }
-      }
-      if failed { setvar bw_session = '' }
-    }
-    var unlock_path = "${repo_root}/scripts/secrets/unlock.ysh"
-    if (bw_session === '' and allow_unlock and has_agent and file_exists(unlock_path)) {
-      try { test -t 0 }
-      if ! failed {
-        # Discard stdout so unlock.ysh never emits a raw BW_SESSION when stdout is piped.
-        try { ysh $unlock_path >/dev/null }
-        if ! failed {
-          shopt --unset verbose_errexit {
-            try { setvar bw_session = $(perl $agent_path get 2>/dev/null).trim() }
-          }
-          if failed { setvar bw_session = '' }
-        }
-      }
-    }
-    if (bw_session === '') { return ('') }
+    var session = bw_try_session(allow_unlock=allow_unlock)
+    if (session === '') { return ('') }
 
-    var item_env = get(ENV, 'BW_MASTER_KEY_ITEM', '').trim()
-    var candidates = ['master-key', 'agenix-master-key']
-    if (item_env !== '') { setvar candidates = [item_env] }
+    var identity = bw_try_master_identity(session)
+    if (identity === '') { return ('') }
 
-    var master_key = ''
-    for item in (candidates) {
-      var notes = ''
-      # Redirect stdin from /dev/null so `bw` can never block on an interactive password prompt.
-      shopt --unset verbose_errexit {
-        try { setvar notes = $(BW_SESSION=$bw_session bw get notes $item </dev/null 2>/dev/null) }
-      }
-      if (_error.code === 0 and notes.trim() !== '') {
-        setvar master_key = notes.trim()
-        break
-      }
-    }
-    if (master_key === '') { return ('') }
-
-    var tmp_key = ''
-    shopt --unset verbose_errexit {
-      try { setvar tmp_key = $(mktemp /dev/shm/gcp-worker-key.XXXXXX) }
-    }
-    if failed { return ('') }
-    if (tmp_key === '') { return ('') }
-
-    setglobal _worker_tmp_key = tmp_key
-    if (not _worker_trap_registered) {
-      trap --add EXIT {
-        if (_worker_tmp_key !== '') {
-          try { rm -f -- $_worker_tmp_key }
-        }
-      }
-      setglobal _worker_trap_registered = true
-    }
-
-    var plaintext = ''
-    shopt --unset verbose_errexit {
-      try {
-        chmod 600 $tmp_key
-        write -- $master_key > $tmp_key
-        setvar plaintext = $(age -d -i $tmp_key $secret_path 2>/dev/null)
-      }
-    }
-    var decrypt_ok = (_error.code === 0)
-    try { rm -f -- $tmp_key }
-    setglobal _worker_tmp_key = ''
-    if (not decrypt_ok or plaintext === '') { return ('') }
+    var plaintext = age_decrypt_file(secret_path, identity)
+    setvar identity = ''
+    if (plaintext === '') { return ('') }
     return (worker_parse_env_var(plaintext, 'ADMIN_TOKEN'))
   }
 

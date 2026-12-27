@@ -52,7 +52,7 @@ Nix Flakes でデスクトップ，サーバー群，ネットワークゲート
 
 ## クイックスタート
 
-利用可能なホスト構成 ([flake/hosts.nix](flake/hosts.nix) で定義):
+利用可能なホスト構成 ([lib/fleet.nix](lib/fleet.nix) で定義):
 
 | 構成名 | 役割・対象環境 |
 | :--- | :--- |
