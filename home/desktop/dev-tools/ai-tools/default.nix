@@ -6,7 +6,6 @@
   };
 
   imports = [
-    ./codewhale.nix
     ./pi.nix
     ./deepseek-harness.nix
     ./antigravity.nix

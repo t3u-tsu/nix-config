@@ -16,7 +16,7 @@ description: このリポジトリで設定変更を適用するときの手順�
    ```
 
 2. 実装・執筆とワーカー委譲:
-   - Nix ファイル，スクリプト，ドキュメントの作成・編集，および事前の原因調査や設計検討では，ユーザーの明示指示を待たずに外部ワーカー ([.agents/skills/coding-worker/scripts/run.ysh](../coding-worker/scripts/run.ysh) による `pi`, `dsh`, `codewhale`)と内蔵サブエージェント (`invoke_subagent`)を同列に扱い，積極的にタスクを委譲・並列化する (`coding-worker` スキルおよび `dispatching-parallel-agents` スキル参照)．
+   - Nix ファイル，スクリプト，ドキュメントの作成・編集，および事前の原因調査や設計検討では，ユーザーの明示指示を待たずに外部ワーカー ([.agents/skills/coding-worker/scripts/run.ysh](../coding-worker/scripts/run.ysh) による `pi`, `dsh`)と内蔵サブエージェント (`invoke_subagent`)を同列に扱い，積極的にタスクを委譲・並列化する (`coding-worker` スキルおよび `dispatching-parallel-agents` スキル参照)．
    - Gemini 以外のモデルの特性を組み合わせるため，1 ファイル数行の軽微な修正を除き，複数ファイルの変更やまとまった実装・執筆は対象ファイルを排他指定 (`Exclusive Target Files`)してワーカーへディスパッチする．
    - ドキュメントの新規作成・編集は `documentation-guide` スキルに従い，秘密情報は `just secret edit` で編集する ([docs/operations/secrets.md](../../../docs/operations/secrets.md))．
 
@@ -59,7 +59,7 @@ description: このリポジトリで設定変更を適用するときの手順�
    | `end-of-file-fixer` / `trim-trailing-whitespace` | ファイル末尾改行と末尾空白の整形 (強制改行は `<br>` を使用) |
 
 4. レビューと改善:
-   外部ワーカー ([.agents/skills/coding-worker/scripts/run.ysh](../coding-worker/scripts/run.ysh) による `pi`, `dsh`, `codewhale`)と内蔵サブエージェント (`invoke_subagent`)を自律的にディスパッチし，複数モデルの視点から技術的検証および文章・ドキュメントのレビューと改善を実施する (`coding-worker` スキル参照)．
+   外部ワーカー ([.agents/skills/coding-worker/scripts/run.ysh](../coding-worker/scripts/run.ysh) による `pi`, `dsh`)と内蔵サブエージェント (`invoke_subagent`)を自律的にディスパッチし，複数モデルの視点から技術的検証および文章・ドキュメントのレビューと改善を実施する (`coding-worker` スキル参照)．
    - 技術的検証では，NixOS イディオムや構文・オプション設定の妥当性，コマンド・サービス名の整合，潜在的不具合やエッジケース，復旧手順の抜け漏れを確認する．
    - 自然言語・ドキュメント・コメント品質では，執筆方針 (`documentation-guide` スキル)，文体，他ドキュメントとの整合性，相互参照，コード内コメント (`hush` 規約)を確認する．
    - レビューで判明した問題点や改善事項は，作業ワークツリー内でコードやドキュメントへ直接反映する．
