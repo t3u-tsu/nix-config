@@ -77,6 +77,10 @@ function computeServiceHealthFromLiveness(
     state.modeChangedAtMs !== null
       ? Math.max(0, Math.floor((now - state.modeChangedAtMs) / 1000))
       : null;
+  const transitionDurationSec =
+    state.transition !== null && state.transitionStartedAtMs !== null
+      ? Math.max(0, Math.floor((now - state.transitionStartedAtMs) / 1000))
+      : null;
   const sbcConnectedForSec =
     liveness.status === "online" && sbcConnectedAtMs !== null
       ? Math.max(0, Math.floor((now - sbcConnectedAtMs) / 1000))
@@ -88,6 +92,10 @@ function computeServiceHealthFromLiveness(
   const lastSeenAgoSec =
     (liveness.status === "disconnected" || liveness.status === "offline") && liveness.ageSec !== null
       ? liveness.ageSec
+      : null;
+  const gcpLastSeenAgoSec =
+    state.mode === "FAILOVER" && gcpStatus === "offline" && state.gcpLastSeenMs !== null
+      ? Math.max(0, Math.floor((now - state.gcpLastSeenMs) / 1000))
       : null;
   const autoFailover = Boolean(state.autoFailover);
   const sbcFields = toSbcHealthFields(liveness);
@@ -102,11 +110,13 @@ function computeServiceHealthFromLiveness(
       ...sbcFields,
       gcpStatus,
       modeDurationSec,
+      transitionDurationSec,
       sbcConnectedForSec,
       gcpConnectedForSec,
       autoFailover,
       failoverInSec: liveness.failoverInSec,
       lastSeenAgoSec,
+      gcpLastSeenAgoSec,
     };
   }
 
@@ -120,11 +130,13 @@ function computeServiceHealthFromLiveness(
       ...sbcFields,
       gcpStatus,
       modeDurationSec,
+      transitionDurationSec,
       sbcConnectedForSec,
       gcpConnectedForSec,
       autoFailover,
       failoverInSec: null,
       lastSeenAgoSec,
+      gcpLastSeenAgoSec,
     };
   }
 
@@ -139,11 +151,13 @@ function computeServiceHealthFromLiveness(
         ...sbcFields,
         gcpStatus: "online",
         modeDurationSec,
+        transitionDurationSec: null,
         sbcConnectedForSec,
         gcpConnectedForSec,
         autoFailover,
         failoverInSec: null,
         lastSeenAgoSec,
+        gcpLastSeenAgoSec: null,
       };
     }
     return {
@@ -155,11 +169,13 @@ function computeServiceHealthFromLiveness(
       ...sbcFields,
       gcpStatus: "offline",
       modeDurationSec,
+      transitionDurationSec: null,
       sbcConnectedForSec,
       gcpConnectedForSec: null,
       autoFailover,
       failoverInSec: null,
       lastSeenAgoSec,
+      gcpLastSeenAgoSec,
     };
   }
 
@@ -173,6 +189,7 @@ function computeServiceHealthFromLiveness(
       sbcStatus: "online",
       gcpStatus,
       modeDurationSec,
+      transitionDurationSec: null,
       sbcConnectedForSec,
       gcpConnectedForSec,
       autoFailover,
@@ -180,6 +197,7 @@ function computeServiceHealthFromLiveness(
       recoverStableSec: null,
       failbackInSec: null,
       lastSeenAgoSec: null,
+      gcpLastSeenAgoSec: null,
     };
   }
 
@@ -189,7 +207,7 @@ function computeServiceHealthFromLiveness(
   }
 
   return {
-    status: "degraded",
+    status: "down",
     httpStatus: 503,
     mode: "NORMAL",
     transition: null,
@@ -197,6 +215,7 @@ function computeServiceHealthFromLiveness(
     sbcStatus: liveness.status,
     gcpStatus,
     modeDurationSec,
+    transitionDurationSec: null,
     sbcConnectedForSec: null,
     gcpConnectedForSec,
     autoFailover,
@@ -204,6 +223,7 @@ function computeServiceHealthFromLiveness(
     recoverStableSec: null,
     failbackInSec: null,
     lastSeenAgoSec,
+    gcpLastSeenAgoSec: null,
   };
 }
 

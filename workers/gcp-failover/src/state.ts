@@ -28,10 +28,12 @@ const DEFAULT_SNAPSHOT: FailoverSnapshot = {
   mode: "NORMAL",
   modeChangedAtMs: null,
   transition: null,
+  transitionStartedAtMs: null,
   transitionLockUntilMs: null,
   autoFailover: true,
   autoResumeAtMs: null,
   lastPingMs: null,
+  gcpLastSeenMs: null,
   sbcDisconnectedAtMs: null,
   recoveredSinceMs: null,
   sbcIp: null,
@@ -82,10 +84,12 @@ function readSnapshot(stored: unknown): FailoverSnapshot {
     mode: stored["mode"] === "FAILOVER" ? "FAILOVER" : "NORMAL",
     modeChangedAtMs: optNumber(stored["modeChangedAtMs"]),
     transition: isTransition(stored["transition"]) ? stored["transition"] : null,
+    transitionStartedAtMs: optNumber(stored["transitionStartedAtMs"]),
     transitionLockUntilMs: optNumber(stored["transitionLockUntilMs"]),
     autoFailover: stored["autoFailover"] !== undefined ? stored["autoFailover"] === true : stored["paused"] !== true,
     autoResumeAtMs: optNumber(stored["autoResumeAtMs"]),
     lastPingMs: optNumber(stored["lastPingMs"]),
+    gcpLastSeenMs: optNumber(stored["gcpLastSeenMs"]),
     sbcDisconnectedAtMs: optNumber(stored["sbcDisconnectedAtMs"]),
     recoveredSinceMs: optNumber(stored["recoveredSinceMs"]),
     sbcIp: optString(stored["sbcIp"]),
@@ -309,6 +313,7 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
         );
       }
     } else {
+      await this.patchState({ gcpLastSeenMs: now });
       await this.syncAlarm();
     }
 
@@ -357,6 +362,7 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
             );
           }
         } else {
+          await this.patchState({ gcpLastSeenMs: now });
           await this.syncAlarm();
         }
       }
@@ -373,6 +379,9 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
     if (isRecord(parsed) && parsed["type"] === "sys_res" && typeof parsed["id"] === "string") {
       if (attachment !== null) {
         ws.serializeAttachment({ ...attachment, lastSeenMs: now });
+        if (attachment.role === "gcp") {
+          await this.patchState({ gcpLastSeenMs: now });
+        }
       }
       const pending = this.pendingMetrics.get(parsed["id"]);
       if (pending !== undefined) {
@@ -578,8 +587,13 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
   async patchState(patch: FailoverPatch): Promise<FailoverSnapshot> {
     const prev = await this.getState();
     const next: FailoverSnapshot = { ...prev, ...patch };
-    if (patch.transition === null && !Object.hasOwn(patch, "transitionLockUntilMs")) {
-      next.transitionLockUntilMs = null;
+    if (patch.transition === null) {
+      if (!Object.hasOwn(patch, "transitionLockUntilMs")) {
+        next.transitionLockUntilMs = null;
+      }
+      if (!Object.hasOwn(patch, "transitionStartedAtMs")) {
+        next.transitionStartedAtMs = null;
+      }
     }
     await this.ctx.storage.put(STATE_KEY, next);
     return next;
@@ -602,11 +616,21 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
   ): Promise<TransitionGuardResult> {
     const prev = await this.getState();
     const sameTransition = prev.transition === null || prev.transition === transition;
-    const lockFree = prev.transitionLockUntilMs === null || Date.now() >= prev.transitionLockUntilMs;
+    const now = Date.now();
+    const lockFree = prev.transitionLockUntilMs === null || now >= prev.transitionLockUntilMs;
     if (prev.mode !== expectedMode || !sameTransition || !lockFree) {
       return { ok: false, state: prev };
     }
-    const next: FailoverSnapshot = { ...prev, transition, transitionLockUntilMs: Date.now() + lockTtlMs };
+    const transitionStartedAtMs =
+      prev.transition === transition && prev.transitionStartedAtMs !== null
+        ? prev.transitionStartedAtMs
+        : now;
+    const next: FailoverSnapshot = {
+      ...prev,
+      transition,
+      transitionStartedAtMs,
+      transitionLockUntilMs: now + lockTtlMs,
+    };
     await this.ctx.storage.put(STATE_KEY, next);
     return { ok: true, state: next };
   }

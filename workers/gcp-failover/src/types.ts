@@ -29,18 +29,19 @@ export type ServiceHealthStatus =
   | "failover"
   | "switching_to_gcp"
   | "switching_to_sbc"
-  | "degraded"
   | "down";
 
 interface ServiceHealthCommon {
   mode: FailoverMode;
   gcpStatus: GcpLivenessStatus;
   modeDurationSec: number | null;
+  transitionDurationSec: number | null;
   sbcConnectedForSec: number | null;
   gcpConnectedForSec: number | null;
   autoFailover: boolean;
   failoverInSec: number | null;
   lastSeenAgoSec: number | null;
+  gcpLastSeenAgoSec: number | null;
 }
 
 type SbcHealthFields =
@@ -98,7 +99,7 @@ export type ServiceHealthState =
       failoverInSec: null;
     })
   | (ServiceHealthCommon & {
-      status: "degraded";
+      status: "down";
       httpStatus: 503;
       mode: "NORMAL";
       transition: null;
@@ -119,25 +120,30 @@ export type ServiceHealthState =
 
 export type SbcHostHealth =
   | { status: "online"; connected_for?: string }
-  | { status: "disconnected"; last_seen_ago?: string; failover_in_sec?: number }
+  | { status: "disconnected"; last_seen_ago?: string; failover_in?: string }
   | { status: "offline"; last_seen_ago?: string }
-  | { status: "recovering"; stable_for_sec: number; failback_in_sec?: number }
+  | { status: "recovering"; stable_for: string; failback_in?: string }
   | { status: "unknown" };
 
-export type GcpHostHealth = { status: "online"; connected_for?: string } | { status: "offline" };
+export type GcpHostHealth =
+  | { status: "online"; connected_for?: string }
+  | { status: "offline"; last_seen_ago?: string };
+
+export type HealthModeCurrent = "normal" | "failover";
 
 export interface HealthModeInfo {
-  current: FailoverMode;
+  current: HealthModeCurrent;
   duration: string | null;
   auto_failover: boolean;
   transition?: TransitionKind;
+  transition_duration?: string;
 }
 
 export type HealthResponseBody =
   | {
       status: "healthy";
       active_host: "sbc";
-      mode: HealthModeInfo & { current: "NORMAL"; transition?: undefined };
+      mode: HealthModeInfo & { current: "normal"; transition?: undefined; transition_duration?: undefined };
       hosts: {
         sbc: { status: "online"; connected_for?: string };
         gcp: GcpHostHealth;
@@ -146,7 +152,7 @@ export type HealthResponseBody =
   | {
       status: "failover";
       active_host: "gcp";
-      mode: HealthModeInfo & { current: "FAILOVER"; transition?: undefined };
+      mode: HealthModeInfo & { current: "failover"; transition?: undefined; transition_duration?: undefined };
       hosts: {
         sbc: SbcHostHealth;
         gcp: { status: "online"; connected_for?: string };
@@ -171,9 +177,9 @@ export type HealthResponseBody =
       };
     }
   | {
-      status: "degraded";
+      status: "down";
       active_host: null;
-      mode: HealthModeInfo & { current: "NORMAL"; transition?: undefined };
+      mode: HealthModeInfo & { current: "normal"; transition?: undefined; transition_duration?: undefined };
       hosts: {
         sbc: Exclude<SbcHostHealth, { status: "online" }>;
         gcp: GcpHostHealth;
@@ -182,10 +188,10 @@ export type HealthResponseBody =
   | {
       status: "down";
       active_host: null;
-      mode: HealthModeInfo & { current: "FAILOVER"; transition?: undefined };
+      mode: HealthModeInfo & { current: "failover"; transition?: undefined; transition_duration?: undefined };
       hosts: {
         sbc: SbcHostHealth;
-        gcp: { status: "offline" };
+        gcp: { status: "offline"; last_seen_ago?: string };
       };
     };
 
@@ -308,10 +314,12 @@ export interface FailoverSnapshot {
   mode: FailoverMode;
   modeChangedAtMs: number | null;
   transition: TransitionState;
+  transitionStartedAtMs: number | null;
   transitionLockUntilMs: number | null;
   autoFailover: boolean;
   autoResumeAtMs: number | null;
   lastPingMs: number | null;
+  gcpLastSeenMs: number | null;
   sbcDisconnectedAtMs: number | null;
   recoveredSinceMs: number | null;
   sbcIp: string | null;

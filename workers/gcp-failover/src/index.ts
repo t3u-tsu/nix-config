@@ -10,6 +10,7 @@ import type {
   FailoverPatch,
   FailoverSnapshot,
   GcpHostHealth,
+  HealthModeCurrent,
   HealthResponseBody,
   SbcHostHealth,
   SbcLivenessStatus,
@@ -28,15 +29,22 @@ function normalizePathname(pathname: string): string {
   return pathname;
 }
 
+function toHealthModeCurrent(mode: FailoverMode): HealthModeCurrent {
+  return mode === "FAILOVER" ? "failover" : "normal";
+}
+
 function formatNonOnlineSbcHealth(
   health: Extract<ServiceHealthState, { sbcStatus: Exclude<SbcLivenessStatus, "online"> }>,
 ): Exclude<SbcHostHealth, { status: "online" }> {
+  const inTransition = health.transition !== null;
   switch (health.sbcStatus) {
     case "disconnected":
       return {
         status: "disconnected",
         ...(health.lastSeenAgoSec !== null ? { last_seen_ago: formatDuration(health.lastSeenAgoSec) } : {}),
-        ...(health.failoverInSec !== null ? { failover_in_sec: health.failoverInSec } : {}),
+        ...(!inTransition && health.failoverInSec !== null
+          ? { failover_in: formatDuration(health.failoverInSec) }
+          : {}),
       };
     case "offline":
       return {
@@ -46,8 +54,10 @@ function formatNonOnlineSbcHealth(
     case "recovering":
       return {
         status: "recovering",
-        stable_for_sec: health.recoverStableSec,
-        ...(health.failbackInSec !== null ? { failback_in_sec: health.failbackInSec } : {}),
+        stable_for: formatDuration(health.recoverStableSec),
+        ...(!inTransition && health.failbackInSec !== null
+          ? { failback_in: formatDuration(health.failbackInSec) }
+          : {}),
       };
     case "unknown":
       return { status: "unknown" };
@@ -68,12 +78,19 @@ function formatOnlineGcpHealth(health: ServiceHealthState): { status: "online"; 
   };
 }
 
+function formatOfflineGcpHealth(health: ServiceHealthState): { status: "offline"; last_seen_ago?: string } {
+  return {
+    status: "offline",
+    ...(health.gcpLastSeenAgoSec !== null ? { last_seen_ago: formatDuration(health.gcpLastSeenAgoSec) } : {}),
+  };
+}
+
 function formatSbcHostHealth(health: ServiceHealthState): SbcHostHealth {
   return health.sbcStatus === "online" ? formatOnlineSbcHealth(health) : formatNonOnlineSbcHealth(health);
 }
 
 function formatGcpHostHealth(health: ServiceHealthState): GcpHostHealth {
-  return health.gcpStatus === "online" ? formatOnlineGcpHealth(health) : { status: "offline" };
+  return health.gcpStatus === "online" ? formatOnlineGcpHealth(health) : formatOfflineGcpHealth(health);
 }
 
 function buildHealthResponseBody(health: ServiceHealthState): HealthResponseBody {
@@ -85,14 +102,14 @@ function buildHealthResponseBody(health: ServiceHealthState): HealthResponseBody
       return {
         status: "healthy",
         active_host: "sbc",
-        mode: { current: "NORMAL", duration, auto_failover: health.autoFailover },
+        mode: { current: "normal", duration, auto_failover: health.autoFailover },
         hosts: { sbc: formatOnlineSbcHealth(health), gcp },
       };
     case "failover":
       return {
         status: "failover",
         active_host: "gcp",
-        mode: { current: "FAILOVER", duration, auto_failover: health.autoFailover },
+        mode: { current: "failover", duration, auto_failover: health.autoFailover },
         hosts: { sbc: formatSbcHostHealth(health), gcp: formatOnlineGcpHealth(health) },
       };
     case "switching_to_gcp":
@@ -100,10 +117,13 @@ function buildHealthResponseBody(health: ServiceHealthState): HealthResponseBody
         status: "switching_to_gcp",
         active_host: null,
         mode: {
-          current: health.mode,
+          current: toHealthModeCurrent(health.mode),
           duration,
           auto_failover: health.autoFailover,
           transition: "failing_over",
+          ...(health.transitionDurationSec !== null
+            ? { transition_duration: formatDuration(health.transitionDurationSec) }
+            : {}),
         },
         hosts: { sbc: formatSbcHostHealth(health), gcp },
       };
@@ -112,26 +132,30 @@ function buildHealthResponseBody(health: ServiceHealthState): HealthResponseBody
         status: "switching_to_sbc",
         active_host: null,
         mode: {
-          current: health.mode,
+          current: toHealthModeCurrent(health.mode),
           duration,
           auto_failover: health.autoFailover,
           transition: "failing_back",
+          ...(health.transitionDurationSec !== null
+            ? { transition_duration: formatDuration(health.transitionDurationSec) }
+            : {}),
         },
         hosts: { sbc: formatSbcHostHealth(health), gcp },
       };
-    case "degraded":
-      return {
-        status: "degraded",
-        active_host: null,
-        mode: { current: "NORMAL", duration, auto_failover: health.autoFailover },
-        hosts: { sbc: formatNonOnlineSbcHealth(health), gcp },
-      };
     case "down":
+      if (health.mode === "NORMAL") {
+        return {
+          status: "down",
+          active_host: null,
+          mode: { current: "normal", duration, auto_failover: health.autoFailover },
+          hosts: { sbc: formatNonOnlineSbcHealth(health), gcp },
+        };
+      }
       return {
         status: "down",
         active_host: null,
-        mode: { current: "FAILOVER", duration, auto_failover: health.autoFailover },
-        hosts: { sbc: formatSbcHostHealth(health), gcp: { status: "offline" } },
+        mode: { current: "failover", duration, auto_failover: health.autoFailover },
+        hosts: { sbc: formatSbcHostHealth(health), gcp: formatOfflineGcpHealth(health) },
       };
   }
 }

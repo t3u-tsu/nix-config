@@ -94,9 +94,12 @@ function formatActiveHostLabel(health: ServiceHealthState): string {
       return "🟡 SBC -> GCP";
     case "switching_to_sbc":
       return "🟡 GCP -> SBC";
-    case "degraded":
-      return health.sbcStatus === "disconnected" ? "🟡 None" : "🔴 None";
     case "down":
+      if (health.mode === "NORMAL") {
+        return health.sbcStatus === "disconnected"
+          ? "🟡 DOWN (SBC disconnected)"
+          : `🔴 DOWN (SBC ${health.sbcStatus})`;
+      }
       return health.sbcStatus === "offline" ? "🔴 DOWN (SBC & GCP offline)" : "🔴 DOWN (GCP offline)";
   }
 }
@@ -108,10 +111,9 @@ function healthEmbedColor(health: ServiceHealthState): number {
     case "switching_to_gcp":
     case "switching_to_sbc":
       return COLOR_AMBER;
-    case "degraded":
-      return health.sbcStatus === "disconnected" ? COLOR_AMBER : COLOR_RED;
-    case "failover":
     case "down":
+      return health.mode === "NORMAL" && health.sbcStatus === "disconnected" ? COLOR_AMBER : COLOR_RED;
+    case "failover":
       return COLOR_RED;
   }
 }
