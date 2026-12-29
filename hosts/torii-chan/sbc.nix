@@ -18,6 +18,9 @@
     grub.enable = false;
   };
 
+  # sunxi-wdt max_timeout is 16s, so 15s is the safe maximum to reset on root hang.
+  systemd.settings.Manager.RuntimeWatchdogSec = "15s";
+
   networking = {
     useDHCP = false;
 
