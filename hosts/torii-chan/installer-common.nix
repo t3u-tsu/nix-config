@@ -87,9 +87,10 @@ in
       };
     };
 
-    # hosts/torii-chan/sbc.nix sets the production host key, so the installer
-    # forces agenix-rekey's sentinel hostPubkey to skip rekeying. Enabled secrets
-    # would become placeholders; the production services above stay off.
+    # lib/fleet.nix and nixos/security/agenix.nix set the production host key,
+    # so the installer forces agenix-rekey's sentinel hostPubkey to skip
+    # rekeying. Enabled secrets would become placeholders; the production
+    # services above stay off.
     age.rekey.hostPubkey = lib.mkForce "age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq";
 
     my.services.emergencySsh.enable = lib.mkForce false;

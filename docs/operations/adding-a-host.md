@@ -63,10 +63,10 @@ sed -i 's/HOSTNAME/<hostname>/g' hosts/<hostname>/default.nix
 ```bash
 ssh root@<target-ip> "nixos-generate-config --root /mnt --dir /tmp && cat /tmp/hardware-configuration.nix" > hosts/<hostname>/hardware.nix
 TARGET_PUBKEY=$(ssh root@<target-ip> "cat /mnt/etc/ssh/ssh_host_ed25519_key.pub")
-sed -i "s|# age.rekey.hostPubkey = \"SSH_HOST_PUBKEY\";|age.rekey.hostPubkey = \"$TARGET_PUBKEY\";|" hosts/<hostname>/default.nix
 ```
 
 - `hosts/<hostname>/hardware.nix` のデバイスパスは必要に応じて `/dev/disk/by-id/` へ置き換える．
+- `TARGET_PUBKEY` は [lib/fleet.nix](../../lib/fleet.nix) の `hosts.<hostname>.sshHostPubkey` へ設定する．
 - `hosts/<hostname>/services/nebula.nix` は個別調整が必要な場合のみ触る (`my.networking.nebula.enable = true` で [lib/fleet.nix](../../lib/fleet.nix) の設定が自動適用される)．
 - [lib/fleet.nix](../../lib/fleet.nix) の `hosts` と `hostOrder` へホストを登録し，`nebula.octet` を割り当て IP の第 4 オクテットと一致させる (NixOS 設定・デプロイ対象・Nebula 運用スクリプトのすべてが参照する)．SBC 制約は `profile` ではなく `extraModules`，複数起動媒体は `variants` で扱う ([設計メモ](../architecture/design-notes.md))．
 
@@ -77,6 +77,7 @@ hosts = {
   <hostname> = {
     system = "x86_64-linux";
     profile = "tower-server";
+    sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...";
     nebula = {
       octet = X;
       groups = [ "mgmt" ];

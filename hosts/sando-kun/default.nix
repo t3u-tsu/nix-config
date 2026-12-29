@@ -8,8 +8,6 @@
     ./services
   ];
 
-  age.rekey.hostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAMe7717AIRVTyKqmOBy3Vl7Hv+t1W8mDCPgsz48HVcj";
-
   boot.loader.grub = {
     enable = true;
     efiSupport = false;

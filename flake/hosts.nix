@@ -15,6 +15,8 @@ let
     "variants"
     "deployMode"
     "nebula"
+    "sshHostPubkey"
+    "emergencySshHost"
   ];
 
   mkHostConfigs =
@@ -22,20 +24,26 @@ let
     let
       hostAttrs = lib.removeAttrs host nonSystemAttrs;
       mkConfig =
-        variant:
+        configName: variant:
         mkLib.mkSystem (
           hostAttrs
           // lib.removeAttrs variant nonSystemAttrs
           // {
-            inherit name;
+            inherit name configName;
             extraModules = (host.extraModules or [ ]) ++ (variant.extraModules or [ ]);
           }
         );
     in
     if host ? variants then
-      lib.mapAttrs' (variant: cfg: lib.nameValuePair "${name}-${variant}" (mkConfig cfg)) host.variants
+      lib.mapAttrs' (
+        variant: cfg:
+        let
+          configName = "${name}-${variant}";
+        in
+        lib.nameValuePair configName (mkConfig configName cfg)
+      ) host.variants
     else
-      { ${name} = mkConfig { }; };
+      { ${name} = mkConfig name { }; };
 
   configurations = lib.concatMapAttrs mkHostConfigs fleet;
 

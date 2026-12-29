@@ -8,8 +8,6 @@
     ./services
   ];
 
-  age.rekey.hostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC2/G7hPzedL0Tzr35StyOaZZjwBZMFuhIeAbwFxf5HF";
-
   my = {
     services.minecraft.enable = true;
   };

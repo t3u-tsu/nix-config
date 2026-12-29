@@ -10,7 +10,7 @@ let
 
   cfg = config.my.networking.nebula;
   fleet = (import ../../lib/fleet.nix).nebula;
-  nodeInfo = fleet.nodes.${config.networking.hostName} or null;
+  nodeInfo = fleet.nodes.${cfg.nodeName} or null;
 
   inboundRules = [
     {
@@ -32,6 +32,12 @@ in
 {
   options.my.networking.nebula = {
     enable = lib.mkEnableOption "Nebula mesh VPN (nebula0)";
+
+    nodeName = lib.mkOption {
+      type = lib.types.str;
+      default = config.networking.hostName;
+      description = "Fleet node name used to look up Nebula IP, groups, cert, and key.";
+    };
 
     ip = lib.mkOption {
       type = lib.types.str;
@@ -139,7 +145,7 @@ in
 
       # Node and CA certificates are public; only the node key is secret.
       ca = ./nebula/ca.crt;
-      cert = ../../hosts/${config.networking.hostName}/nebula.crt;
+      cert = ../../hosts/${cfg.nodeName}/nebula.crt;
       key = config.age.secrets.nebula_key.path;
 
       lighthouses = lib.optional (!cfg.isLighthouse) cfg.lighthouse;
@@ -190,7 +196,7 @@ in
     };
 
     age.secrets.nebula_key = {
-      rekeyFile = ../../secrets/master/hosts/${config.networking.hostName}/nebula_key.age;
+      rekeyFile = ../../secrets/master/hosts/${cfg.nodeName}/nebula_key.age;
       group = serviceUser;
       mode = "0440";
     };

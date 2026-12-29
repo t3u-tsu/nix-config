@@ -26,8 +26,11 @@
         IdentityFile = "~/.ssh/id_ed25519";
         ServerAliveInterval = 60;
       };
-      "torii-chan-cf" = {
-        HostName = "torii-chan.099102.xyz";
+      "torii-chan-sbc-cf" = {
+        HostName = "torii-chan-sbc.099102.xyz";
+      };
+      "torii-chan-gcp-cf" = {
+        HostName = "torii-chan-gcp.099102.xyz";
       };
       "sando-kun-cf" = {
         HostName = "sando-kun.099102.xyz";

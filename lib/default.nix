@@ -17,6 +17,7 @@ in
   mkSystem =
     {
       name,
+      configName ? name,
       system,
       username ? defaultUser,
       profile,
@@ -28,7 +29,12 @@ in
       specialArgs = { inherit inputs; };
 
       modules = [
-        { my.user.name = username; }
+        {
+          my.user.name = username;
+          my.identity = {
+            inherit configName profile;
+          };
+        }
         agenix.nixosModules.default
         agenix-rekey.nixosModules.default
         home-manager.nixosModules.home-manager

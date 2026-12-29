@@ -79,7 +79,7 @@ sudo ls -la /run/agenix/  # RAM 上への復号結果を確認
 sudo systemctl status agenix.service
 ```
 
-`agenix.service` が失敗する場合は，`hosts/<hostname>/default.nix` の `age.rekey.hostPubkey` と実機 `/etc/ssh/ssh_host_ed25519_key.pub` の不一致，または `just secret rekey` の未実行を確認する．
+`agenix.service` が失敗する場合は，[lib/fleet.nix](../../lib/fleet.nix) の `hosts.<hostname>.sshHostPubkey` と実機 `/etc/ssh/ssh_host_ed25519_key.pub` の不一致，または `just secret rekey` の未実行を確認する．
 
 `nix-config-private` 用のデプロイキーを未適用マシンへ手動で復号・配置する場合は次を実行する (新規インストール時は [scripts/install/setup-deploy-key.sh](../../scripts/install/setup-deploy-key.sh) を使用)．
 
@@ -112,8 +112,8 @@ CA の再作成は `just nebula rotate-ca` ([scripts/nebula/rotate-ca.ysh](../..
 
 ### ホスト鍵ローテーション・GCP 鍵分離
 
-- OS 再インストール等で SSH ホスト鍵が変わった場合は，`/etc/ssh/ssh_host_ed25519_key.pub` を `hosts/<hostname>/default.nix` の `age.rekey.hostPubkey` へ反映し，`just secret rekey` を実行する．旧ホスト鍵での復号権限は失効する．
-- GCP VM `torii-chan-gcp` の SSH ホスト鍵は物理 SBC と分離し，GCP Secret Manager (`torii-chan-ssh-host-key`) に保管する．公開鍵を [hosts/torii-chan/gcp.nix](../../hosts/torii-chan/gcp.nix) へ設定して `secrets/rekeyed/hosts/torii-chan-gcp/` へ再暗号化するため，VM 再作成時に rekey せず既存の再暗号化ファイルを使える ([GCP フェイルオーバー運用手順](gcp-failover.md))．
+- OS 再インストール等で SSH ホスト鍵が変わった場合は，`/etc/ssh/ssh_host_ed25519_key.pub` を [lib/fleet.nix](../../lib/fleet.nix) の `hosts.<hostname>.sshHostPubkey` へ反映し，`just secret rekey` を実行する．旧ホスト鍵での復号権限は失効する．
+- GCP VM `torii-chan-gcp` の SSH ホスト鍵は物理 SBC と分離し，GCP Secret Manager (`torii-chan-ssh-host-key`) に保管する．[hosts/torii-chan-gcp/default.nix](../../hosts/torii-chan-gcp/default.nix) が初回起動時に取得し，公開鍵を [lib/fleet.nix](../../lib/fleet.nix) の `sshHostPubkey` へ設定して `secrets/rekeyed/hosts/torii-chan-gcp/` へ再暗号化するため，VM 再作成時に rekey せず既存の再暗号化ファイルを使える ([GCP フェイルオーバー運用手順](gcp-failover.md))．
 
 ### ホストの失効
 

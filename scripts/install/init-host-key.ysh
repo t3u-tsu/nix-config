@@ -92,7 +92,7 @@ proc main(; argv) {
   echo '==> SSH host public key for this machine:'
   write --end '' -- $public_key
   echo
-  echo 'Register this public key in age.rekey.hostPubkey on your management machine.'
+  echo 'Register this public key as sshHostPubkey for this host in lib/fleet.nix on your management machine.'
 }
 
 if is-main { main (ARGV) }

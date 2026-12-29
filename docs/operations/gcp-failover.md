@@ -29,8 +29,9 @@ just gcp up
 CLOUDFLARE_API_TOKEN="<token>" just gcp up
 ```
 
-- 物理 SBC と GCP VM は Nebula IP (`10.0.0.1`) と Cloudflare Tunnel トークンを排他共有する．
-- 検証時 (`--skip-dns`) を除き，両者を同時に稼働させないこと．
+- 物理 SBC と GCP VM は `my.networking.nebula.nodeName = "torii-chan"` により Nebula IP (`10.0.0.1`)，証明書，ノード鍵を当面共有する．Nebula 層の独立化は次の変更で行う．
+- Cloudflare Tunnel はホストごとに独立し，SBC は `torii-chan-sbc-cf`，GCP VM は `torii-chan-gcp-cf` で接続する．
+- Nebula IP の二重化を避けるため，検証時 (`--skip-dns`) を除き両者を同時に稼働させないこと．
 - `--skip-dns` 未指定時は，DNS 更新後に Worker のモードを `FAILOVER` へ自動同期する．
 
 ## 切り戻し
@@ -93,13 +94,15 @@ just gcp auto on
 
 ## 運用上の注意
 
-- 物理 SBC と `torii-chan-gcp` は別個の SSH ホスト鍵を持つため，切替後に Nebula IP (`10.0.0.1`) や `torii-chan.099102.xyz` へ接続するとホスト鍵不一致警告が発生する．
-- 切替時は必要に応じて `ssh-keygen -R <host>` で対象エントリを更新する．帯域外アクセス経路の詳細は [非常用アクセスと緊急復旧](emergency-access.md) を参照する．
+- `torii-chan-gcp` は `hosts/torii-chan-gcp/` の独立ホスト (`networking.hostName = "torii-chan-gcp"`) だが，段階 1 では `my.networking.nebula.nodeName = "torii-chan"` により Nebula IP (`10.0.0.1`)，証明書，ノード鍵を `torii-chan` と共有する．
+- `programs.ssh.knownHosts` は SSH 公開鍵を Nix で固定し，`10.0.0.1` と `torii-chan-sbc.099102.xyz` に SBC の鍵のみ，`torii-chan-gcp.099102.xyz` に GCP VM の鍵のみを登録する．専用 Tunnel の利用では `ssh-keygen -R` による `known_hosts` 更新は不要である．
+- フェイルオーバー中の `10.0.0.1` は SBC の鍵のみを固定するためホスト鍵検証に失敗する．GCP VM へ SSH する場合は `torii-chan-gcp-cf` を使う．帯域外アクセス経路の詳細は [非常用アクセスと緊急復旧](emergency-access.md) を参照する．
+- 全ホストが `/etc/nixos-config-name` を出力し，`scripts/deploy/deploy.ysh` はリモートデプロイ前に `uname -m` と `/etc/nixos-config-name` の双方を検証する．`10.0.0.1` の稼働先が SBC と GCP VM で入れ替わっても誤ったホストへのデプロイを防ぐ．
 
 ## 関連ドキュメント
 
 - [目次](../README.md)
-- [非常用アクセスと緊急復旧](emergency-access.md): Tunnel トークン排他利用時の帯域外 SSH 接続
+- [非常用アクセスと緊急復旧](emergency-access.md): SBC / GCP の専用 Tunnel と帯域外 SSH 接続
 - [ネットワーク構成](../architecture/network.md): マルチサイト構成と DNS・フェイルオーバー設計
 - [workers/gcp-failover/README.md](../../workers/gcp-failover/README.md): Worker のエンドポイント，Durable Objects 状態仕様，シークレット一覧
 - [terraform/README.md](../../terraform/README.md): OpenTofu リソース定義と初期構築ワークフロー

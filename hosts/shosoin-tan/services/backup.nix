@@ -37,9 +37,4 @@
       done
     '';
   };
-
-  # SSH configuration for restic backup (kagutsuchi-sama over nebula0).
-  # restic's SSH identity comes from my.services.backup.sshKeyFile.
-  programs.ssh.knownHosts."10.0.0.3".publicKey =
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJVL9zWhWDBJNs7J14zAD+FHK5sHOcaFSP8p8EFaY1CI";
 }

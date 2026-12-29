@@ -1,8 +1,7 @@
-# Platform-neutral orchestrator for the shared torii-chan role
-# (nixos/services/gateway). Platform wiring (./sbc.nix or ./gcp.nix) comes from
-# the module imported per-variant in flake/hosts.nix.
-_:
+# Shared settings for the physical SBC torii-chan variants (hdd, sd, sd-installer).
+{ lib, ... }:
 
 {
+  networking.hostName = lib.mkDefault "torii-chan";
   my.services.emergencySsh.enable = true;
 }

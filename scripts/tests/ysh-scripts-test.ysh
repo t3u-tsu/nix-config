@@ -435,7 +435,12 @@ proc main() {
         if [ -n "${MOCK_SSH_FAIL:-}" ]; then
           exit "${MOCK_SSH_FAIL}"
         fi
-        printf '%s\n' "${MOCK_SSH_ARCH:-x86_64}"
+        printf 'ARCH=%s\n' "${MOCK_SSH_ARCH:-x86_64}"
+        if [ -n "${MOCK_SSH_CONFIG_MISSING:-}" ] || [ -z "${MOCK_SSH_CONFIG_NAME:-}" ]; then
+          printf 'CONFIG_NAME_MISSING=1\n'
+        else
+          printf 'CONFIG_NAME=%s\n' "${MOCK_SSH_CONFIG_NAME}"
+        fi
         '''
       write --end '' -- $mock_ssh > "${fake_bin}/ssh"
       chmod +x "${fake_bin}/ssh"
@@ -460,13 +465,43 @@ proc main() {
       assert [arch_mismatch.status === 1]
       assert [arch_mismatch.stderr.contains('architecture mismatch')]
 
+      var config_match = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 MOCK_SSH_CONFIG_NAME=shosoin-tan ysh scripts/deploy/deploy.ysh switch shosoin-tan))
+      assert [config_match.status === 0]
+      assert [not config_match.stderr.contains('WARNING')]
+
+      var config_mismatch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 MOCK_SSH_CONFIG_NAME=torii-chan-hdd ysh scripts/deploy/deploy.ysh switch shosoin-tan))
+      assert [config_mismatch.status === 1]
+      assert [config_mismatch.stderr.contains('config name mismatch')]
+      assert [config_mismatch.stderr.contains("expected 'shosoin-tan'")]
+      assert [config_mismatch.stderr.contains("got 'torii-chan-hdd'")]
+
+      var config_missing = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 MOCK_SSH_CONFIG_MISSING=1 ysh scripts/deploy/deploy.ysh switch shosoin-tan))
+      assert [config_missing.status === 0]
+      assert [config_missing.stderr.contains('WARNING')]
+      assert [config_missing.stderr.contains('/etc/nixos-config-name')]
+
+      var config_skip = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 MOCK_SSH_CONFIG_NAME=torii-chan-hdd DEPLOY_SKIP_CONFIG_CHECK=1 ysh scripts/deploy/deploy.ysh switch shosoin-tan))
+      assert [config_skip.status === 0]
+
+      var config_skip_arch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=aarch64 MOCK_SSH_CONFIG_NAME=torii-chan-hdd DEPLOY_SKIP_CONFIG_CHECK=1 ysh scripts/deploy/deploy.ysh switch shosoin-tan))
+      assert [config_skip_arch.status === 1]
+      assert [config_skip_arch.stderr.contains('architecture mismatch')]
+
       var skip_arch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 DEPLOY_SKIP_ARCH_CHECK=1 ysh scripts/deploy/deploy.ysh switch torii-chan-hdd))
       assert [skip_arch.status === 0]
       assert [skip_arch.stdout.contains('t3u@10.0.0.1')]
 
+      var skip_arch_config_mismatch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=aarch64 MOCK_SSH_CONFIG_NAME=torii-chan-hdd DEPLOY_SKIP_ARCH_CHECK=1 ysh scripts/deploy/deploy.ysh switch shosoin-tan))
+      assert [skip_arch_config_mismatch.status === 1]
+      assert [skip_arch_config_mismatch.stderr.contains('config name mismatch')]
+
+      var config_whitespace = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 MOCK_SSH_CONFIG_NAME='  shosoin-tan  ' ysh scripts/deploy/deploy.ysh switch shosoin-tan))
+      assert [config_whitespace.status === 0]
+      assert [not config_whitespace.stderr.contains('config name mismatch')]
+
       var ssh_fail = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_FAIL=255 ysh scripts/deploy/deploy.ysh switch shosoin-tan))
       assert [ssh_fail.status === 1]
-      assert [ssh_fail.stderr.contains('failed to verify remote architecture')]
+      assert [ssh_fail.stderr.contains('failed to verify remote target')]
 
       var build_res = io.captureAll(^(env "PATH=${test_path}" ysh scripts/deploy/deploy.ysh build shosoin-tan))
       assert [build_res.status === 0]

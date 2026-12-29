@@ -13,8 +13,6 @@
     inputs.nixos-hardware.nixosModules.common-pc-ssd
   ];
 
-  age.rekey.hostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEI2kHd047FDJgmNaLSiCM0m2ZrXFnGsTa21n9i0q9lE";
-
   # Hardware settings (AMD CPU + HP Victus specifics)
   boot = {
     initrd.availableKernelModules = [
