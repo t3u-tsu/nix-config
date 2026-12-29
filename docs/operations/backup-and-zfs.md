@@ -1,11 +1,11 @@
 # バックアップと ZFS 保守
 
-`shosoin-tan` の永続データ (Minecraft ワールド，Discord Bridge DB) を，ローカル ZFS Mirror と同一拠点内の `kagutsuchi-sama` (`10.0.0.3`) へ二重バックアップする．
+`shosoin-tan` の永続データ (Minecraft ワールド，Discord Bridge DB) を，ローカル ZFS Mirror と同一拠点内の `kagutsuchi-sama` (`kagutsuchi-sama.internal`) へ二重バックアップする．
 
 | 項目 | 内容 |
 | :--- | :--- |
 | ローカル保存先 | `/mnt/tank-1tb/backups/minecraft` (ZFS Mirror) |
-| リモート保存先 | `sftp:restic-shosoin@10.0.0.3:/mnt/data/backups/shosoin-tan` (`kagutsuchi-sama`) |
+| リモート保存先 | `sftp:restic-shosoin@kagutsuchi-sama.internal:/mnt/data/backups/shosoin-tan` (`kagutsuchi-sama`) |
 | 頻度・世代・対象パス | [nixos/services/backup/default.nix](../../nixos/services/backup/default.nix) で定義 (`--keep-daily 7` 等) |
 | 耐障害範囲 | 拠点A 内のホスト障害に対応 (拠点全体の被災には別途外部保管が必要) |
 
@@ -32,7 +32,7 @@ export RESTIC_PASSWORD=$(sudo cat /run/agenix/restic_password)
 restic -r /mnt/tank-1tb/backups/minecraft check
 
 # リモートリポジトリ (kagutsuchi-sama 宛て)
-restic -r sftp:restic-shosoin@10.0.0.3:/mnt/data/backups/shosoin-tan check
+restic -r sftp:restic-shosoin@kagutsuchi-sama.internal:/mnt/data/backups/shosoin-tan check
 ```
 
 ## リストア手順
@@ -43,13 +43,13 @@ restic -r sftp:restic-shosoin@10.0.0.3:/mnt/data/backups/shosoin-tan check
 
 1. [新規ホスト追加手順](adding-a-host.md) に従って代替ホストへ NixOS を導入し，Nebula メッシュへ接続する．
 2. [secrets/master/services/backup/ssh_key.age](../../secrets/master/services/backup/ssh_key.age) を代替ホストへ配置する (`restic-shosoin` アカウントはこの鍵の公開鍵のみ許可する)．
-3. `~/.ssh/config` の `Host 10.0.0.3` に `IdentityFile` を設定する．
+3. `~/.ssh/config` の `Host kagutsuchi-sama.internal` に `IdentityFile` を設定する．
 
 スナップショットからの復元:
 
 ```bash
 export RESTIC_PASSWORD="<バックアップパスワード>"
-export RESTIC_REPOSITORY="sftp:restic-shosoin@10.0.0.3:/mnt/data/backups/shosoin-tan"
+export RESTIC_REPOSITORY="sftp:restic-shosoin@kagutsuchi-sama.internal:/mnt/data/backups/shosoin-tan"
 
 # 最新スナップショットの ID を確認
 restic snapshots

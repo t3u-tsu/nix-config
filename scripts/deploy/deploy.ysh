@@ -92,7 +92,7 @@ proc verify_remote_target(; host, target, system, skip_arch, skip_config) {
       die "failed to verify remote target on ${target} before deploying ${host}"
     }
     if (remote_arch !== expected) {
-      die "architecture mismatch for ${host} (${target}): expected ${expected} (${system}), got '${remote_arch}' (failover VM may be active on this IP)"
+      die "architecture mismatch for ${host} (${target}): expected ${expected} (${system}), got '${remote_arch}' (failover VM may be active on this target)"
     }
   }
   if (skip_config) {

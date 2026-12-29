@@ -7,22 +7,22 @@
 
     settings = {
       "torii-chan" = {
-        HostName = "10.0.0.1";
+        HostName = "torii-chan.internal";
         User = osConfig.my.user.name;
       };
       "sando-kun" = {
-        HostName = "10.0.0.2";
+        HostName = "sando-kun.internal";
         User = osConfig.my.user.name;
       };
       "kagutsuchi-sama" = {
-        HostName = "10.0.0.3";
+        HostName = "kagutsuchi-sama.internal";
         User = osConfig.my.user.name;
       };
       "shosoin-tan" = {
-        HostName = "10.0.0.4";
+        HostName = "shosoin-tan.internal";
         User = osConfig.my.user.name;
       };
-      "torii-chan sando-kun kagutsuchi-sama shosoin-tan 10.0.0.*" = {
+      "torii-chan sando-kun kagutsuchi-sama shosoin-tan 10.0.0.* *.internal" = {
         IdentityFile = "~/.ssh/id_ed25519";
         ServerAliveInterval = 60;
       };

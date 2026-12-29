@@ -95,9 +95,9 @@ just gcp auto on
 ## 運用上の注意
 
 - `torii-chan-gcp` は `hosts/torii-chan-gcp/` の独立ホスト (`networking.hostName = "torii-chan-gcp"`) だが，段階 1 では `my.networking.nebula.nodeName = "torii-chan"` により Nebula IP (`10.0.0.1`)，証明書，ノード鍵を `torii-chan` と共有する．
-- `programs.ssh.knownHosts` は SSH 公開鍵を Nix で固定し，`10.0.0.1` と `torii-chan-sbc.099102.xyz` に SBC の鍵のみ，`torii-chan-gcp.099102.xyz` に GCP VM の鍵のみを登録する．専用 Tunnel の利用では `ssh-keygen -R` による `known_hosts` 更新は不要である．
-- フェイルオーバー中の `10.0.0.1` は SBC の鍵のみを固定するためホスト鍵検証に失敗する．GCP VM へ SSH する場合は `torii-chan-gcp-cf` を使う．帯域外アクセス経路の詳細は [非常用アクセスと緊急復旧](emergency-access.md) を参照する．
-- 全ホストが `/etc/nixos-config-name` を出力し，`scripts/deploy/deploy.ysh` はリモートデプロイ前に `uname -m` と `/etc/nixos-config-name` の双方を検証する．`10.0.0.1` の稼働先が SBC と GCP VM で入れ替わっても誤ったホストへのデプロイを防ぐ．
+- `programs.ssh.knownHosts` は SSH 公開鍵を Nix で固定し，`10.0.0.1`，`torii-chan.internal`，`torii-chan-sbc.099102.xyz` に SBC の鍵のみ，`torii-chan-gcp.099102.xyz` に GCP VM の鍵のみを登録する．専用 Tunnel の利用では `ssh-keygen -R` による `known_hosts` 更新は不要である．
+- フェイルオーバー中の `10.0.0.1` と `torii-chan.internal` は SBC の鍵のみを固定するためホスト鍵検証に失敗する．GCP VM へ SSH する場合は `torii-chan-gcp-cf` を使う．帯域外アクセス経路の詳細は [非常用アクセスと緊急復旧](emergency-access.md) を参照する．
+- 全ホストが `/etc/nixos-config-name` を出力し，`scripts/deploy/deploy.ysh` はリモートデプロイ前に `uname -m` と `/etc/nixos-config-name` の双方を検証する．`torii-chan.internal` (`10.0.0.1`) の稼働先が SBC と GCP VM で入れ替わっても誤ったホストへのデプロイを防ぐ．
 
 ## 関連ドキュメント
 

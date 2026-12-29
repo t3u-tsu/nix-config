@@ -68,7 +68,7 @@ TARGET_PUBKEY=$(ssh root@<target-ip> "cat /mnt/etc/ssh/ssh_host_ed25519_key.pub"
 - `hosts/<hostname>/hardware.nix` のデバイスパスは必要に応じて `/dev/disk/by-id/` へ置き換える．
 - `TARGET_PUBKEY` は [lib/fleet.nix](../../lib/fleet.nix) の `hosts.<hostname>.sshHostPubkey` へ設定する．
 - `hosts/<hostname>/services/nebula.nix` は個別調整が必要な場合のみ触る (`my.networking.nebula.enable = true` で [lib/fleet.nix](../../lib/fleet.nix) の設定が自動適用される)．
-- [lib/fleet.nix](../../lib/fleet.nix) の `hosts` と `hostOrder` へホストを登録し，`nebula.octet` を割り当て IP の第 4 オクテットと一致させる (NixOS 設定・デプロイ対象・Nebula 運用スクリプトのすべてが参照する)．SBC 制約は `profile` ではなく `extraModules`，複数起動媒体は `variants` で扱う ([設計メモ](../architecture/design-notes.md))．
+- [lib/fleet.nix](../../lib/fleet.nix) の `hosts` と `hostOrder` へホストを登録し，`nebula.octet` を割り当て IP の第 4 オクテットと一致させる (NixOS 設定・デプロイ対象・Nebula 運用スクリプト・内部 DNS のすべてが参照する)．`<hostname>.internal` の名前解決は更新後の設定を Lighthouse とクライアント側ホストへ適用してから有効になる．適用前は Nebula IP (`10.0.0.X`) で疎通を確認するか，先に Lighthouse と作業マシンへ設定を適用してから `resolvectl query <hostname>.internal` と `ssh t3u@<hostname>.internal` を実行する．SBC 制約は `profile` ではなく `extraModules`，複数起動媒体は `variants` で扱う ([設計メモ](../architecture/design-notes.md))．
 
 ```nix
 # lib/fleet.nix
@@ -136,10 +136,12 @@ sudo reboot
 ## 6. 事後確認
 
 ```bash
-ping -c 3 10.0.0.X   # 別ノードから対象機の Nebula IP 宛に疎通確認
-ssh t3u@10.0.0.X     # Nebula 経由の SSH ログイン
+ping -c 3 10.0.0.X                   # 別ノードから対象機の Nebula IP 宛に疎通確認
+resolvectl query <hostname>.internal # nebula0 の Split DNS による名前解決
+ssh t3u@<hostname>.internal          # Nebula 経由の SSH ログイン
 ```
 
+- `resolvectl query <hostname>.internal` と `ssh t3u@<hostname>.internal` は，更新後の設定を Lighthouse とクライアント側ホストへ適用済みであることが前提である．未適用の場合は `ping -c 3 10.0.0.X` と `ssh t3u@10.0.0.X` で疎通を確認し，先に Lighthouse と作業マシンへ設定を適用する．
 - 対象機上で `sudo ls -la /run/agenix/` を実行し，`user_password_hash`, `nebula_key`, `deploy_key` 等のシンボリックリンクが存在し，対象デーモンと root から読み取り可能なことを確認する．
 - Nebula が不通の場合は [非常用アクセスと緊急復旧](emergency-access.md) を参照する．
 
