@@ -16,7 +16,7 @@
     ];
     passwordFile = config.age.secrets.restic_password.path;
     localRepo = "/mnt/tank-1tb/backups/minecraft";
-    remoteRepo = "sftp:restic-shosoin@10.0.0.3:/mnt/data/backups/shosoin-tan";
+    remoteRepo = "sftp:restic-shosoin@kagutsuchi-sama.internal:/mnt/data/backups/shosoin-tan";
     sshKeyFile = config.age.secrets.restic_ssh_key.path;
 
     backupPrepareCommand = ''

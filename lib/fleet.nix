@@ -114,9 +114,15 @@ let
     }) nebulaHostNames
   );
 
+  nebulaDomain = "internal";
+  nebulaLighthouses = [ "torii-chan" ];
+
   nebula = {
     prefix = nebulaPrefix;
     subnet = "${nebulaPrefix}.0/24";
+    domain = nebulaDomain;
+    lighthouses = nebulaLighthouses;
+    lighthouseIps = map (name: nebulaNodes.${name}.ip) nebulaLighthouses;
     nodes = nebulaNodes;
     fleet = builtins.attrValues (builtins.mapAttrs (name: info: info // { inherit name; }) nebulaNodes);
   };
@@ -185,7 +191,7 @@ let
       {
         mode = "ssh";
         inherit (entry) system;
-        target = "${entry.username}@${nebula.nodes.${entry.hostName}.ip}";
+        target = "${entry.username}@${entry.hostName}.${nebula.domain}";
         extra = [ ];
       }
     else if entry.deployMode == "gcp-image" then

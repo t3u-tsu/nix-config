@@ -352,6 +352,8 @@ proc main() {
       assert [nix_eval_json_file('lib/fleet.nix', &fleet, attr='nebula')]
       assert [type(fleet) === 'Dict']
       assert [fleet.subnet === '10.0.0.0/24']
+      assert [fleet.domain === 'internal']
+      assert [fleet.lighthouseIps[0] === '10.0.0.1']
       assert [len(get(fleet, 'fleet', [])) > 0]
 
       var deploy = null
@@ -359,6 +361,7 @@ proc main() {
       assert [type(deploy) === 'Dict']
       assert [join(deploy.order, ',') === 'shosoin-tan,kagutsuchi-sama,sando-kun,torii-chan-hdd,torii-chan-sd']
       assert [len(deploy.targets) === 9]
+      assert [deploy.targets['shosoin-tan'].target === 't3u@shosoin-tan.internal']
       assert [deploy.targets['torii-chan-hdd'].mode === 'ssh']
       assert [len(deploy.targets['torii-chan-hdd'].extra) === 0]
       assert [deploy.targets['BrokenPC'].mode === 'local']
@@ -369,8 +372,8 @@ proc main() {
     run_case 'deploy.ysh: SSOT list, errors, flake validation, and mocked commands' {
       var list_res = io.captureAll(^(ysh scripts/deploy/deploy.ysh list))
       assert [list_res.status === 0]
-      assert [list_res.stdout.contains('shosoin-tan -> t3u@10.0.0.4')]
-      assert [list_res.stdout.contains('torii-chan-hdd -> t3u@10.0.0.1')]
+      assert [list_res.stdout.contains('shosoin-tan -> t3u@shosoin-tan.internal')]
+      assert [list_res.stdout.contains('torii-chan-hdd -> t3u@torii-chan.internal')]
       assert [not list_res.stdout.contains('BrokenPC')]
 
       var help_res = io.captureAll(^(ysh scripts/deploy/deploy.ysh --help))
@@ -452,7 +455,7 @@ proc main() {
       assert [switch_res.status === 0]
       assert [switch_res.stdout.contains('switch')]
       assert [switch_res.stdout.contains('--target-host')]
-      assert [switch_res.stdout.contains('t3u@10.0.0.4')]
+      assert [switch_res.stdout.contains('t3u@shosoin-tan.internal')]
       assert [switch_res.stdout.contains('--flag-after-dash')]
 
       var sbc_res = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=aarch64 ysh scripts/deploy/deploy.ysh switch torii-chan-hdd))
@@ -489,7 +492,7 @@ proc main() {
 
       var skip_arch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 DEPLOY_SKIP_ARCH_CHECK=1 ysh scripts/deploy/deploy.ysh switch torii-chan-hdd))
       assert [skip_arch.status === 0]
-      assert [skip_arch.stdout.contains('t3u@10.0.0.1')]
+      assert [skip_arch.stdout.contains('t3u@torii-chan.internal')]
 
       var skip_arch_config_mismatch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=aarch64 MOCK_SSH_CONFIG_NAME=torii-chan-hdd DEPLOY_SKIP_ARCH_CHECK=1 ysh scripts/deploy/deploy.ysh switch shosoin-tan))
       assert [skip_arch_config_mismatch.status === 1]

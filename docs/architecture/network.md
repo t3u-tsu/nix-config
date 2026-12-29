@@ -10,7 +10,7 @@ flowchart TD
         Worker["Cloudflare Worker (099102.xyz)"]
     end
     subgraph SiteT["拠点T LAN (192.168.0.0/24)"]
-        Torii["torii-chan: SBC / Lighthouse / Relay / DNAT (10.0.0.1)"]
+        Torii["torii-chan: SBC / Lighthouse / Relay / CoreDNS / DNAT (10.0.0.1)"]
     end
     subgraph GCP["GCP 大阪 (asia-northeast2-a)"]
         GCPVM["torii-chan-gcp: 待機 VM / 10.0.0.1 (稼働時のみ引き継ぐ)"]
@@ -32,7 +32,7 @@ flowchart TD
 | 層 | 役割 | アドレス空間 | 境界 |
 | :--- | :--- | :--- | :--- |
 | 物理・LAN | 拠点T / 拠点A の LAN と LAN 内名前解決 | `192.168.0.0/24`, `192.168.42.0/24` | 拠点間に直接経路なし，横断通信は Nebula へ集約 |
-| Nebula (オーバーレイメッシュ) | 拠点横断の通常通信プレーン (SSH，バックアップ，内部転送) | `10.0.0.0/24` (`nebula0`, MTU 1320) | UDP 4242 のみで出入り，管理 SSH は `mgmt` に限定 |
+| Nebula (オーバーレイメッシュ) | 拠点横断の通常通信プレーン (SSH，バックアップ，内部転送) と `.internal` 名前解決 | `10.0.0.0/24` (`nebula0`, MTU 1320) | UDP 4242 のみで出入り，管理 SSH は `mgmt` に限定 |
 | エッジ・外部公開・DNS | 外部公開，動的 DNS 追跡，SBC↔GCP フェイルオーバー | `t3u.uk`, `099102.xyz` | 受信は UDP 4242 と TCP 25565 のみ |
 | 帯域外管理 | Nebula に依存しない緊急復旧 SSH (Cloudflare Tunnel) | `<hostname>.099102.xyz` | アウトバウンド HTTPS/QUIC 443 のみ，受信ポートなし |
 
@@ -62,11 +62,19 @@ flowchart TD
 
 `torii-chan-gcp` は `hosts/torii-chan-gcp/` の独立ホストとして `networking.hostName = "torii-chan-gcp"` で構築する．段階 1 では `my.networking.nebula.nodeName = "torii-chan"` により Nebula IP (`10.0.0.1`)，証明書，ノード鍵を `torii-chan` と共有し，Nebula 層の独立化は次の変更で行う．
 
-`torii-chan` と `torii-chan-gcp` は段階 1 で Nebula IP (`10.0.0.1`)，証明書，ノード鍵を排他共有する．ダウンストリームの設定 (Minecraft DNAT 転送先，バックアップ経路，クライアントの SSH 接続先) はすべて `10.0.0.1` を固定で参照するため，どちらが稼働していても同じアドレスを向けばよい．
+`torii-chan` と `torii-chan-gcp` は段階 1 で Nebula IP (`10.0.0.1`)，証明書，ノード鍵を排他共有する．Minecraft DNAT の転送先は `10.0.0.4` を直接参照する．SSH，リモートデプロイ，Restic バックアップは `<hostname>.internal` を参照し，内部 DNS が台帳の Nebula IP を返すため，ゲートウェイの稼働先が SBC と GCP VM で入れ替わっても接続先の名前は変わらない．
 
-両者が同時稼働すると Nebula アドレスの二重化と DNAT 転送先の分裂を招くため，エッジ・外部公開・DNS 層のフェイルオーバー機構が排他を保証する．リモートデプロイ (`scripts/deploy/deploy.ysh`) は `10.0.0.1` の稼働先が SBC と GCP VM で入れ替わる状況に備え，展開前に `uname -m` と全ホストが出力する `/etc/nixos-config-name` の双方を検証する．
+両者が同時稼働すると Nebula アドレスの二重化と DNAT 転送先の分裂を招くため，エッジ・外部公開・DNS 層のフェイルオーバー機構が排他を保証する．リモートデプロイ (`scripts/deploy/deploy.ysh`) は `torii-chan.internal` (`10.0.0.1`) の稼働先が SBC と GCP VM で入れ替わる状況に備え，展開前に `uname -m` と全ホストが出力する `/etc/nixos-config-name` の双方を検証する．
 
-同一 LAN 内のノード間は UDP ホールパンチング (`punchy.punch = true`, `punchy.respond = true`) で直接通信し，拠点間やモバイル回線は Lighthouse 兼 Relay の `torii-chan` が中継する．クライアント端末 (`BrokenPC`, `x1c7`) は拠点A の LAN とモバイル回線のどちらからでも同じ `10.0.0.x` 宛てに接続でき，経路の違いを上位層へ漏らさない．
+### 内部 DNS (`.internal`)
+
+`my.networking.nebula.enable = true` のホストは `nixos/networking/internal-dns.nix` を自動で有効化する．`my.networking.nebula.isLighthouse = true` のすべてのホスト (`torii-chan` と，フェイルオーバー用に gateway プロファイルで Lighthouse を有効にする `torii-chan-gcp`) は，ノードの Nebula IP 上の `:53` で権威 CoreDNS を稼働し，`lib/fleet.nix` から生成した RFC1035 ゾーンで `<hostname>.internal` の A レコードを返す．Nebula ファイアウォールは `extraInbound` でポート 53 (proto `any`, host `any`) を許可する．
+
+全 Nebula 有効ホストは `systemd-resolved` を有効化し，`nebula@nebula0.service` と `systemd-resolved.service` に依存する `nebula-internal-dns` oneshot ユニットが `nebula0` に Split DNS を設定する．設定内容は `resolvectl dns nebula0 <Lighthouse の Nebula IP>`，`resolvectl domain nebula0 ~internal`，`resolvectl default-route nebula0 false` であり，`.internal` の名前解決だけを Nebula 経由の CoreDNS へ送り，それ以外の名前解決は通常の設定を維持する．
+
+生の Nebula IP を参照していた上位層の設定は `<hostname>.internal` へ移行済みである．[lib/fleet.nix](../../lib/fleet.nix) の `deploy.targets` は `just deploy` の SSH 先を `t3u@<hostname>.internal` とし，[home/programs/ssh.nix](../../home/programs/ssh.nix) は `HostName = <hostname>.internal` と `*.internal` を定義し，[hosts/shosoin-tan/services/backup.nix](../../hosts/shosoin-tan/services/backup.nix) は Restic のリモートリポジトリを `sftp:restic-shosoin@kagutsuchi-sama.internal:/mnt/data/backups/shosoin-tan` とする．[nixos/base/identity.nix](../../nixos/base/identity.nix) の `programs.ssh.knownHosts` は Nebula ノードであるサーバーの Nebula IP と `<hostname>.internal`，非常用 SSH FQDN の SSH ホスト鍵を固定する．`torii-chan-gcp` は段階 3 で Nebula ノードへ独立するまで `torii-chan-gcp.099102.xyz` のみを固定する．
+
+同一 LAN 内のノード間は UDP ホールパンチング (`punchy.punch = true`, `punchy.respond = true`) で直接通信し，拠点間やモバイル回線は Lighthouse 兼 Relay の `torii-chan` が中継する．クライアント端末 (`BrokenPC`, `x1c7`) は拠点A の LAN とモバイル回線のどちらからでも同じ `10.0.0.x` 宛てまたは `<hostname>.internal` 名に接続でき，経路の違いを上位層へ漏らさない．
 
 Nebula ファイアウォールは `mgmt` (全ノードの基本管理) と `app` (Minecraft，Discord Bridge，デスクトップ作業) の 2 グループで通信を分離する．管理用 SSH (TCP 22) は物理 LAN・WAN を遮断し，`nebula0` 上の `mgmt` ノード間のみに限定する ([nixos/profiles/tower-server/security.nix](../../nixos/profiles/tower-server/security.nix), [nixos/services/gateway/ssh.nix](../../nixos/services/gateway/ssh.nix))．
 
@@ -109,7 +117,7 @@ GCP 待機 VM は稼働中に `torii-chan-agent.service` が `wss://099102.xyz/t
 
 Nebula の証明書失効や Lighthouse 障害，Nebula ファイアウォールの設定ミスは Nebula 層の接続を失わせ，エッジ・外部公開・DNS 層を通じた通常の到達経路も使えなくなる．そこで全サーバー (5 台) に [nixos/services/emergency-ssh/default.nix](../../nixos/services/emergency-ssh/default.nix) の `cloudflared` を稼働させ，ホストごとに独立した Tunnel で `<hostname>.099102.xyz` への緊急 SSH を持つ．`torii-chan` は `torii-chan-sbc.099102.xyz` (`torii-chan-sbc-cf`)，`torii-chan-gcp` は `torii-chan-gcp.099102.xyz` (`torii-chan-gcp-cf`) を使い，フェイルオーバーで SSH 接続先や `known_hosts` が入れ替わらない．
 
-`programs.ssh.knownHosts` は SSH 公開鍵を Nix で固定し，`10.0.0.1` と `torii-chan-sbc.099102.xyz` に SBC の鍵のみ，`torii-chan-gcp.099102.xyz` に GCP VM の鍵のみを登録する．
+`programs.ssh.knownHosts` は SSH 公開鍵を Nix で固定し，各サーバーの Nebula IP，`<hostname>.internal`，非常用 SSH FQDN を登録する．`torii-chan` は `10.0.0.1`，`torii-chan.internal`，`torii-chan-sbc.099102.xyz` に SBC の鍵のみ，`torii-chan-gcp.099102.xyz` に GCP VM の鍵のみを登録する．
 
 この帯域外経路は Nebula にも `t3u.uk` にも依存せず，アウトバウンド HTTPS/QUIC 443 のみを使うため受信ポートを開かない．Nebula 層と公開系の双方が故障した状況でも，Cloudflare アカウントと Tunnel の名前解決が生きていればホストへ到達できる．接続コマンドは [非常用アクセスと緊急復旧](../operations/emergency-access.md) を参照する．
 

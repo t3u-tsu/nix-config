@@ -8,9 +8,14 @@ let
   ) fleet.hosts;
 
   serverKnownHosts = lib.mapAttrs (name: host: {
-    hostNames = lib.optional (fleet.nebula.nodes ? ${name}) fleet.nebula.nodes.${name}.ip ++ [
-      (host.emergencySshHost or "${name}.099102.xyz")
-    ];
+    hostNames =
+      lib.optionals (fleet.nebula.nodes ? ${name}) [
+        fleet.nebula.nodes.${name}.ip
+        "${name}.${fleet.nebula.domain}"
+      ]
+      ++ [
+        (host.emergencySshHost or "${name}.099102.xyz")
+      ];
     publicKey = host.sshHostPubkey;
   }) serverHosts;
 in

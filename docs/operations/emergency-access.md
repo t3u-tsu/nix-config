@@ -51,7 +51,7 @@ sudo iptables -I INPUT -p tcp --dport 22 -j ACCEPT
 sudo nixos-rebuild switch --rollback
 ```
 
-- Nebula 再起動後は `ping 10.0.0.X` でメッシュ内疎通を確認し，通常の `ssh <hostname>` (Nebula 経由) に戻せることを確かめる．
+- Nebula 再起動後は `ping 10.0.0.X` でメッシュ内疎通を確認し，`resolvectl query <hostname>.internal` と通常の `ssh <hostname>` (Nebula 経由) で名前解決と SSH が戻ることを確かめる．
 - ファイアウォールへ挿入した ACCEPT 規則は，復旧後に忘れずに削除する．
 
 ## 起動不能・レスキュー復旧
@@ -143,7 +143,7 @@ journalctl -u cloudflared-emergency-ssh.service -n 50
 | :--- | :--- |
 | 対象ホストと FQDN | 全サーバー (5 台: `torii-chan`, `torii-chan-gcp`, `sando-kun`, `kagutsuchi-sama`, `shosoin-tan`)，Public Hostname `<hostname>.099102.xyz`，ホストごとに専用 Tunnel |
 | クライアント設定 | 短縮エイリアス (`*-cf`) と ProxyCommand は [home/programs/ssh.nix](../../home/programs/ssh.nix) で定義 |
-| SSH ホスト鍵固定 | `programs.ssh.knownHosts` で各 FQDN の公開鍵を Nix に固定 (`10.0.0.1` と `torii-chan-sbc.099102.xyz` は SBC の鍵のみ，`torii-chan-gcp.099102.xyz` は GCP VM の鍵のみ) |
+| SSH ホスト鍵固定 | `programs.ssh.knownHosts` で Nebula ノードであるサーバーの Nebula IP と `<hostname>.internal`，各サーバーの非常用 SSH FQDN の公開鍵を Nix に固定 (`10.0.0.1`，`torii-chan.internal`，`torii-chan-sbc.099102.xyz` は SBC の鍵のみ，`torii-chan-gcp` は `torii-chan-gcp.099102.xyz` のみに GCP VM の鍵を登録) |
 | サーバー設定 | [nixos/services/emergency-ssh/default.nix](../../nixos/services/emergency-ssh/default.nix) (`my.services.emergencySsh`，[tower-server](../../nixos/profiles/tower-server/default.nix) で既定有効．`torii-chan` と `torii-chan-gcp` は各ホスト定義で有効化) がトンネルと CA を登録し，`secrets/master/hosts/<hostname>/emergency_ssh_token.age` を参照 |
 
 認証の 3 層:
