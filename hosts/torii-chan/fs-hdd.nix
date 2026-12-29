@@ -27,12 +27,13 @@
       "phy_sun4i_usb"
     ];
 
-    # The USB-SATA bridge is slow to appear (rootdelay) and its UAS
-    # implementation is unstable: quirks 'u' disables UAS for 152d:0583.
+    # Slow USB-SATA root bridge needs rootdelay and UAS disabled (quirk 'u' for
+    # 152d:0583); usbcore autosuspend is disabled to keep the link stable.
     kernelParams = [
       "rootdelay=10"
       "usb-storage.quirks=152d:0583:u"
       "fsck.repair=yes"
+      "usbcore.autosuspend=-1"
     ];
   };
 

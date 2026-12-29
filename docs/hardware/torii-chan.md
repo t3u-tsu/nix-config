@@ -6,6 +6,8 @@ USB 接続の 2.5 インチ SATA HDD をルートドライブとして使う ([h
 
 USB デバイスはバスのリセットとスピンアップに時間を要するため，`rootdelay=10` で initrd 内のマウントタイムアウトを回避する．
 
+`usbcore.autosuspend=-1` を `boot.kernelParams` に設定する．EHCI USB ホストコントローラがオートサスペンドへ移行すると，ルートディスク経由の USB-SATA I/O がハングするためである．
+
 SD カードをルートに使わない理由はフラッシュの書き込み耐性である．24 時間稼働のゲートウェイ用途でログと Nix store 更新を SD に書き込むと早期摩耗死する．
 
 本番構成 `torii-chan-hdd` は `/boot` のみ SD (`NIXOS_SD`)，ルートは HDD (`NIXOS_HDD`) へ分離する．SD 単体構成 `torii-chan-sd` は [fs-sd.nix](../../hosts/torii-chan/fs-sd.nix) を使う．
@@ -29,6 +31,10 @@ Allwinner H618 向けカーネルは `user_namespaces` と `seccomp BPF` のサ�
 ```bash
 just deploy switch torii-chan-hdd
 ```
+
+## ハードウェアウォッチドッグ
+
+Orange Pi Zero 3 の `sunxi-wdt` (`/dev/watchdog0`，最大タイムアウト 16 秒) をハードウェアウォッチドッグとして使う．[sbc.nix](../../hosts/torii-chan/sbc.nix) で `systemd.settings.Manager.RuntimeWatchdogSec = "15s"` を設定し，ルートディスクの I/O がハングして systemd がウォッチドッグを更新できなくなった場合に自動でハードウェアリセットをかける．ルートディスクの I/O ハング時にカーネルが ICMP ping にだけ応答し続ける状態を避ける．
 
 ## RTC なしによる時刻ズレ
 
