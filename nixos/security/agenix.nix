@@ -1,6 +1,7 @@
-{ config, ... }:
+{ config, lib, ... }:
 let
   inherit (import ../../lib/agenix.nix) masterIdentity;
+  hostInfo = (import ../../lib/fleet.nix).hosts.${config.networking.hostName} or null;
 in
 {
   # Dedicated noswap tmpfs for the operator's master identity. The scripts
@@ -31,6 +32,9 @@ in
       storageMode = "local";
       localStorageDir = ../../secrets/rekeyed/hosts/${config.networking.hostName};
       masterIdentities = [ masterIdentity ];
+      hostPubkey = lib.mkIf (hostInfo != null && hostInfo ? sshHostPubkey) (
+        lib.mkDefault hostInfo.sshHostPubkey
+      );
     };
 
     secrets = {

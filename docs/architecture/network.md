@@ -60,11 +60,11 @@ flowchart TD
 | `BrokenPC` | `10.0.0.100` | 拠点A / モバイル | `mgmt, app` | サブ機 (可搬ノートPC)，ローカル LLM 推論 |
 | `x1c7` | `10.0.0.101` | 拠点A / モバイル | `mgmt, app` | モバイルノートPC (ThinkPad X1C7) |
 
-`torii-chan-gcp` は `networking.hostName = "torii-chan"` として構築されるため，`nebula.nodes` 上は `torii-chan` の定義を共有する．
+`torii-chan-gcp` は `hosts/torii-chan-gcp/` の独立ホストとして `networking.hostName = "torii-chan-gcp"` で構築する．段階 1 では `my.networking.nebula.nodeName = "torii-chan"` により Nebula IP (`10.0.0.1`)，証明書，ノード鍵を `torii-chan` と共有し，Nebula 層の独立化は次の変更で行う．
 
-`torii-chan` と `torii-chan-gcp` は `10.0.0.1` を排他共有する．ダウンストリームの設定 (Minecraft DNAT 転送先，バックアップ経路，クライアントの SSH 接続先) はすべて `10.0.0.1` を固定で参照するため，どちらが稼働していても同じアドレスを向けばよい．
+`torii-chan` と `torii-chan-gcp` は段階 1 で Nebula IP (`10.0.0.1`)，証明書，ノード鍵を排他共有する．ダウンストリームの設定 (Minecraft DNAT 転送先，バックアップ経路，クライアントの SSH 接続先) はすべて `10.0.0.1` を固定で参照するため，どちらが稼働していても同じアドレスを向けばよい．
 
-両者が同時稼働すると Nebula アドレスの二重化と DNAT 転送先の分裂を招くため，エッジ・外部公開・DNS 層のフェイルオーバー機構が排他を保証する．
+両者が同時稼働すると Nebula アドレスの二重化と DNAT 転送先の分裂を招くため，エッジ・外部公開・DNS 層のフェイルオーバー機構が排他を保証する．リモートデプロイ (`scripts/deploy/deploy.ysh`) は `10.0.0.1` の稼働先が SBC と GCP VM で入れ替わる状況に備え，展開前に `uname -m` と全ホストが出力する `/etc/nixos-config-name` の双方を検証する．
 
 同一 LAN 内のノード間は UDP ホールパンチング (`punchy.punch = true`, `punchy.respond = true`) で直接通信し，拠点間やモバイル回線は Lighthouse 兼 Relay の `torii-chan` が中継する．クライアント端末 (`BrokenPC`, `x1c7`) は拠点A の LAN とモバイル回線のどちらからでも同じ `10.0.0.x` 宛てに接続でき，経路の違いを上位層へ漏らさない．
 
@@ -79,7 +79,7 @@ Nebula ファイアウォールは `mgmt` (全ノードの基本管理) と `app
 | `torii-chan.t3u.uk`, `mc.t3u.uk`, `*.mc.t3u.uk` | ゲートウェイ入口・Minecraft 公開 (TTL 60s の A レコード) | Worker / `just gcp` |
 | `torii-chan-sbc.t3u.uk` | 物理 SBC の現在 WAN IPv4 追跡 (切り戻しの参照元) | Worker |
 | `099102.xyz` | 死活監視 WebSocket と管理 API (Worker Custom Domain) | 静的 ([workers/gcp-failover/cloudflare.config.ts](../../workers/gcp-failover/cloudflare.config.ts)) |
-| `<hostname>.099102.xyz` | 非常用 Cloudflare Tunnel SSH (サーバー 4 台，帯域外管理層) | 各サーバーの `cloudflared` |
+| `<hostname>.099102.xyz` | 非常用 Cloudflare Tunnel SSH (サーバー 5 台，ホストごとに専用 Tunnel，帯域外管理層) | 各サーバーの `cloudflared` |
 
 本公開トラフィック (`t3u.uk`) と管理プレーン (`099102.xyz`) を別ドメインへ分離する．監視 Worker のエンドポイントと非常用 SSH の名前空間を本番ドメインから独立させることで，Worker まわりの設定変更・障害が本公開系の名前解決へ波及しない．`torii-chan-sbc.t3u.uk` はフェイルオーバー中も SBC の WAN IPv4 を追跡し続け，切り戻し時の DNS 復元値の参照元となる．
 
@@ -107,7 +107,9 @@ GCP 待機 VM は稼働中に `torii-chan-agent.service` が `wss://099102.xyz/t
 
 ## 帯域外管理層 (Cloudflare Tunnel)
 
-Nebula の証明書失効や Lighthouse 障害，Nebula ファイアウォールの設定ミスは Nebula 層の接続を失わせ，エッジ・外部公開・DNS 層を通じた通常の到達経路も使えなくなる．そこで全サーバー (4 台) に [nixos/services/emergency-ssh/default.nix](../../nixos/services/emergency-ssh/default.nix) の `cloudflared` を稼働させ，`<hostname>.099102.xyz` への緊急 SSH を持つ．
+Nebula の証明書失効や Lighthouse 障害，Nebula ファイアウォールの設定ミスは Nebula 層の接続を失わせ，エッジ・外部公開・DNS 層を通じた通常の到達経路も使えなくなる．そこで全サーバー (5 台) に [nixos/services/emergency-ssh/default.nix](../../nixos/services/emergency-ssh/default.nix) の `cloudflared` を稼働させ，ホストごとに独立した Tunnel で `<hostname>.099102.xyz` への緊急 SSH を持つ．`torii-chan` は `torii-chan-sbc.099102.xyz` (`torii-chan-sbc-cf`)，`torii-chan-gcp` は `torii-chan-gcp.099102.xyz` (`torii-chan-gcp-cf`) を使い，フェイルオーバーで SSH 接続先や `known_hosts` が入れ替わらない．
+
+`programs.ssh.knownHosts` は SSH 公開鍵を Nix で固定し，`10.0.0.1` と `torii-chan-sbc.099102.xyz` に SBC の鍵のみ，`torii-chan-gcp.099102.xyz` に GCP VM の鍵のみを登録する．
 
 この帯域外経路は Nebula にも `t3u.uk` にも依存せず，アウトバウンド HTTPS/QUIC 443 のみを使うため受信ポートを開かない．Nebula 層と公開系の双方が故障した状況でも，Cloudflare アカウントと Tunnel の名前解決が生きていればホストへ到達できる．接続コマンドは [非常用アクセスと緊急復旧](../operations/emergency-access.md) を参照する．
 

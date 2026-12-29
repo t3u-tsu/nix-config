@@ -10,13 +10,16 @@ Cloudflare Tunnel は各ホストの `cloudflared` がエッジへ張るアウ�
 
 ```bash
 # 短縮エイリアスで接続
-ssh torii-chan-cf
+ssh torii-chan-sbc-cf
+
+# GCP 待機 VM の専用 Tunnel へ接続
+ssh torii-chan-gcp-cf
 
 # FQDN を直接指定して接続
 ssh shosoin-tan.099102.xyz
 
 # ~/.ssh/config に依存しない一時接続
-ssh -o ProxyCommand="cloudflared access ssh --hostname torii-chan.099102.xyz" t3u@torii-chan.099102.xyz
+ssh -o ProxyCommand="cloudflared access ssh --hostname torii-chan-sbc.099102.xyz" t3u@torii-chan-sbc.099102.xyz
 ```
 
 - 接続元に `cloudflared` がない環境では `nix shell nixpkgs#cloudflared` で導入する (`nix develop` や `network-tools` 環境には同梱)．
@@ -24,7 +27,7 @@ ssh -o ProxyCommand="cloudflared access ssh --hostname torii-chan.099102.xyz" t3
 
 ### Web ブラウザ
 
-1. スマートフォンまたは PC のブラウザで `https://<hostname>.099102.xyz` を開く (例: `https://torii-chan.099102.xyz`)．
+1. スマートフォンまたは PC のブラウザで `https://<hostname>.099102.xyz` を開く (例: `https://torii-chan-sbc.099102.xyz`)．
 2. Access 認証画面でメールアドレスを入力し，OTP または SSO 認証を通過する．
 3. xterm.js ベースの Web ターミナル上でユーザー `t3u` の SSH セッションが自動起動する (PC 非携行時も同じ復旧作業が可能)．
 
@@ -132,15 +135,16 @@ journalctl -u cloudflared-emergency-ssh.service -n 50
 
 ## GCP フェイルオーバー時の注意
 
-フェイルオーバー中は `torii-chan-cf` が待機 VM (`torii-chan-gcp`) へ接続され SSH ホスト鍵が変わるため，切替時の `known_hosts` 更新と切替手順は [GCP フェイルオーバー運用](gcp-failover.md) を参照する．
+フェイルオーバー中も `torii-chan-sbc-cf` は物理 SBC (`torii-chan`) へ，`torii-chan-gcp-cf` は待機 VM (`torii-chan-gcp`) へ接続する．両ホストは専用 Tunnel を持ち，`programs.ssh.knownHosts` がそれぞれの SSH 公開鍵を Nix で固定するため，`ssh-keygen -R` による `known_hosts` の更新は不要である．切替手順は [GCP フェイルオーバー運用](gcp-failover.md) を参照する．段階 1 では `my.networking.nebula.nodeName = "torii-chan"` により Nebula IP (`10.0.0.1`)，証明書，ノード鍵を両者が共有するため，GCP VM への帯域外 SSH には `torii-chan-gcp-cf` を使う．
 
 ## 仕組みと認証の 3 層
 
 | 項目 | 内容・定義元 |
 | :--- | :--- |
-| 対象ホストと FQDN | 全サーバー (4 台: `torii-chan`, `sando-kun`, `kagutsuchi-sama`, `shosoin-tan`)，Public Hostname `<hostname>.099102.xyz` |
+| 対象ホストと FQDN | 全サーバー (5 台: `torii-chan`, `torii-chan-gcp`, `sando-kun`, `kagutsuchi-sama`, `shosoin-tan`)，Public Hostname `<hostname>.099102.xyz`，ホストごとに専用 Tunnel |
 | クライアント設定 | 短縮エイリアス (`*-cf`) と ProxyCommand は [home/programs/ssh.nix](../../home/programs/ssh.nix) で定義 |
-| サーバー設定 | [nixos/services/emergency-ssh/default.nix](../../nixos/services/emergency-ssh/default.nix) (`my.services.emergencySsh`，[tower-server](../../nixos/profiles/tower-server/default.nix) で既定有効) がトンネルと CA を登録し，`secrets/master/hosts/<hostname>/emergency_ssh_token.age` を参照 |
+| SSH ホスト鍵固定 | `programs.ssh.knownHosts` で各 FQDN の公開鍵を Nix に固定 (`10.0.0.1` と `torii-chan-sbc.099102.xyz` は SBC の鍵のみ，`torii-chan-gcp.099102.xyz` は GCP VM の鍵のみ) |
+| サーバー設定 | [nixos/services/emergency-ssh/default.nix](../../nixos/services/emergency-ssh/default.nix) (`my.services.emergencySsh`，[tower-server](../../nixos/profiles/tower-server/default.nix) で既定有効．`torii-chan` と `torii-chan-gcp` は各ホスト定義で有効化) がトンネルと CA を登録し，`secrets/master/hosts/<hostname>/emergency_ssh_token.age` を参照 |
 
 認証の 3 層:
 
@@ -165,7 +169,7 @@ just secret rekey
 
 - [目次](../README.md)
 - [新規ホスト追加](adding-a-host.md): OS インストールと全損時の再構築手順
-- [GCP フェイルオーバー運用](gcp-failover.md): 待機 VM (`torii-chan-gcp`) の切替・切り戻しと Tunnel 排他利用
+- [GCP フェイルオーバー運用](gcp-failover.md): 待機 VM (`torii-chan-gcp`) の切替・切り戻しと専用 Tunnel (`torii-chan-gcp-cf`) 利用
 - [バックアップと ZFS 保守](backup-and-zfs.md): Restic リストアと ZFS プール復旧
 - [シークレット & 鍵運用](secrets.md): Tunnel トークンの暗号化登録と鍵ライフサイクル
 - [サーバー機の制約](../hardware/servers.md): shosoin-tan / sando-kun の MBR ブートと ZFS 制約

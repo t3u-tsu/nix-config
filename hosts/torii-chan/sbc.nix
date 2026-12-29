@@ -9,8 +9,6 @@
     ../../nixos/profiles/sbc
   ];
 
-  age.rekey.hostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIODzxyWE9uLqb2HNTmzvVUgo0s4GCMewp/XjloXXU469";
-
   my.services.gateway.heartbeat.enable = true;
 
   boot.loader = {

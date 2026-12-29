@@ -22,9 +22,9 @@ my.services.emergencySsh.enable = lib.mkForce false;
 
 ## `variants` による起動媒体・プラットフォームの切替
 
-- [lib/fleet.nix](../../lib/fleet.nix) の `hosts` に `variants` を定義すると (`torii-chan` の `sd-installer`, `hdd`, `sd`, `gcp`)，[flake/hosts.nix](../../flake/hosts.nix) の `mkHostConfigs` が `<hostname>-<variant>` の `nixosConfiguration` を生成する．
+- [lib/fleet.nix](../../lib/fleet.nix) の `hosts` に `variants` を定義すると (`torii-chan` の `sd-installer`, `hdd`, `sd`)，[flake/hosts.nix](../../flake/hosts.nix) の `mkHostConfigs` が `<hostname>-<variant>` の `nixosConfiguration` を生成する．
 - `system` 等の単一属性は媒体・プラットフォームごとに 1 つに決まるため variant 側で上書きし，`extraModules` は `(host.extraModules or []) ++ (variant.extraModules or [])` で追記する．
-- `torii-chan` の `gcp` variant は非 SBC (`x86_64-linux` VM) であるため，[hosts/torii-chan/sbc.nix](../../hosts/torii-chan/sbc.nix) はホスト直下には置かず，各 SBC variant (`sd-installer`, `hdd`, `sd`) の `extraModules` にファイルシステム差分 ([fs-hdd.nix](../../hosts/torii-chan/fs-hdd.nix), [fs-sd.nix](../../hosts/torii-chan/fs-sd.nix)) と合わせて渡す．`gcp` には [gcp.nix](../../hosts/torii-chan/gcp.nix) のみを渡す．
+- `torii-chan` の variants は SBC 起動媒体 (`sd-installer`, `hdd`, `sd`) のみを扱うため，[hosts/torii-chan/sbc.nix](../../hosts/torii-chan/sbc.nix) はホスト直下には置かず，各 variant の `extraModules` にファイルシステム差分 ([fs-hdd.nix](../../hosts/torii-chan/fs-hdd.nix), [fs-sd.nix](../../hosts/torii-chan/fs-sd.nix)) と合わせて渡す．非 SBC の `torii-chan-gcp` は [hosts/torii-chan-gcp/default.nix](../../hosts/torii-chan-gcp/default.nix) の独立ホストとして管理する．
 - [nixos/profiles/sbc/default.nix](../../nixos/profiles/sbc/default.nix) は `fleet` の `profile` には指定せず，[hosts/torii-chan/sbc.nix](../../hosts/torii-chan/sbc.nix) から制約モジュールとして import する．ハードウェア制約をロール (`gateway` 等) と分離し，プロファイルの組み合わせ増加を防ぐためである．
 
 ## 外部オーバーレイの局所適用と `pkgs/by-name`

@@ -1,4 +1,4 @@
-# GCP Compute Engine platform layer (e2-micro) for the shared torii-chan role.
+# GCP Compute Engine standby gateway (e2-micro).
 {
   lib,
   modulesPath,
@@ -66,21 +66,21 @@ in
     "${modulesPath}/virtualisation/google-compute-image.nix"
   ];
 
+  networking.hostName = "torii-chan-gcp";
+
   virtualisation.googleComputeImage.efi = true;
 
-  # Use a dedicated host key separate from the physical SBC so cloud and LAN
-  # credentials remain isolated.
-  age.rekey = {
-    hostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHYebLgNpLSzK7TDGnm0d86wOMFTAynw6biTXMPe4Kt6";
-    # Overrides the hostname-based default in nixos/security/agenix.nix.
-    localStorageDir = lib.mkForce ../../secrets/rekeyed/hosts/torii-chan-gcp;
-  };
+  # Temporarily share torii-chan's Nebula identity until torii-chan-gcp gets its own Nebula node.
+  my.networking.nebula.nodeName = "torii-chan";
 
-  my.services.gateway = {
-    wanInterface = "eth0";
-    # Keep heartbeat disabled so the GCP standby never refreshes SBC failover liveness.
-    heartbeat.enable = false;
-    metrics.enable = true;
+  my.services = {
+    emergencySsh.enable = true;
+    gateway = {
+      wanInterface = "eth0";
+      # Keep heartbeat disabled so the GCP standby never refreshes SBC failover liveness.
+      heartbeat.enable = false;
+      metrics.enable = true;
+    };
   };
 
   # Match OpenTofu instance metadata (enable-oslogin = FALSE).

@@ -6,6 +6,7 @@ let
     shosoin-tan = {
       system = "x86_64-linux";
       profile = "tower-server";
+      sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC2/G7hPzedL0Tzr35StyOaZZjwBZMFuhIeAbwFxf5HF";
       nebula = {
         octet = 4;
         groups = [
@@ -17,6 +18,7 @@ let
     kagutsuchi-sama = {
       system = "x86_64-linux";
       profile = "tower-server";
+      sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJVL9zWhWDBJNs7J14zAD+FHK5sHOcaFSP8p8EFaY1CI";
       nebula = {
         octet = 3;
         groups = [ "mgmt" ];
@@ -25,6 +27,7 @@ let
     sando-kun = {
       system = "x86_64-linux";
       profile = "tower-server";
+      sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAMe7717AIRVTyKqmOBy3Vl7Hv+t1W8mDCPgsz48HVcj";
       nebula = {
         octet = 2;
         groups = [ "mgmt" ];
@@ -33,6 +36,7 @@ let
     BrokenPC = {
       system = "x86_64-linux";
       profile = "desktop";
+      sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEI2kHd047FDJgmNaLSiCM0m2ZrXFnGsTa21n9i0q9lE";
       nebula = {
         octet = 100;
         groups = [
@@ -44,6 +48,7 @@ let
     x1c7 = {
       system = "x86_64-linux";
       profile = "desktop";
+      sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDEWwvK68f2ofCLbl6W1v5O7dL5Xe9YGhK7HS5aX+2rZ";
       nebula = {
         octet = 101;
         groups = [
@@ -55,6 +60,8 @@ let
 
     torii-chan = {
       profile = "gateway";
+      sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIODzxyWE9uLqb2HNTmzvVUgo0s4GCMewp/XjloXXU469";
+      emergencySshHost = "torii-chan-sbc.099102.xyz";
       nebula = {
         octet = 1;
         groups = [ "mgmt" ];
@@ -85,24 +92,27 @@ let
             ../hosts/torii-chan/fs-sd.nix
           ];
         };
-        gcp = {
-          system = "x86_64-linux";
-          deployMode = "gcp-image";
-          extraModules = [
-            ../hosts/torii-chan/gcp.nix
-          ];
-        };
       };
+    };
+
+    torii-chan-gcp = {
+      system = "x86_64-linux";
+      profile = "gateway";
+      deployMode = "gcp-image";
+      sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHYebLgNpLSzK7TDGnm0d86wOMFTAynw6biTXMPe4Kt6";
     };
   };
 
-  nebulaNodes = builtins.mapAttrs (
-    _: host:
-    host.nebula
-    // {
-      ip = "${nebulaPrefix}.${toString host.nebula.octet}";
-    }
-  ) hosts;
+  nebulaHostNames = builtins.filter (name: hosts.${name} ? nebula) (builtins.attrNames hosts);
+
+  nebulaNodes = builtins.listToAttrs (
+    map (name: {
+      inherit name;
+      value = hosts.${name}.nebula // {
+        ip = "${nebulaPrefix}.${toString hosts.${name}.nebula.octet}";
+      };
+    }) nebulaHostNames
+  );
 
   nebula = {
     prefix = nebulaPrefix;
@@ -118,6 +128,7 @@ let
     "BrokenPC"
     "x1c7"
     "torii-chan"
+    "torii-chan-gcp"
   ];
 
   hostOrderUnique = builtins.attrNames (

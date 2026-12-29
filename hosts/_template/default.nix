@@ -10,10 +10,8 @@
     #   inputs.nixos-hardware.nixosModules.common-pc-ssd
   ];
 
-  # The hostname selects hosts/<name>/default.nix and the agenix rekey directory
-  # secrets/rekeyed/hosts/<hostname>/, so keep them in sync.
-  # Host SSH public key (/etc/ssh/ssh_host_ed25519_key.pub)
-  # age.rekey.hostPubkey = "SSH_HOST_PUBKEY";
+  # The hostname selects hosts/<name>/default.nix, lib/fleet.nix (sshHostPubkey),
+  # and secrets/rekeyed/hosts/<hostname>/, so keep them in sync.
   networking.hostName = "HOSTNAME";
 
   # Host-specific overrides. Evaluation order is profile -> hosts/<name> ->

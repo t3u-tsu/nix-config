@@ -7,8 +7,6 @@ in
 {
   config = lib.mkIf cfg.enable {
     networking = {
-      hostName = "torii-chan";
-
       firewall = {
         enable = true;
         logRefusedConnections = false;

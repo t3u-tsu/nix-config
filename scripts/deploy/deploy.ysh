@@ -19,7 +19,7 @@ const SYSTEM_ARCH = {
 
 proc usage() {
   echo 'Usage: ysh scripts/deploy/deploy.ysh <list | switch | test | boot | dry-activate | build> [host] [--flake <path>] [--] [nixos-rebuild args...]'
-  echo 'Environment: FLAKE=<path> (default: repo root), DEPLOY_SKIP_ARCH_CHECK=1 (skip remote uname -m check)'
+  echo 'Environment: FLAKE=<path> (default: repo root), DEPLOY_SKIP_ARCH_CHECK=1 (skip remote uname -m check), DEPLOY_SKIP_CONFIG_CHECK=1 (skip /etc/nixos-config-name check)'
 }
 
 proc validate_flake(; value) {
@@ -56,23 +56,54 @@ proc list_hosts(; deploy) {
   }
 }
 
-proc verify_remote_arch(; host, target, system) {
-  var expected = get(SYSTEM_ARCH, system, '')
-  if (expected === '') {
-    die "unsupported target system '${system}' for ${host}"
+proc verify_remote_target(; host, target, system, skip_arch, skip_config) {
+  var expected = ''
+  if (not skip_arch) {
+    setvar expected = get(SYSTEM_ARCH, system, '')
+    if (expected === '') {
+      die "unsupported target system '${system}' for ${host}"
+    }
   }
-  var remote = ''
+  var remote_probe = r'''printf 'ARCH=%s\n' "$(uname -m)"; if [ -f /etc/nixos-config-name ]; then printf 'CONFIG_NAME=%s\n' "$(cat /etc/nixos-config-name)"; else printf 'CONFIG_NAME_MISSING=1\n'; fi'''
+  var probe = ''
   shopt --unset verbose_errexit {
     try {
-      setvar remote = $(ssh -o BatchMode=yes -o ConnectTimeout=10 $target uname -m)
+      setvar probe = $(ssh -o BatchMode=yes -o ConnectTimeout=10 $target $remote_probe)
     }
   }
   if failed {
-    die "failed to verify remote architecture on ${target} before deploying ${host}"
+    die "failed to verify remote target on ${target} before deploying ${host}"
   }
-  setvar remote = remote.trim()
-  if (remote !== expected) {
-    die "architecture mismatch for ${host} (${target}): expected ${expected} (${system}), got '${remote}' (failover VM may be active on this IP)"
+  var newline = u'\n'
+  var remote_arch = ''
+  var config_name = ''
+  var config_missing = false
+  for line in (probe.trim().split(newline)) {
+    if (line.startsWith('ARCH=')) {
+      setvar remote_arch = line[5:].trim()
+    } elif (line.startsWith('CONFIG_NAME=')) {
+      setvar config_name = line[12:].trim()
+    } elif (line === 'CONFIG_NAME_MISSING=1') {
+      setvar config_missing = true
+    }
+  }
+  if (not skip_arch) {
+    if (remote_arch === '') {
+      die "failed to verify remote target on ${target} before deploying ${host}"
+    }
+    if (remote_arch !== expected) {
+      die "architecture mismatch for ${host} (${target}): expected ${expected} (${system}), got '${remote_arch}' (failover VM may be active on this IP)"
+    }
+  }
+  if (skip_config) {
+    return
+  }
+  if (config_missing) {
+    echo "WARNING: /etc/nixos-config-name not found on ${target}; skipping config name verification for ${host}" >&2
+    return
+  }
+  if (config_name !== host) {
+    die "config name mismatch for ${host} (${target}): expected '${host}', got '${config_name}' (wrong host target or failover VM may be active)"
   }
 }
 
@@ -151,8 +182,10 @@ proc main(; argv) {
   if (action === 'build') {
     setvar cmd = ['nixos-rebuild', 'build', '--flake', "${flake}#${host}"]
   } else {
-    if (get(ENV, 'DEPLOY_SKIP_ARCH_CHECK', '') !== '1') {
-      verify_remote_arch (host, target, get(entry, 'system', ''))
+    var skip_arch = get(ENV, 'DEPLOY_SKIP_ARCH_CHECK', '') === '1'
+    var skip_config = get(ENV, 'DEPLOY_SKIP_CONFIG_CHECK', '') === '1'
+    if (not (skip_arch and skip_config)) {
+      verify_remote_target (host, target, get(entry, 'system', ''), skip_arch, skip_config)
     }
     setvar cmd = [
       'nixos-rebuild', action,

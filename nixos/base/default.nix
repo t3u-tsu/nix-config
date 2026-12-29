@@ -1,6 +1,7 @@
 { ... }:
 {
   imports = [
+    ./identity.nix
     ./user.nix
     ./nix.nix
     ./private-config.nix

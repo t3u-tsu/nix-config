@@ -1,5 +1,24 @@
-{ lib, pkgs, ... }:
+{
+  lib,
+  pkgs,
+  osConfig ? { },
+  ...
+}:
 
+let
+  hostName = osConfig.networking.hostName or "";
+  profile = osConfig.my.identity.profile or "";
+
+  hostColor =
+    if hostName == "torii-chan-gcp" then
+      "red"
+    else if hostName == "torii-chan" then
+      "cyan"
+    else if profile != "" && profile != "desktop" then
+      "yellow"
+    else
+      "green";
+in
 {
   programs.zsh.initContent = lib.mkOrder 1000 ''
     # Must run after oh-my-zsh (order 800), which overwrites the prompt
@@ -20,7 +39,7 @@
     zstyle :prompt:pure:prompt:success color green
     zstyle :prompt:pure:prompt:error color red
     zstyle :prompt:pure:user color blue
-    zstyle :prompt:pure:host color green
+    zstyle :prompt:pure:host color ${hostColor}
     zstyle :prompt:pure:virtualenv color blue
 
     prompt pure
