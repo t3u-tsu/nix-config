@@ -87,7 +87,7 @@ just deploy switch torii-chan-hdd
 | Workflow | Trigger & Details |
 | :--- | :--- |
 | [Nix Flake Check](.github/workflows/nix-check.yml) | Evaluates all hosts, runs pre-commit linters (`nixfmt`, `statix`, `ysh-check`, `shellcheck`, `ja-punctuation`, `docs-check`), and enforces Conventional Commits via `convco` |
-| [Scheduled Auto Update](.github/workflows/auto-update.yml) | Runs daily at 04:00 JST. Synchronizes upstream sources via nvfetcher, updates [flake.lock](flake.lock), validates in CI, and pushes updates to `main` |
+| [Scheduled Auto Update](.github/workflows/auto-update.yml) | Runs weekly on Sunday at 12:00 JST. Synchronizes upstream sources via nvfetcher, updates [flake.lock](flake.lock), validates in CI, and opens or updates a pull request |
 
 ## References
 
