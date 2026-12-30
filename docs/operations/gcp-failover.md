@@ -56,10 +56,16 @@ just gcp down --ip <SBC_WAN_IP>
 ```bash
 just gcp deploy-image
 just gcp up --skip-dns
-gcloud compute instances get-serial-port-output torii-chan-gcp --zone=asia-northeast2-a
+just gcp status
+ssh torii-chan-gcp-cf
 just gcp down --skip-dns
 ```
 
+- VM のシリアルポートは `serial-port-enable = "FALSE"` で無効化しているため，ウォームアップ完了確認は Worker の `/health`，`just gcp status`，`ssh torii-chan-gcp-cf` で行う．デバッグ時のみ一時的に有効化して `gcloud compute instances get-serial-port-output` を利用する．
+
+  ```bash
+  gcloud compute instances add-metadata torii-chan-gcp --zone=asia-northeast2-a --metadata=serial-port-enable=TRUE
+  ```
 - VM 再作成を伴う OpenTofu 適用は手動の `boot_image` 編集を行わず，必ず `just gcp deploy-image` を経由する．
 - `just gcp deploy-image` は適用前に `autoFailover: false` (3600 秒の安全用自動復帰 TTL 付き) を設定し，処理終了時に `true` へ戻す．
 - `HEARTBEAT_TOKEN`, `METRICS_TOKEN`, `torii-chan-ssh-host-key` をローテーションした場合も，必要に応じた `just secret rekey` の後に同じ手順で再デプロイ・ウォームアップする．
