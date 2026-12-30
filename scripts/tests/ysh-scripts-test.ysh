@@ -604,9 +604,165 @@ proc main() {
       ysh -c $pi_test -- "${_tmp_dir}/pi.log" "${_tmp_dir}/pi.resp"
     }
 
+    run_case 'nebula scripts: passphrase input, CA_DIR permissions, and plaintext key removal' {
+      source scripts/lib/common.ysh
+      var stdin_res = io.captureAll(^(write -- 'from-stdin' | ysh -c 'source scripts/nebula/rotate-ca.ysh; var p = read_ca_passphrase(); write -- $p'))
+      assert [stdin_res.status === 0]
+      assert [stdin_res.stdout.trim() === 'from-stdin']
+
+      var env_res = io.captureAll(^(env NEBULA_CA_PASSPHRASE=from-env ysh -c 'source scripts/nebula/rotate-ca.ysh; var p = read_ca_passphrase(); write -- $p'))
+      assert [env_res.status === 0]
+      assert [env_res.stdout.trim() === 'from-env']
+
+      var nebula_fake_bin = "${_tmp_dir}/nebula-fake-bin"
+      mkdir -p $nebula_fake_bin
+      var fake_script = r'''
+        #!/bin/sh
+        while [ $# -gt 0 ]; do
+          if [ "$1" = "-c" ]; then
+            shift
+            cmd="$1"
+            shift
+          else
+            shift
+          fi
+        done
+        sh -c "$cmd"
+        '''
+      write --end '' -- $fake_script > "${nebula_fake_bin}/script"
+      chmod +x "${nebula_fake_bin}/script"
+      var fake_nebula = r'''
+        #!/bin/sh
+        crt=""
+        key=""
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            -out-crt) shift; crt="$1" ;;
+            -out-key) shift; key="$1" ;;
+          esac
+          shift
+        done
+        [ -n "$crt" ] && : > "$crt"
+        [ -n "$key" ] && : > "$key"
+        exit 0
+        '''
+      write --end '' -- $fake_nebula > "${nebula_fake_bin}/nebula-cert"
+      chmod +x "${nebula_fake_bin}/nebula-cert"
+
+      var ca_dir = "${_tmp_dir}/nebula-ca"
+      mkdir -p $ca_dir
+      chmod 0755 $ca_dir
+      write -- 'legacy-passphrase' > "${ca_dir}/passphrase"
+      var nebula_fake_path = "${nebula_fake_bin}:$[ENV.PATH]"
+      var nebula_fail_dir = "${_tmp_dir}/nebula-ca-fail"
+      mkdir -p $nebula_fail_dir
+      write -- 'legacy-passphrase' > "${nebula_fail_dir}/passphrase"
+      var nebula_fail_res = io.captureAll(^(write --end '' -- '' | env -u NEBULA_CA_PASSPHRASE "PATH=${nebula_fake_path}" ysh scripts/nebula/rotate-ca.ysh $nebula_fail_dir))
+      assert [nebula_fail_res.status === 1]
+      assert [file_exists("${nebula_fail_dir}/passphrase")]
+      var rotate_res = io.captureAll(^(env "NEBULA_CA_PASSPHRASE=test-passphrase" "PATH=${nebula_fake_path}" ysh scripts/nebula/rotate-ca.ysh $ca_dir))
+      assert [rotate_res.status === 0]
+      assert [$(stat -c '%a' $ca_dir).trim() === '700']
+      assert [not path_exists("${ca_dir}/passphrase")]
+      assert [file_exists("${ca_dir}/ca.crt")]
+      assert [file_exists("${ca_dir}/ca.key")]
+
+      var nebula_key_file = "${_tmp_dir}/node.key"
+      write -- 'plaintext-node-key' > $nebula_key_file
+      var wipe_res = io.captureAll(^(ysh -c 'source scripts/nebula/import-secrets.ysh; var p = ARGV[0]; wipe_plaintext_file $p' -- $nebula_key_file))
+      assert [wipe_res.status === 0]
+      assert [not path_exists(nebula_key_file)]
+    }
+
+    run_case 'secrets unlock.ysh: hides token on non-TTY stdout unless --raw or --env' {
+      var unlock_mock_bin = "${_tmp_dir}/unlock-mock-bin"
+      mkdir -p $unlock_mock_bin
+      var unlock_mock_bw = r'''
+        #!/bin/sh
+        if [ "$1" = "status" ]; then
+          printf '{"status":"unlocked"}\n'
+          exit 0
+        fi
+        exit 1
+        '''
+      write --end '' -- $unlock_mock_bw > "${unlock_mock_bin}/bw"
+      chmod +x "${unlock_mock_bin}/bw"
+      var unlock_path = "${unlock_mock_bin}:$[ENV.PATH]"
+      var unlock_sock = "${_tmp_dir}/unlock-agent.sock"
+
+      var plain = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "BW_SESSION=unlock-secret-token" "PATH=${unlock_path}" "AGENIX_BW_AGENT_SOCK=${unlock_sock}" ysh scripts/secrets/unlock.ysh))
+      assert [plain.status === 0]
+      assert [plain.stdout.trim() === '']
+      assert [not plain.stdout.contains('unlock-secret-token')]
+      assert [plain.stderr.contains('Bitwarden vault unlocked')]
+
+      var raw = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "BW_SESSION=unlock-secret-token" "PATH=${unlock_path}" "AGENIX_BW_AGENT_SOCK=${unlock_sock}" ysh scripts/secrets/unlock.ysh --raw))
+      assert [raw.status === 0]
+      assert [raw.stdout.trim() === 'unlock-secret-token']
+
+      var env_line = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "BW_SESSION=unlock-secret-token" "PATH=${unlock_path}" "AGENIX_BW_AGENT_SOCK=${unlock_sock}" ysh scripts/secrets/unlock.ysh --env))
+      assert [env_line.status === 0]
+      assert [env_line.stdout.trim() === "export BW_SESSION='unlock-secret-token'"]
+    }
+
     run_case 'setup-deploy-key.ysh: rejects path traversal hostname' {
       var res = io.captureAll(^(ysh scripts/install/setup-deploy-key.ysh '..'))
       assert [res.status === 1]
+    }
+
+    run_case 'setup-deploy-key.ysh: verifies pinned github.com host key and probes with StrictHostKeyChecking=yes' {
+      source scripts/install/setup-deploy-key.ysh
+
+      var match_kh = "${_tmp_dir}/kh-match"
+      write -- $GITHUB_HOST_KEY > $match_kh
+      var match_state = known_hosts_github_state(match_kh)
+      assert [match_state === 'match']
+
+      var bad_kh = "${_tmp_dir}/kh-bad"
+      write -- 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBADBADBADBADBADBADBADBADBADBADBADBADBADBADBADBA' > $bad_kh
+      var bad_state = known_hosts_github_state(bad_kh)
+      assert [bad_state === 'mismatch']
+
+      var missing_state = known_hosts_github_state("${_tmp_dir}/kh-missing")
+      assert [missing_state === 'missing']
+
+      var target_root = "${_tmp_dir}/setup-target"
+      mkdir -p "${target_root}/etc/ssh"
+      write -- 'dummy-host-key' > "${target_root}/etc/ssh/ssh_host_ed25519_key"
+      var setup_fake_bin = "${_tmp_dir}/setup-fake-bin"
+      mkdir -p $setup_fake_bin
+      var fake_age = r'''
+        #!/bin/sh
+        printf 'dummy-deploy-key\n'
+        '''
+      write --end '' -- $fake_age > "${setup_fake_bin}/age"
+      chmod +x "${setup_fake_bin}/age"
+      var fake_ssh = r'''
+        #!/bin/sh
+        printf '%s\n' "$@" > "$MOCK_SSH_ARGS"
+        printf 'Hi! You have successfully authenticated.\n'
+        '''
+      write --end '' -- $fake_ssh > "${setup_fake_bin}/ssh"
+      chmod +x "${setup_fake_bin}/ssh"
+      var setup_path = "${setup_fake_bin}:$[ENV.PATH]"
+
+      var home = "${_tmp_dir}/setup-home"
+      mkdir -p "${home}/.ssh"
+      write -- $GITHUB_HOST_KEY > "${home}/.ssh/known_hosts"
+      var ssh_args = "${_tmp_dir}/setup-ssh-args"
+      var ok_res = io.captureAll(^(env "SSH_USER_HOME=${home}" "MOCK_SSH_ARGS=${ssh_args}" "PATH=${setup_path}" ysh scripts/install/setup-deploy-key.ysh shosoin-tan $target_root))
+      assert [ok_res.status === 0]
+      var args_text = read_file(ssh_args)
+      assert [args_text !== null and args_text.contains('StrictHostKeyChecking=yes')]
+      var config_text = read_file("${home}/.ssh/config")
+      assert [config_text !== null and config_text.contains('StrictHostKeyChecking yes')]
+      var known_text = read_file("${home}/.ssh/known_hosts")
+      assert [known_text !== null and known_text.trim() === GITHUB_HOST_KEY]
+
+      write -- 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBADBADBADBADBADBADBADBADBADBADBADBADBADBADBADBA' > "${home}/.ssh/known_hosts"
+      var bad_res = io.captureAll(^(env "SSH_USER_HOME=${home}" "MOCK_SSH_ARGS=${ssh_args}" "PATH=${setup_path}" ysh scripts/install/setup-deploy-key.ysh shosoin-tan $target_root))
+      assert [bad_res.status === 1]
+      assert [bad_res.stderr.contains('does not match the pinned GITHUB_HOST_KEY')]
     }
 
     run_case 'CLI --help and invalid flag exit codes' {
