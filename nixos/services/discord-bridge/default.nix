@@ -13,6 +13,15 @@ let
 
   bridgePkg = inputs.minecraft-discord-bridge.packages.${pkgs.stdenv.hostPlatform.system}.default;
 
+  whitelistDirs = lib.unique (
+    lib.concatMap (
+      server:
+      lib.optional (
+        server ? whitelist_path && server.whitelist_path != ""
+      ) "-${builtins.dirOf server.whitelist_path}"
+    ) (lib.attrValues (cfg.settings.servers or { }))
+  );
+
   # Read at start so the secret values never enter the world-readable Nix store.
   secretEnv = lib.optionalString (cfg.environmentSecretFiles != { }) (
     "var _val = ''\nvar _secret_file = ''\n"
@@ -77,9 +86,33 @@ in
         EnvironmentFile = cfg.environmentFiles;
         StateDirectory = "minecraft-discord-bridge";
         RuntimeDirectory = "minecraft-discord-bridge";
+        ReadWritePaths = whitelistDirs;
         User = "minecraft";
         Group = "minecraft";
         UMask = "0027";
+        NoNewPrivileges = true;
+        CapabilityBoundingSet = [ "" ];
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        ProtectClock = true;
+        ProtectHostname = true;
+        ProtectKernelLogs = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        ProtectControlGroups = true;
+        ProtectProc = "invisible";
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_UNIX"
+        ];
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        LockPersonality = true;
+        SystemCallArchitectures = "native";
       };
     };
   };

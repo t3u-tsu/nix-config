@@ -5,8 +5,6 @@ let
 in
 {
   config = lib.mkIf cfg.enable {
-    security.sudo.wheelNeedsPassword = true;
-
     services.openssh = {
       enable = true;
       ports = [ 22 ];

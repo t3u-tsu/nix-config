@@ -16,6 +16,7 @@ in
     ./dev-tools
     ./gaming.nix
     ./gpg-signing.nix
+    ./idle.nix
     ./media.nix
     ./niri
     ./noctalia
@@ -46,6 +47,7 @@ in
       locales.enable = lib.mkDefault true;
       niri.enable = lib.mkDefault true;
       noctalia.enable = lib.mkDefault true;
+      idle.enable = lib.mkDefault true;
       thunar.enable = lib.mkDefault true;
       gpg-signing.enable = lib.mkDefault true;
       ssh-signing.enable = lib.mkDefault true;

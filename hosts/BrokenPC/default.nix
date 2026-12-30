@@ -125,8 +125,11 @@
     # Home-manager secrets are decrypted with the user's ~/.ssh/id_ed25519,
     # so agenix needs that public key, not the host key.
     age.rekey.hostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB3QNRSxPauISsWs7nob0tXfxjTsMpBEIYIjasRD9bpT";
-    my.home.desktop.full.enable = true;
-    my.home.desktop.noctalia.wallpaperPreset = "PTITSA";
+    my.home.desktop = {
+      full.enable = true;
+      noctalia.wallpaperPreset = "PTITSA";
+      idle.lockTimeout = 900;
+    };
     xdg.configFile."systemd/user/niri.service.d/wlr-drm-devices.conf".text = ''
       [Service]
       Environment="WLR_DRM_DEVICES=/dev/dri/by-path/pci-0000:07:00.0-card,/dev/dri/by-path/pci-0000:01:00.0-card"

@@ -123,6 +123,11 @@
     my.home.desktop = {
       niri.defaultTabletOutput = "eDP-1";
       noctalia.wallpaperPreset = "minimal";
+      idle = {
+        lockTimeout = 300;
+        screenOffTimeout = 420;
+        suspendTimeout = 900;
+      };
 
       media.enable = true;
       creative.enable = true;
