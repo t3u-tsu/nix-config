@@ -2,12 +2,11 @@ name: Nix Flake Check
 
 on:
   push:
-    branches: [ "main", "feat/*", "fix/*", "refactor/*", "docs/*", "chore/*", "revert/*", "style/*", "perf/*", "test/*", "build/*", "ci/*" ]
+    branches: [ "main", "feat/*", "fix/*", "refactor/*", "docs/*", "chore/*", "!chore/auto-update", "revert/*", "style/*", "perf/*", "test/*", "build/*", "ci/*" ]
   pull_request:
     branches: [ "main" ]
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
@@ -17,48 +16,86 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Nix
-        uses: cachix/install-nix-action@master
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
           nix_path: nixpkgs=channel:nixos-unstable
 
       - name: Deploy key for the private flake input
+        env:
+          DEPLOY_KEY: ${{ secrets.NIX_CONFIG_PRIVATE_DEPLOY_KEY }}
         run: |
           install -d -m 700 ~/.ssh
-          printf '%s\n' "${{ secrets.NIX_CONFIG_PRIVATE_DEPLOY_KEY }}" > ~/.ssh/nix-config-private
-          chmod 600 ~/.ssh/nix-config-private
+          (umask 077; printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/nix-config-private)
           echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> ~/.ssh/known_hosts
           cat >> ~/.ssh/config <<'SSHCONF'
+          # >>> nix-config-private
           Host github-nix-config-private
             HostName github.com
             User git
             IdentityFile ~/.ssh/nix-config-private
             IdentitiesOnly yes
+          # <<< nix-config-private
           SSHCONF
 
       - name: Check Nix Flake
-        run: nix flake check --show-trace --accept-flake-config --all-systems
+        run: nix flake check --show-trace --all-systems
 
       - name: Run YSH tests
-        run: nix develop .#ysh-test --accept-flake-config -c just qa ysh-test
+        run: nix develop .#ysh-test -c just qa ysh-test
+
+      - name: Clean up deploy key
+        if: always()
+        run: |
+          rm -f ~/.ssh/nix-config-private
+          if [ -f ~/.ssh/config ]; then
+            sed -i '/^# >>> nix-config-private$/,/^# <<< nix-config-private$/d' ~/.ssh/config
+          fi
+          if [ -f ~/.ssh/known_hosts ]; then
+            sed -i '/^github\.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl$/d' ~/.ssh/known_hosts
+          fi
 
   convco-check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Install Nix
-        uses: cachix/install-nix-action@master
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
           nix_path: nixpkgs=channel:nixos-unstable
+
+      - name: Deploy key for the private flake input
+        env:
+          DEPLOY_KEY: ${{ secrets.NIX_CONFIG_PRIVATE_DEPLOY_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/nix-config-private)
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> ~/.ssh/known_hosts
+          cat >> ~/.ssh/config <<'SSHCONF'
+          # >>> nix-config-private
+          Host github-nix-config-private
+            HostName github.com
+            User git
+            IdentityFile ~/.ssh/nix-config-private
+            IdentitiesOnly yes
+          # <<< nix-config-private
+          SSHCONF
 
       - name: Check Conventional Commits (convco)
         env:
@@ -76,4 +113,15 @@ jobs:
           if [ "$BASE" = "$(git rev-parse HEAD)" ]; then
             exit 0
           fi
-          nix run "github:NixOS/nixpkgs/nixos-unstable#convco" -- check --ignore-reverts "$BASE..HEAD"
+          nix develop .#convco -c convco check --ignore-reverts "$BASE..HEAD"
+
+      - name: Clean up deploy key
+        if: always()
+        run: |
+          rm -f ~/.ssh/nix-config-private
+          if [ -f ~/.ssh/config ]; then
+            sed -i '/^# >>> nix-config-private$/,/^# <<< nix-config-private$/d' ~/.ssh/config
+          fi
+          if [ -f ~/.ssh/known_hosts ]; then
+            sed -i '/^github\.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl$/d' ~/.ssh/known_hosts
+          fi

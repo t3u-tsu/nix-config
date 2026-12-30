@@ -2,15 +2,14 @@ name: Scheduled Auto Update
 
 on:
   schedule:
-    - cron: '0 19 * * *' # 04:00 JST
+    - cron: '0 3 * * 0' # Sunday 03:00 UTC (12:00 JST)
   workflow_dispatch:
   push:
     branches: [ "main" ]
     paths:
       - '.github/workflows/auto-update.yml'
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: "auto-update"
@@ -20,28 +19,33 @@ jobs:
   update:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
       - name: Install Nix
-        uses: cachix/install-nix-action@master
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Deploy key for the private flake input
+        env:
+          DEPLOY_KEY: ${{ secrets.NIX_CONFIG_PRIVATE_DEPLOY_KEY }}
         run: |
           install -d -m 700 ~/.ssh
-          printf '%s\n' "${{ secrets.NIX_CONFIG_PRIVATE_DEPLOY_KEY }}" > ~/.ssh/nix-config-private
-          chmod 600 ~/.ssh/nix-config-private
+          (umask 077; printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/nix-config-private)
           echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> ~/.ssh/known_hosts
           cat >> ~/.ssh/config <<'SSHCONF'
+          # >>> nix-config-private
           Host github-nix-config-private
             HostName github.com
             User git
             IdentityFile ~/.ssh/nix-config-private
             IdentitiesOnly yes
+          # <<< nix-config-private
           SSHCONF
 
       - name: Run nvfetcher
@@ -52,7 +56,7 @@ jobs:
           trap 'rm -f "$KEYFILE"' EXIT
           chmod 600 "$KEYFILE"
           printf '[keys]\ngithub = "%s"\n' "$GITHUB_TOKEN" > "$KEYFILE"
-          nix run nixpkgs#nvfetcher -- -k "$KEYFILE"
+          nix run --inputs-from . nixpkgs#nvfetcher -- -k "$KEYFILE"
 
       - name: Nix Flake Update
         run: nix flake update
@@ -65,15 +69,34 @@ jobs:
           '
 
       - name: Validate Changes
-        run: nix flake check --show-trace --accept-flake-config --all-systems
+        run: nix flake check --show-trace --all-systems
 
-      - name: Commit and Push
+      - name: Create Pull Request
+        uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
+        with:
+          token: ${{ secrets.GH_PAT }}
+          branch: chore/auto-update
+          base: main
+          delete-branch: true
+          author: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          committer: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          title: "chore(auto): update system and plugins"
+          commit-message: "chore(auto): update system and plugins"
+          body: |
+            Automated updates from nvfetcher, nix flake update, and pnpm update.
+          add-paths: |
+            flake.lock
+            _sources/
+            workers/gcp-failover/package.json
+            workers/gcp-failover/pnpm-lock.yaml
+
+      - name: Clean up deploy key
+        if: always()
         run: |
-          if [ -z "$(git status --porcelain)" ]; then
-            exit 0
+          rm -f ~/.ssh/nix-config-private
+          if [ -f ~/.ssh/config ]; then
+            sed -i '/^# >>> nix-config-private$/,/^# <<< nix-config-private$/d' ~/.ssh/config
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -m "chore(auto): update system and plugins"
-          git push origin HEAD:main
+          if [ -f ~/.ssh/known_hosts ]; then
+            sed -i '/^github\.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl$/d' ~/.ssh/known_hosts
+          fi

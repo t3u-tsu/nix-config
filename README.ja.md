@@ -87,7 +87,7 @@ just deploy switch torii-chan-hdd
 | ワークフロー | トリガー・内容 |
 | :--- | :--- |
 | [Nix Flake Check](.github/workflows/nix-check.yml) | 全ホストの評価，pre-commit リンター (`nixfmt`, `statix`, `ysh-check`, `shellcheck`, `ja-punctuation`, `docs-check`) の実行，`convco` による Conventional Commits 検証 |
-| [Scheduled Auto Update](.github/workflows/auto-update.yml) | 毎日 04:00 JST に実行．nvfetcher による外部パッケージ追従，[flake.lock](flake.lock) 更新，CI 検証を経て `main` へ反映 |
+| [Scheduled Auto Update](.github/workflows/auto-update.yml) | 毎週日曜 12:00 JST に実行．nvfetcher による外部パッケージ追従，[flake.lock](flake.lock) 更新，CI 検証を経て PR を作成・更新 |
 
 ## 参考文献
 

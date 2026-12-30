@@ -1,7 +1,3 @@
+minimumReleaseAge: 4320
 allowBuilds:
   workerd: true
-minimumReleaseAgeExclude:
-  - '@cloudflare/*'
-  - cf
-  - miniflare
-  - workerd@1.20261216.1
