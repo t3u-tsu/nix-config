@@ -7,6 +7,7 @@
     ./private-config.nix
     ./time.nix
     ./i18n.nix
+    ./hardening.nix
   ];
 
   nixpkgs.config.allowUnfree = true;
