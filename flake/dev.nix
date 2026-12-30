@@ -260,6 +260,7 @@ in
             pkgs.age
             pkgs.coreutils
             pkgs.just
+            pkgs.openssh
             pkgs.openssl
             pkgs.perl
           ];

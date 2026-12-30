@@ -60,7 +60,7 @@ in
           default = config.my.user.name;
         };
         auth = {
-          allow_empty_password = true;
+          allow_empty_password = config.services.fprintd.enable;
         };
         appearance = {
           # Noctalia Sync is not used here (prompted flow is noisy and
@@ -129,7 +129,6 @@ in
             modulePath = config.security.pam.pam_unixModulePath;
             settings = {
               likeauth = true;
-              nullok = true;
               try_first_pass = true;
             };
           };
