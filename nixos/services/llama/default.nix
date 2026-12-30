@@ -190,12 +190,26 @@ in
       })
     ];
 
+    users.groups.llama = { };
+    users.users.llama = {
+      isSystemUser = true;
+      group = "llama";
+      home = "/var/lib/llama";
+    };
+
     systemd.services.llama-server = {
       description = "llama.cpp inference server";
       wantedBy = [ "multi-user.target" ];
       after = [ "network.target" ];
       serviceConfig = {
-        User = config.my.user.name;
+        User = "llama";
+        Group = "llama";
+        SupplementaryGroups = [
+          "users"
+          "video"
+          "render"
+        ];
+        StateDirectory = "llama";
         ExecStart = lib.escapeShellArgs (
           [
             "${llama-cpp}/bin/llama-server"
@@ -228,6 +242,29 @@ in
           ]
         );
         Restart = "on-failure";
+        NoNewPrivileges = true;
+        CapabilityBoundingSet = [ "" ];
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        ProtectClock = true;
+        ProtectHostname = true;
+        ProtectKernelLogs = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        ProtectControlGroups = true;
+        ProtectProc = "invisible";
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_UNIX"
+        ];
+        RestrictNamespaces = true;
+        RestrictRealtime = true;
+        RestrictSUIDSGID = true;
+        LockPersonality = true;
+        SystemCallArchitectures = "native";
+        UMask = "0077";
       };
     };
   };
