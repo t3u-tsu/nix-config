@@ -59,10 +59,10 @@ description: このリポジトリで設定変更を適用するときの手順�
    | `end-of-file-fixer` / `trim-trailing-whitespace` | ファイル末尾改行と末尾空白の整形 (強制改行は `<br>` を使用) |
 
 4. レビューと改善:
-   外部ワーカー ([.agents/skills/coding-worker/scripts/run.ysh](../coding-worker/scripts/run.ysh) による `pi`, `dsh`)と内蔵サブエージェント (`invoke_subagent`)を自律的にディスパッチし，複数モデルの視点から技術的検証および文章・ドキュメントのレビューと改善を実施する (`coding-worker` スキル参照)．
-   - 技術的検証では，NixOS イディオムや構文・オプション設定の妥当性，コマンド・サービス名の整合，潜在的不具合やエッジケース，復旧手順の抜け漏れを確認する．
-   - 自然言語・ドキュメント・コメント品質では，執筆方針 (`documentation-guide` スキル)，文体，他ドキュメントとの整合性，相互参照，コード内コメント (`hush` 規約)を確認する．
-   - レビューで判明した問題点や改善事項は，作業ワークツリー内でコードやドキュメントへ直接反映する．
+   非自明な変更 (Nix モジュール・スクリプト・Worker・Terraform・ドキュメント) では，実機適用・PR マージへ進む前に (重いビルドや `nix flake check` の前段でも実施可)，内蔵サブエージェント (`invoke_subagent`) と外部ワーカー ([.agents/skills/coding-worker/scripts/run.ysh](../coding-worker/scripts/run.ysh) の `--read-only` モード，`worker=pi` 専用) の双方に同一スコープの静的レビューを並列実行する (`coding-worker` スキル参照)．
+   - 技術的検証では，NixOS イディオムや構文・オプション設定の妥当性，コマンド・サービス名・systemd サンドボックスの整合，潜在的不具合やエッジケース，復旧手順の抜け漏れを確認する．
+   - 自然言語・ドキュメント・コメント品質では，執筆方針 (`documentation-guide` スキル)，文体，他ドキュメントとの整合性，相互参照，コード内コメント (`hush` 規約) を確認する．
+   - Blocker / Medium の指摘が残る間は作業ワークツリー内で修正し，双方から LGTM (Blocker / Medium 0 件) が出るまで再レビューを繰り返す．
 
 5. 設定の適用 (マージ前実機検証):
    トピックブランチの push や PR 作成は先行して構わないが，**`main` へのマージは必ず手元の実機で `switch` (または `test`) を実行し，ユーザーが動作確認を行ってから承認・実行する**．壊れた設定や想定外の挙動を `main` に混入させないための鉄則とする．ワークツリーで作業中の場合は `--flake .worktrees/<topic-name>/main#<hostname>` を指定して適用する．
@@ -88,6 +88,17 @@ description: このリポジトリで設定変更を適用するときの手順�
    ```bash
    just deploy switch torii-chan-hdd
    ```
+
+   ワークツリーから `just gcp deploy-image` を実行する場合は，事前にメインツリーの OpenTofu 初期化済みファイル・設定を配置し，成否にかかわらず完了後に必ず削除する (`.terraform` はシンボリックリンクにすると Git の untracked 誤判定を招くためコピーし，`terraform.tfvars` は `deploy-image.ysh` による `boot_image` 書き戻しをメインツリーへ反映させるためシンボリックリンクとする):
+   ```bash
+   rm -rf terraform/.terraform
+   cp -a ~/nix-config/terraform/.terraform terraform/
+   ln -sf ~/nix-config/terraform/backend.hcl terraform/backend.hcl
+   ln -sf ~/nix-config/terraform/terraform.tfvars terraform/terraform.tfvars
+   just gcp deploy-image
+   rm -rf terraform/.terraform terraform/backend.hcl terraform/terraform.tfvars
+   ```
+   `just gcp deploy-image` 内部の `tofu apply` が表示する実行計画を確認してから対話承認する (エージェントがバックグラウンド実行する場合は入力待ちをポーリングしない)．
 
 6. コミットとプッシュ (メッセージは英語，Conventional Commits 準拠):
    ```bash
