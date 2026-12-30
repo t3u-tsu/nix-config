@@ -705,6 +705,73 @@ proc main() {
       assert [env_line.stdout.trim() === "export BW_SESSION='unlock-secret-token'"]
     }
 
+    run_case 'ssh-restore.ysh: --force replaces keypair atomically without .bak files' {
+      source scripts/lib/common.ysh
+
+      var ssh_restore_seed_key = "${_tmp_dir}/ssh-restore-seed"
+      ssh-keygen -q -t ed25519 -N '' -f $ssh_restore_seed_key
+      var ssh_restore_private_text = read_file(ssh_restore_seed_key)
+      var ssh_restore_public_text = read_file(ssh_restore_seed_key ++ '.pub')
+      assert [ssh_restore_private_text !== null and ssh_restore_public_text !== null]
+
+      var ssh_restore_item_file = "${_tmp_dir}/ssh-restore-item.json"
+      var ssh_restore_item_json = $(json write ({
+        id: 'item-1',
+        name: 'x1c7',
+        type: 5,
+        sshKey: {
+          privateKey: ssh_restore_private_text,
+          publicKey: ssh_restore_public_text.trim(),
+        },
+      }))
+      write -- $ssh_restore_item_json > $ssh_restore_item_file
+
+      var ssh_restore_mock_bin = "${_tmp_dir}/ssh-restore-mock-bin"
+      mkdir -p $ssh_restore_mock_bin
+      var ssh_restore_mock_bw = r'''
+        #!/bin/sh
+        case "$1" in
+          status)
+            printf '{"status":"unlocked"}\n'
+            ;;
+          list)
+            if [ "$2" = "folders" ]; then
+              printf '[{"name":"nix-config/ssh","id":"folder-1"}]\n'
+            else
+              printf '[{"id":"item-1","name":"x1c7"}]\n'
+            fi
+            ;;
+          get)
+            cat "$MOCK_BW_ITEM"
+            ;;
+          *)
+            exit 1
+            ;;
+        esac
+        '''
+      write --end '' -- $ssh_restore_mock_bw > "${ssh_restore_mock_bin}/bw"
+      chmod +x "${ssh_restore_mock_bin}/bw"
+
+      var ssh_restore_target_dir = "${_tmp_dir}/ssh-restore-home/.ssh"
+      mkdir -p $ssh_restore_target_dir
+      var ssh_restore_key_path = "${ssh_restore_target_dir}/id_ed25519"
+      var ssh_restore_pub_path = ssh_restore_key_path ++ '.pub'
+      write -- 'old-private-key' > $ssh_restore_key_path
+      write -- 'old-public-key' > $ssh_restore_pub_path
+      chmod 600 $ssh_restore_key_path
+      chmod 644 $ssh_restore_pub_path
+
+      var ssh_restore_test_path = "${ssh_restore_mock_bin}:$[ENV.PATH]"
+      var ssh_restore_res = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "BW_SESSION=test-session" "PATH=${ssh_restore_test_path}" "MOCK_BW_ITEM=${ssh_restore_item_file}" "AGENIX_BW_AGENT_SOCK=${_tmp_dir}/ssh-restore-agent.sock" ysh scripts/secrets/ssh-restore.ysh x1c7 --file $ssh_restore_key_path --force))
+      assert [ssh_restore_res.status === 0]
+      assert [read_file(ssh_restore_key_path) === ssh_restore_private_text]
+      assert [read_file(ssh_restore_pub_path) === ssh_restore_public_text]
+      assert [$(stat -c '%a' $ssh_restore_key_path).trim() === '600']
+      assert [$(stat -c '%a' $ssh_restore_pub_path).trim() === '644']
+      assert [not path_exists(ssh_restore_key_path ++ '.bak')]
+      assert [not path_exists(ssh_restore_pub_path ++ '.bak')]
+    }
+
     run_case 'setup-deploy-key.ysh: rejects path traversal hostname' {
       var res = io.captureAll(^(ysh scripts/install/setup-deploy-key.ysh '..'))
       assert [res.status === 1]
