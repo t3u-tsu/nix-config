@@ -28,8 +28,8 @@ _: {
     device = "/dev/disk/by-uuid/7709-E704";
     fsType = "vfat";
     options = [
-      "fmask=0022"
-      "dmask=0022"
+      "fmask=0077"
+      "dmask=0077"
     ];
   };
 
