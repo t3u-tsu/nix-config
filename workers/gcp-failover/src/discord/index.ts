@@ -1,5 +1,11 @@
 import { jsonResponse } from "../lib/auth.ts";
-import { DISCORD_API_BASE, FETCH_TIMEOUT_MS } from "../config.ts";
+import {
+  DISCORD_API_BASE,
+  DISCORD_INTERACTION_TTL_MS,
+  DISCORD_SIGNATURE_MAX_SKEW_SEC,
+  FETCH_TIMEOUT_MS,
+} from "../config.ts";
+import { getFailoverStub } from "../state.ts";
 import type { DiscordInteraction, WorkerEnv } from "../types.ts";
 import { isRecord } from "../types.ts";
 import { editDiscordOriginalResponse } from "./api.ts";
@@ -14,7 +20,6 @@ import {
 } from "./embeds.ts";
 
 const MAX_DISCORD_BODY_BYTES = 65536;
-const DISCORD_SIGNATURE_MAX_SKEW_SEC = 300;
 const DISCORD_SNOWFLAKE_RE = /^\d{17,20}$/;
 const utf8Decoder = new TextDecoder();
 
@@ -81,6 +86,8 @@ function isDiscordPing(value: unknown): boolean {
 function isDiscordInteraction(value: unknown): value is DiscordInteraction {
   return (
     isRecord(value) &&
+    typeof value["id"] === "string" &&
+    DISCORD_SNOWFLAKE_RE.test(value["id"]) &&
     typeof value["type"] === "number" &&
     typeof value["application_id"] === "string" &&
     typeof value["token"] === "string"
@@ -241,6 +248,14 @@ export async function handleDiscord(
   const callerId = interaction.member?.user?.id ?? interaction.user?.id ?? null;
   if (!isAllowedDiscordUser(env, callerId)) {
     return jsonResponse({ type: 4, data: { content: "Unauthorized.", flags: 64 } });
+  }
+
+  const claimed = await getFailoverStub(env).claimDiscordInteraction(
+    interaction.id,
+    DISCORD_INTERACTION_TTL_MS,
+  );
+  if (!claimed) {
+    return jsonResponse({ error: "replayed_interaction" }, 409);
   }
 
   if (interaction.type === 3) {

@@ -15,7 +15,7 @@ The Worker is bound to `099102.xyz` (canonical `/torii-chan/*` prefix). Incoming
 | `GET /torii-chan/status` | `ADMIN_TOKEN` | Aggregates live SBC/GCP metrics over WebSocket (`sys_req` -> `sys_res`), live GCE instance status/IP, live Cloudflare DNS records, countdowns, and recent events without returning stale cached metrics. |
 | `POST /torii-chan/mode` | `ADMIN_TOKEN` | Updates `mode`, `autoFailover`, `autoResumeSec`, and `gceIp` for CLI sync and maintenance. |
 | `POST /torii-chan/trigger` | `ADMIN_TOKEN` | Runs failover/failback evaluation immediately (supports `?dry_run=1`). |
-| `POST /torii-chan/discord` | Discord Ed25519 signature | Handles Discord Interactions (`PING`, `/torii` subcommands, confirmation buttons) for `DISCORD_ALLOWED_USER_IDS`. |
+| `POST /torii-chan/discord` | Discord Ed25519 signature | Handles Discord Interactions (`PING`, `/torii` subcommands, confirmation buttons) for `DISCORD_ALLOWED_USER_IDS`. Interaction IDs are claimed in `FailoverState` for twice the signature max-skew window (10 minutes); replays return `409` (`replayed_interaction`). |
 | `POST /torii-chan/discord/sync` | `ADMIN_TOKEN` | Registers or updates the `/torii` slash command via the Discord API (`{ applicationId, guildId? }`). |
 
 Failover and failback are 100% event-driven via Hibernatable WebSockets and the Durable Object Alarm watchdog (`FailoverState.alarm()`), with zero cron triggers. The watchdog sweeps stale sockets, schedules exact threshold deadlines, retries pending transitions every 15s (`PENDING_ALARM_RETRY_MS`), and resumes automatic failover when an optional `autoResumeAtMs` TTL expires.

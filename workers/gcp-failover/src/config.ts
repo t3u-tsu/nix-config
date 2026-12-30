@@ -6,6 +6,8 @@ export const DISCORD_API_BASE = "https://discord.com/api/v10";
 export const FETCH_TIMEOUT_MS = 10_000;
 export const LIVE_METRICS_TIMEOUT_MS = 2_500;
 export const PENDING_ALARM_RETRY_MS = 15_000;
+export const DISCORD_SIGNATURE_MAX_SKEW_SEC = 300;
+export const DISCORD_INTERACTION_TTL_MS = DISCORD_SIGNATURE_MAX_SKEW_SEC * 2 * 1000;
 
 function positiveThreshold(raw: string | undefined, name: string, fallbackSec: number): number {
   if (raw === undefined || raw === "") return fallbackSec;
