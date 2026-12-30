@@ -151,6 +151,7 @@ function flushAsyncWork(): Promise<void> {
       putRawState: (value: unknown) => {
         storageMap.set("state", value);
       },
+      getStored: (key: string) => storageMap.get(key),
       getAlarm: () => alarmMs,
       getWebSockets: (tag?: string) => ctx.getWebSockets(tag),
       flushWaitUntil: async () => {
@@ -355,6 +356,98 @@ function flushAsyncWork(): Promise<void> {
     const failback = await stub.tryStartTransition("FAILOVER", "failing_back");
     assert.equal(failback.ok, true);
     assert.equal(failback.state.transition, "failing_back");
+  });
+
+  test("claimDiscordInteraction serializes concurrent claims per ID and across distinct IDs", async () => {
+    const stub = newDurableObject();
+    const sameId = await Promise.all([
+      stub.claimDiscordInteraction("111111111111111111"),
+      stub.claimDiscordInteraction("111111111111111111"),
+    ]);
+    assert.deepEqual(sameId, [true, false]);
+    assert.equal(await stub.claimDiscordInteraction("111111111111111111"), false);
+
+    const distinctIds = await Promise.all([
+      stub.claimDiscordInteraction("222222222222222222"),
+      stub.claimDiscordInteraction("333333333333333333"),
+    ]);
+    assert.deepEqual(distinctIds, [true, true]);
+    assert.equal(await stub.claimDiscordInteraction("222222222222222222"), false);
+    assert.equal(await stub.claimDiscordInteraction("333333333333333333"), false);
+  });
+
+  test("claimDiscordInteraction rejects duplicates until TTL expiry", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_700_000_000_000 });
+    try {
+      const stub = newDurableObject();
+      assert.equal(await stub.claimDiscordInteraction("111111111111111111", 60_000), true);
+      t.mock.timers.tick(59_999);
+      assert.equal(await stub.claimDiscordInteraction("111111111111111111", 60_000), false);
+      t.mock.timers.tick(2);
+      assert.equal(await stub.claimDiscordInteraction("111111111111111111", 60_000), true);
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
+  test("claimDiscordInteraction evicts the earliest-expiring entry beyond 512 claims", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_700_000_000_000 });
+    try {
+      const harness = createDoHarness();
+      for (let index = 0; index < 513; index++) {
+        assert.equal(await harness.stub.claimDiscordInteraction(`id-${index}`, 60_000), true);
+        t.mock.timers.tick(1);
+      }
+      const stored = harness.getStored("discord_interactions");
+      assert.ok(isRecord(stored));
+      assert.equal(Object.keys(stored).length, 512);
+      assert.equal(Object.hasOwn(stored, "id-0"), false);
+      assert.equal(Object.hasOwn(stored, "id-1"), true);
+      assert.equal(Object.hasOwn(stored, "id-512"), true);
+
+      assert.equal(await harness.stub.claimDiscordInteraction("id-0", 60_000), true);
+      const storedAfter = harness.getStored("discord_interactions");
+      assert.ok(isRecord(storedAfter));
+      assert.equal(Object.keys(storedAfter).length, 512);
+      assert.equal(Object.hasOwn(storedAfter, "id-0"), true);
+      assert.equal(Object.hasOwn(storedAfter, "id-1"), false);
+    } finally {
+      t.mock.timers.reset();
+    }
+  });
+
+  test("claimDiscordInteraction handles prototype keys, empty IDs, and invalid TTLs safely", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: 1_700_000_000_000 });
+    try {
+      const harness = createDoHarness();
+      for (const id of ["__proto__", "toString", "constructor"]) {
+        assert.equal(await harness.stub.claimDiscordInteraction(id, 60_000), true);
+        assert.equal(await harness.stub.claimDiscordInteraction(id, 60_000), false);
+      }
+      const stored = harness.getStored("discord_interactions");
+      assert.ok(isRecord(stored));
+      assert.equal(Object.hasOwn(stored, "__proto__"), true);
+      assert.equal(Object.hasOwn(stored, "toString"), true);
+      assert.equal(Object.hasOwn(stored, "constructor"), true);
+
+      assert.equal(await harness.stub.claimDiscordInteraction("", 60_000), false);
+
+      for (const [id, ttlMs] of [
+        ["invalid-zero", 0],
+        ["invalid-negative", -1],
+        ["invalid-nan", Number.NaN],
+      ] as const) {
+        assert.equal(await harness.stub.claimDiscordInteraction(id, ttlMs), true);
+        assert.equal(await harness.stub.claimDiscordInteraction(id, ttlMs), false);
+      }
+
+      t.mock.timers.tick(config.DISCORD_INTERACTION_TTL_MS - 1);
+      assert.equal(await harness.stub.claimDiscordInteraction("invalid-zero", 0), false);
+      t.mock.timers.tick(2);
+      assert.equal(await harness.stub.claimDiscordInteraction("invalid-zero", 0), true);
+    } finally {
+      t.mock.timers.reset();
+    }
   });
 
   test("performFailover returns noop while a transition is in progress", async (t) => {
@@ -854,6 +947,157 @@ function flushAsyncWork(): Promise<void> {
     );
     assert.equal(accepted.status, 401);
     assert.equal((await jsonBody(accepted))["error"], "invalid_signature");
+  });
+
+  async function createDiscordSigner() {
+    const generated = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    assert.ok(typeof generated === "object" && "privateKey" in generated && "publicKey" in generated);
+    const exportedPublic = await crypto.subtle.exportKey("raw", generated.publicKey);
+    assert.ok(exportedPublic instanceof ArrayBuffer);
+    const rawPublic = new Uint8Array(exportedPublic);
+    const encodeHex = (bytes: Uint8Array): string =>
+      Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return {
+      publicKeyHex: encodeHex(rawPublic),
+      sign: async (payload: unknown): Promise<FetchRequest> => {
+        const rawBody = JSON.stringify(payload);
+        const timestamp = String(Math.floor(Date.now() / 1000));
+        const signature = await crypto.subtle.sign(
+          { name: "Ed25519" },
+          generated.privateKey,
+          new TextEncoder().encode(timestamp + rawBody),
+        );
+        return workerRequest("/torii-chan/discord", {
+          body: rawBody,
+          headers: {
+            "X-Signature-Ed25519": encodeHex(new Uint8Array(signature)),
+            "X-Signature-Timestamp": timestamp,
+          },
+        });
+      },
+    };
+  }
+
+  function discordInteractionEnv(signerPublicKeyHex: string, overrides: Record<string, unknown> = {}) {
+    const stub = newDurableObject();
+    const env = workerEnv({
+      stub,
+      overrides: {
+        DISCORD_PUBLIC_KEY: signerPublicKeyHex,
+        DISCORD_ALLOWED_USER_IDS: "111111111111111111",
+        ...overrides,
+      },
+    });
+    return { stub, env };
+  }
+
+  test("POST /torii-chan/discord rejects duplicate interaction ids with 409 without repeating side effects", async () => {
+    const signer = await createDiscordSigner();
+    const { stub, env } = discordInteractionEnv(signer.publicKeyHex);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const payload = {
+      id: "123456789012345678",
+      type: 3,
+      application_id: "123456789012345679",
+      token: "interaction-token",
+      data: { custom_id: `confirm:auto_off:${nowSec}` },
+      member: { user: { id: "111111111111111111" } },
+    };
+    assert.equal((await stub.getState()).autoFailover, true);
+
+    const first = await fetchHandler(
+      await signer.sign(payload),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(first.status, 200);
+    assert.equal((await jsonBody(first))["type"], 7);
+    assert.equal((await stub.getState()).autoFailover, false);
+
+    await stub.patchState(asFailoverPatch({ autoFailover: true }));
+    const replay = await fetchHandler(
+      await signer.sign(payload),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(replay.status, 409);
+    assert.equal((await jsonBody(replay))["error"], "replayed_interaction");
+    assert.equal((await stub.getState()).autoFailover, true);
+  });
+
+  test("POST /torii-chan/discord rejects missing or invalid interaction ids with 400", async () => {
+    const signer = await createDiscordSigner();
+    const { env } = discordInteractionEnv(signer.publicKeyHex);
+    const base = {
+      type: 2,
+      application_id: "123456789012345679",
+      token: "interaction-token",
+      data: { name: "torii", options: [{ name: "help" }] },
+      member: { user: { id: "111111111111111111" } },
+    };
+
+    for (const invalidId of [undefined, "not-a-snowflake", "123"]) {
+      const payload = invalidId === undefined ? base : { ...base, id: invalidId };
+      const res = await fetchHandler(
+        await signer.sign(payload),
+        asWorkerEnv(env),
+        asExecutionContext(workerCtx()),
+      );
+      assert.equal(res.status, 400);
+      assert.equal((await jsonBody(res))["error"], "unsupported_interaction");
+    }
+
+    const valid = await fetchHandler(
+      await signer.sign({ ...base, id: "123456789012345678" }),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(valid.status, 200);
+    assert.equal((await jsonBody(valid))["type"], 4);
+  });
+
+  test("POST /torii-chan/discord returns 409 for replayed slash commands with security headers", async () => {
+    const signer = await createDiscordSigner();
+    const { env } = discordInteractionEnv(signer.publicKeyHex);
+    const payload = {
+      id: "123456789012345678",
+      type: 2,
+      application_id: "123456789012345679",
+      token: "interaction-token",
+      data: { name: "torii", options: [{ name: "help" }] },
+      member: { user: { id: "111111111111111111" } },
+    };
+    const first = await fetchHandler(
+      await signer.sign(payload),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(first.status, 200);
+    assert.equal((await jsonBody(first))["type"], 4);
+
+    const replay = await fetchHandler(
+      await signer.sign(payload),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(replay.status, 409);
+    assert.equal(replay.headers.get("Cache-Control"), "no-store");
+    assert.equal(replay.headers.get("X-Content-Type-Options"), "nosniff");
+    assert.equal((await jsonBody(replay))["error"], "replayed_interaction");
+  });
+
+  test("POST /torii-chan/discord handles repeated PING without interaction ids", async () => {
+    const signer = await createDiscordSigner();
+    const { env } = discordInteractionEnv(signer.publicKeyHex);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res: Response = await fetchHandler(
+        await signer.sign({ type: 1 }),
+        asWorkerEnv(env),
+        asExecutionContext(workerCtx()),
+      );
+      assert.equal(res.status, 200);
+      assert.deepEqual(await jsonBody(res), { type: 1 });
+    }
   });
 
   test("JSON API responses include no-store and nosniff security headers", async () => {

@@ -1,5 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
-import { LIVE_METRICS_TIMEOUT_MS, loadConfig, PENDING_ALARM_RETRY_MS } from "./config.ts";
+import {
+  DISCORD_INTERACTION_TTL_MS,
+  LIVE_METRICS_TIMEOUT_MS,
+  loadConfig,
+  PENDING_ALARM_RETRY_MS,
+} from "./config.ts";
 import { evaluateFailover, syncSbcDdns } from "./failover.ts";
 import { jsonResponse } from "./lib/auth.ts";
 import { isIpv4 } from "./lib/format.ts";
@@ -23,6 +28,8 @@ import { isRecord } from "./types.ts";
 const STATE_KEY = "state";
 const DO_INSTANCE_NAME = "torii-chan";
 const MAX_EVENTS = 20;
+const DISCORD_INTERACTIONS_KEY = "discord_interactions";
+const MAX_DISCORD_INTERACTIONS = 512;
 
 const DEFAULT_SNAPSHOT: FailoverSnapshot = {
   mode: "NORMAL",
@@ -173,6 +180,17 @@ function isAgentRole(value: unknown): value is AgentRole {
   return value === "sbc" || value === "gcp";
 }
 
+function pruneDiscordClaims(stored: unknown, nowMs: number): Map<string, number> {
+  const claims = new Map<string, number>();
+  if (!isRecord(stored)) return claims;
+  for (const [id, expiresAt] of Object.entries(stored)) {
+    if (typeof expiresAt === "number" && Number.isFinite(expiresAt) && expiresAt > nowMs) {
+      claims.set(id, expiresAt);
+    }
+  }
+  return claims;
+}
+
 function readAttachment(raw: unknown): AgentSocketAttachment | null {
   if (!isRecord(raw) || !isAgentRole(raw["role"])) return null;
   const connectedAtMs = optNumber(raw["connectedAtMs"]);
@@ -194,6 +212,17 @@ interface PendingMetricsRequest {
 
 export class FailoverState extends DurableObject<WorkerEnv> implements FailoverStateMachine {
   private readonly pendingMetrics = new Map<string, PendingMetricsRequest>();
+  private readonly inFlightDiscordClaims = new Set<string>();
+  private discordClaimQueue: Promise<void> = Promise.resolve();
+
+  private enqueueDiscordClaim<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.discordClaimQueue.then(task, task);
+    this.discordClaimQueue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
 
   private findFreshSocket(
     role: AgentRole,
@@ -651,5 +680,41 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
     const events = [entry, ...prev.events].slice(0, MAX_EVENTS);
     await this.ctx.storage.put(STATE_KEY, { ...prev, events });
     return events;
+  }
+
+  /**
+   * Records a Discord interaction ID for the replay window and returns `false`
+   * when the ID is empty or already claimed.
+   *
+   * @example
+   * const accepted = await stub.claimDiscordInteraction("123456789012345678");
+   */
+  async claimDiscordInteraction(id: string, ttlMs = DISCORD_INTERACTION_TTL_MS): Promise<boolean> {
+    if (id.length === 0 || this.inFlightDiscordClaims.has(id)) return false;
+    const effectiveTtlMs = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : DISCORD_INTERACTION_TTL_MS;
+    this.inFlightDiscordClaims.add(id);
+    try {
+      return await this.enqueueDiscordClaim(async () => {
+        const now = Date.now();
+        const claims = pruneDiscordClaims(await this.ctx.storage.get(DISCORD_INTERACTIONS_KEY), now);
+        if (claims.has(id)) return false;
+        claims.set(id, now + effectiveTtlMs);
+        if (claims.size > MAX_DISCORD_INTERACTIONS) {
+          let earliestId = id;
+          let earliestExpiresAt = Infinity;
+          for (const [claimId, expiresAt] of claims) {
+            if (expiresAt < earliestExpiresAt) {
+              earliestId = claimId;
+              earliestExpiresAt = expiresAt;
+            }
+          }
+          claims.delete(earliestId);
+        }
+        await this.ctx.storage.put(DISCORD_INTERACTIONS_KEY, Object.fromEntries(claims));
+        return true;
+      });
+    } finally {
+      this.inFlightDiscordClaims.delete(id);
+    }
   }
 }

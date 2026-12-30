@@ -353,6 +353,7 @@ export interface FailoverStateMachine {
   requestLiveMetrics(role: AgentRole, timeoutMs?: number): Promise<LiveAgentReport>;
   closeSockets(role: AgentRole, reason?: string): Promise<void>;
   syncAlarm(): Promise<number | null>;
+  claimDiscordInteraction(id: string, ttlMs?: number): Promise<boolean>;
 }
 
 export interface FailoverConfig {
@@ -412,6 +413,7 @@ export interface DiscordInteractionData {
 }
 
 export interface DiscordInteraction {
+  id: string;
   type: number;
   application_id: string;
   token: string;
