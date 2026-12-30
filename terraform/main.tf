@@ -1,5 +1,6 @@
 locals {
   gateway_tag = "torii-chan-gateway"
+  subnet_cidr = "10.128.0.0/20"
 
   gateway_firewalls = {
     nebula = {
@@ -92,6 +93,20 @@ resource "google_storage_bucket" "images" {
   depends_on = [google_project_service.apis]
 }
 
+resource "google_compute_network" "vpc" {
+  name                    = "${var.instance_name}-vpc"
+  auto_create_subnetworks = false
+
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_compute_subnetwork" "subnet" {
+  name          = "${var.instance_name}-subnet"
+  ip_cidr_range = local.subnet_cidr
+  region        = var.gcp_region
+  network       = google_compute_network.vpc.id
+}
+
 # Defer VM creation until the first NixOS custom image is uploaded.
 resource "google_compute_instance" "failover" {
   count = var.boot_image != null ? 1 : 0
@@ -113,7 +128,8 @@ resource "google_compute_instance" "failover" {
   }
 
   network_interface {
-    network = "default"
+    network    = google_compute_network.vpc.id
+    subnetwork = google_compute_subnetwork.subnet.id
     access_config {
       network_tier = "STANDARD"
     }
@@ -125,8 +141,9 @@ resource "google_compute_instance" "failover" {
   }
 
   metadata = {
-    enable-oslogin     = "FALSE"
-    serial-port-enable = "TRUE"
+    block-project-ssh-keys = "TRUE"
+    enable-oslogin         = "FALSE"
+    serial-port-enable     = "FALSE"
   }
 
   # NixOS GCE images do not ship Microsoft-signed UEFI binaries.
@@ -144,11 +161,27 @@ resource "google_compute_instance" "failover" {
   depends_on = [google_project_service.apis]
 }
 
+resource "google_compute_firewall" "deny_ingress" {
+  name      = "${var.instance_name}-deny-ingress"
+  network   = google_compute_network.vpc.id
+  direction = "INGRESS"
+  priority  = 1000
+
+  deny {
+    protocol = "all"
+  }
+
+  source_ranges = ["0.0.0.0/0"]
+
+  depends_on = [google_project_service.apis]
+}
+
 resource "google_compute_firewall" "gateway" {
   for_each = local.gateway_firewalls
 
-  name    = "${var.instance_name}-allow-${each.key}"
-  network = "default"
+  name     = "${var.instance_name}-allow-${each.key}"
+  network  = google_compute_network.vpc.id
+  priority = 900
 
   allow {
     protocol = each.value.protocol

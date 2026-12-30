@@ -110,6 +110,8 @@ just secret rekey
 
 CA の再作成は `just nebula rotate-ca` ([scripts/nebula/rotate-ca.ysh](../../scripts/nebula/rotate-ca.ysh)) で新 CA と全ノードの証明書・鍵を一括生成し，同様に `import-secrets` → `rekey` で反映する．ノードの失効は `pki.blocklist` へ証明書を登録して各ホストへ反映する．
 
+`rotate-ca` は CA ディレクトリを `0700` で作成し，CA パスフレーズを環境変数 `NEBULA_CA_PASSPHRASE` または対話・標準入力から読み取ってディスクへ保存しない．`import-secrets` は各ノード鍵を暗号化した後，`CA_DIR` の平文ノード鍵を `shred -u` (未導入環境では `rm -f`) で削除する．
+
 ### ホスト鍵ローテーション・GCP 鍵分離
 
 - OS 再インストール等で SSH ホスト鍵が変わった場合は，`/etc/ssh/ssh_host_ed25519_key.pub` を [lib/fleet.nix](../../lib/fleet.nix) の `hosts.<hostname>.sshHostPubkey` へ反映し，`just secret rekey` を実行する．旧ホスト鍵での復号権限は失効する．

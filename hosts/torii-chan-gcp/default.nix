@@ -7,6 +7,9 @@
 }:
 
 let
+  fleet = import ../../lib/fleet.nix;
+  pinnedHostPubkey = fleet.hosts.torii-chan-gcp.sshHostPubkey;
+
   gcpFetchHostKey = pkgs.writeYshApplication {
     name = "gcp-fetch-host-key";
     runtimeInputs = [
@@ -19,6 +22,20 @@ let
       const METADATA_URL = 'http://169.254.169.254/computeMetadata/v1'
       const SECRET_NAME = 'torii-chan-ssh-host-key'
       const KEY_PATH = '/etc/ssh/ssh_host_ed25519_key'
+      const PINNED_HOST_PUBKEY = ${builtins.toJSON pinnedHostPubkey}
+
+      func key_type_and_blob(text) {
+        var fields = []
+        for part in (text.trim().split(' ')) {
+          if (part !== "") {
+            call fields->append(part)
+          }
+        }
+        if (len(fields) < 2) {
+          return ("")
+        }
+        return (fields[0] ++ " " ++ fields[1])
+      }
 
       var tmp_key = ""
       var tmp_pub = ""
@@ -47,12 +64,26 @@ let
       setvar tmp_key = $(mktemp /etc/ssh/.ssh_host_ed25519_key.XXXXXX)
       chmod 0600 $tmp_key
       write -- $encoded_key | base64 -d > $tmp_key
-      mv $tmp_key $KEY_PATH
-      setvar tmp_key = ""
+
+      var normalized_pinned = key_type_and_blob(PINNED_HOST_PUBKEY)
+      var derived_pub = ""
+      try { setvar derived_pub = $(ssh-keygen -y -f $tmp_key) }
+      if failed {
+        echo 'ERROR: failed to derive SSH host public key' >&2
+        exit 1
+      }
+      var normalized_derived = key_type_and_blob(derived_pub)
+      if (normalized_pinned === "" or normalized_derived === "" or normalized_derived !== normalized_pinned) {
+        echo 'ERROR: fetched SSH host key does not match lib/fleet.nix sshHostPubkey' >&2
+        exit 1
+      }
 
       setvar tmp_pub = $(mktemp /etc/ssh/.ssh_host_ed25519_key.pub.XXXXXX)
       chmod 0644 $tmp_pub
-      ssh-keygen -y -f $KEY_PATH > $tmp_pub
+      echo $normalized_derived > $tmp_pub
+
+      mv $tmp_key $KEY_PATH
+      setvar tmp_key = ""
       mv $tmp_pub "$KEY_PATH.pub"
       setvar tmp_pub = ""
 

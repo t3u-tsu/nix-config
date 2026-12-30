@@ -55,6 +55,40 @@ func has_ssh_alias(config_path) {
   return (false)
 }
 
+func known_hosts_github_state(known_hosts) {
+  var res = io.captureAll(^(ssh-keygen -F github.com -f $known_hosts))
+  if (res.status !== 0) {
+    return ('missing')
+  }
+  var pinned_parts = GITHUB_HOST_KEY.split(' ')
+  var pinned_type = pinned_parts[1]
+  var pinned_blob = pinned_parts[2]
+  var saw_entry = false
+  for line in (res.stdout.lines()) {
+    var trimmed = line.trim()
+    if (trimmed === '' or trimmed.startsWith('#')) {
+      continue
+    }
+    var fields = []
+    for part in (trimmed.split(' ')) {
+      if (part !== '') {
+        call fields->append(part)
+      }
+    }
+    if (len(fields) < 3) {
+      return ('mismatch')
+    }
+    if (fields[1] !== pinned_type or fields[2] !== pinned_blob) {
+      return ('mismatch')
+    }
+    setvar saw_entry = true
+  }
+  if (not saw_entry) {
+    return ('mismatch')
+  }
+  return ('match')
+}
+
 proc add_github_alias(ssh_config, deploy_key) {
   echo "==> Configuring SSH alias in ${ssh_config}"
   if (file_exists(ssh_config)) {
@@ -66,7 +100,7 @@ proc add_github_alias(ssh_config, deploy_key) {
       User git
       IdentityFile ${deploy_key}
       IdentitiesOnly yes
-      StrictHostKeyChecking accept-new
+      StrictHostKeyChecking yes
     """ >> $ssh_config
   chmod 600 $ssh_config
 }
@@ -135,12 +169,14 @@ proc main(; argv) {
   chmod 700 $ssh_dir
 
   var known_hosts = "${ssh_dir}/known_hosts"
-  var has_github_key = false
+  var github_key_state = 'missing'
   if (file_exists(known_hosts)) {
-    try { ssh-keygen -F github.com -f $known_hosts >/dev/null 2>&1 }
-    setvar has_github_key = (_error.code === 0)
+    setvar github_key_state = known_hosts_github_state(known_hosts)
   }
-  if (not has_github_key) {
+  if (github_key_state === 'mismatch') {
+    die "Existing ${known_hosts} entry for github.com does not match the pinned GITHUB_HOST_KEY; remove it and retry."
+  }
+  if (github_key_state === 'missing') {
     echo "==> Writing the official github.com host key to ${known_hosts}"
     echo $GITHUB_HOST_KEY >> $known_hosts
     chmod 644 $known_hosts
@@ -167,7 +203,7 @@ proc main(; argv) {
   var probe = io.captureAll(^(
     ... ssh -F $ssh_config
       -o UserKnownHostsFile=$known_hosts -o BatchMode=yes
-      -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new
+      -o ConnectTimeout=5 -o StrictHostKeyChecking=yes
       -T "git@${GITHUB_SSH_ALIAS}";
   ))
   var auth_output = (probe.stdout ++ probe.stderr).trim()

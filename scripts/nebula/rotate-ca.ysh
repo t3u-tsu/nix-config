@@ -3,8 +3,8 @@
 # Rotate the whole Nebula CA. Node IPs live inside the signed certs and are
 # bounded by the CA's -networks, so a subnet change or CA expiry means issuing a
 # new CA and re-signing every node; for a single new host, sign one cert
-# against the existing CA instead. Re-running issues a NEW CA; only the
-# passphrase in $CA_DIR/passphrase (chmod 600) is reused.
+# against the existing CA instead. Re-running issues a NEW CA; the passphrase
+# is read from NEBULA_CA_PASSPHRASE or stdin and never written to disk.
 #
 # Usage:
 #   ysh scripts/nebula/rotate-ca.ysh [CA_DIR]
@@ -22,6 +22,7 @@ source $LIB_YSH/args.ysh
 
 const CA_NAME = 't3u-home-ca'
 const DURATION = '87600h'
+const CA_PASSPHRASE_ENV = 'NEBULA_CA_PASSPHRASE'
 
 proc usage(; ; to_stderr=false) {
   var text = '''
@@ -34,6 +35,80 @@ proc usage(; ; to_stderr=false) {
   } else {
     write --end '' -- $text
   }
+}
+
+func stdin_is_tty() {
+  try { test -t 0 }
+  return (_error.code === 0)
+}
+
+proc restore_terminal_echo() {
+  try { stty echo }
+}
+
+proc clear_echo_guards() {
+  restore_terminal_echo
+  trap --remove EXIT
+  trap --remove INT
+  trap --remove TERM
+}
+
+func read_ca_passphrase() {
+  var env_passphrase = get(ENV, CA_PASSPHRASE_ENV, '')
+  if (env_passphrase !== '') {
+    return (env_passphrase.trim())
+  }
+  var passphrase = ''
+  if (stdin_is_tty()) {
+    write --end '' -- 'Enter CA passphrase: ' >&2
+    var echo_off = false
+    try { stty -echo }
+    if failed {
+      setvar echo_off = false
+    } else {
+      setvar echo_off = true
+    }
+    if (echo_off) {
+      trap --add EXIT { restore_terminal_echo }
+      trap --add INT { restore_terminal_echo; exit 130 }
+      trap --add TERM { restore_terminal_echo; exit 143 }
+    }
+    var read_ok = true
+    try { read --raw-line (&passphrase) }
+    if failed {
+      setvar read_ok = false
+    }
+    echo >&2
+    if (not read_ok) {
+      if (echo_off) {
+        clear_echo_guards
+      }
+      return ('')
+    }
+    write --end '' -- 'Confirm CA passphrase: ' >&2
+    var confirmation = ''
+    var confirm_ok = true
+    try { read --raw-line (&confirmation) }
+    if failed {
+      setvar confirm_ok = false
+    }
+    echo >&2
+    if (echo_off) {
+      clear_echo_guards
+    }
+    if (not confirm_ok) {
+      return ('')
+    }
+    if (passphrase.trim() !== confirmation.trim()) {
+      error 'CA passphrase confirmation does not match.' (code=1)
+    }
+    return (passphrase.trim())
+  }
+  try { read --raw-line (&passphrase) }
+  if failed {
+    return ('')
+  }
+  return (passphrase.trim())
 }
 
 # nebula-cert prompts for a passphrase, so run it under a pty fed from stdin.
@@ -107,7 +182,7 @@ proc main(; argv) {
     die "FLEET_SUBNET must be CIDR, got '${subnet}'."
   }
 
-  for tool in (['nebula-cert', 'script', 'sort', 'base64']) {
+  for tool in (['nebula-cert', 'script', 'sort']) {
     if (not command_exists(tool)) {
       die "required tool '${tool}' not found. Run within nix develop, or add it to PATH."
     }
@@ -135,23 +210,12 @@ proc main(; argv) {
 
   umask 077
   mkdir -p $ca_dir
+  chmod 0700 $ca_dir
 
   cd $ca_dir {
-    if (file_exists('passphrase')) {
-      echo 'Reusing the existing CA passphrase.'
-    } else {
-      head -c 24 /dev/urandom | base64 > passphrase
-    }
-    chmod 600 passphrase
-
-    var passphrase = ''
-    try { read --all (&passphrase) < passphrase }
-    if failed {
-      die 'cannot read the CA passphrase file.'
-    }
-    setvar passphrase = passphrase.trim()
+    var passphrase = read_ca_passphrase()
     if (passphrase === '') {
-      die 'CA passphrase file is empty.'
+      die "CA passphrase is required; set ${CA_PASSPHRASE_ENV} or provide it on stdin."
     }
 
     echo '== creating CA =='
@@ -163,6 +227,19 @@ proc main(; argv) {
       -encrypt
       -out-crt ca.crt
       -out-key ca.key;
+
+    if (file_exists('passphrase')) {
+      echo 'WARN: removing legacy plaintext passphrase file.' >&2
+      if (command_exists('shred')) {
+        try { shred -u -- passphrase }
+      }
+      if (file_exists('passphrase')) {
+        try { rm -f -- passphrase }
+      }
+      if (file_exists('passphrase')) {
+        error 'failed to remove legacy plaintext passphrase file' (code=1)
+      }
+    }
 
     for node in (FLEET) {
       var name = node.name

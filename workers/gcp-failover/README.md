@@ -11,7 +11,7 @@ The Worker is bound to `099102.xyz` (canonical `/torii-chan/*` prefix). Incoming
 | Route | Auth | Purpose |
 | :--- | :--- | :--- |
 | `GET /torii-chan/health` | None | UptimeFlare probe (`200` when `status` is `"healthy"` or `"failover"` (`active_host !== null`), `503` for `"switching_to_gcp"`, `"switching_to_sbc"`, and `"down"`). Returns a nested, discriminated JSON payload: top-level `status` (`healthy`, `failover`, `switching_to_gcp`, `switching_to_sbc`, `down`) and `active_host` (`"sbc" \| "gcp" \| null`, non-null only when the designated host is online), `mode` (`{ current, duration, auto_failover, transition?, transition_duration? }` where `current` is `"normal" \| "failover"`, `duration` is a formatted duration string or `null` before any mode change has been recorded, and `transition_duration` is a formatted duration string present while a transition start time is recorded), and `hosts` (`{ sbc: { status, connected_for?, last_seen_ago?, failover_in?, stable_for?, failback_in? }, gcp: { status, connected_for?, last_seen_ago? } }` where `hosts.sbc.status` is `"online" \| "disconnected" \| "offline" \| "recovering" \| "unknown"`, `hosts.gcp.status` is `"online" \| "offline"`, all duration fields use formatted duration strings, `stable_for` is present when `hosts.sbc.status === "recovering"`, countdown fields `failover_in` and `failback_in` are omitted during active transitions or when `auto_failover` is `false`, and `hosts.gcp.last_seen_ago` is emitted in `failover` mode when GCP is offline and has previously been seen). No IPs, secrets, or live agent metrics (`sys_req`), GCE, or DNS RPC calls. |
-| `GET /torii-chan/ws?role=sbc\|gcp` | `HEARTBEAT_TOKEN` (`sbc`), `METRICS_TOKEN` fallback `HEARTBEAT_TOKEN` (`gcp`) | Hibernatable WebSocket endpoint for `torii-chan-agent.service`. Handles `"ping"`/`"pong"` keepalive, IPv4 DDNS sync on `sbc` connect, and on-demand `sys_req` -> `sys_res` live metrics RPC. |
+| `GET /torii-chan/ws?role=sbc\|gcp` | `HEARTBEAT_TOKEN` (`sbc`), `METRICS_TOKEN` (`gcp`; `503` when unset) | Hibernatable WebSocket endpoint for `torii-chan-agent.service`. Handles `"ping"`/`"pong"` keepalive, IPv4 DDNS sync on `sbc` connect, and on-demand `sys_req` -> `sys_res` live metrics RPC. |
 | `GET /torii-chan/status` | `ADMIN_TOKEN` | Aggregates live SBC/GCP metrics over WebSocket (`sys_req` -> `sys_res`), live GCE instance status/IP, live Cloudflare DNS records, countdowns, and recent events without returning stale cached metrics. |
 | `POST /torii-chan/mode` | `ADMIN_TOKEN` | Updates `mode`, `autoFailover`, `autoResumeSec`, and `gceIp` for CLI sync and maintenance. |
 | `POST /torii-chan/trigger` | `ADMIN_TOKEN` | Runs failover/failback evaluation immediately (supports `?dry_run=1`). |
@@ -19,6 +19,8 @@ The Worker is bound to `099102.xyz` (canonical `/torii-chan/*` prefix). Incoming
 | `POST /torii-chan/discord/sync` | `ADMIN_TOKEN` | Registers or updates the `/torii` slash command via the Discord API (`{ applicationId, guildId? }`). |
 
 Failover and failback are 100% event-driven via Hibernatable WebSockets and the Durable Object Alarm watchdog (`FailoverState.alarm()`), with zero cron triggers. The watchdog sweeps stale sockets, schedules exact threshold deadlines, retries pending transitions every 15s (`PENDING_ALARM_RETRY_MS`), and resumes automatic failover when an optional `autoResumeAtMs` TTL expires.
+
+JSON API responses include `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. `POST /torii-chan/discord` rejects bodies larger than 64 KiB with `413 Payload Too Large` (checked via both `Content-Length` and streamed bytes). The Worker is not served on `workers.dev` (`workersDev: false` in [cloudflare.config.ts](cloudflare.config.ts)).
 
 ## Source Layout
 
@@ -60,8 +62,8 @@ State is stored in the SQLite-backed Durable Object binding `FAILOVER_DO`, expor
 | `GCP_PROJECT_ID` | Yes | Google Cloud project ID hosting `torii-chan-gcp` |
 | `GCP_SA_KEY` | Yes | JSON key for `torii-chan-watcher` (created out-of-band via `gcloud`) |
 | `CF_API_TOKEN` | Yes | Cloudflare API token with `Zone:Read` and `DNS:Edit` on `t3u.uk` |
-| `HEARTBEAT_TOKEN` | Yes | Bearer token for `GET /torii-chan/ws?role=sbc` (also fallback for `role=gcp` while `METRICS_TOKEN` is unset) |
-| `METRICS_TOKEN` | No (recommended) | Dedicated Bearer token for `GET /torii-chan/ws?role=gcp`; strictly enforced once set |
+| `HEARTBEAT_TOKEN` | Yes | Bearer token for `GET /torii-chan/ws?role=sbc` |
+| `METRICS_TOKEN` | Yes | Dedicated Bearer token for `GET /torii-chan/ws?role=gcp`; `role=gcp` fails closed with `503` when unset |
 | `ADMIN_TOKEN` | Yes | Bearer token for management routes (`/status`, `/mode`, `/trigger`, `/discord/sync`) |
 | `DISCORD_PUBLIC_KEY` | No | Hex-encoded Ed25519 public key for verifying `POST /torii-chan/discord` |
 | `DISCORD_BOT_TOKEN` | No | Discord Bot token for event notifications to `DISCORD_NOTIFY_CHANNEL_ID` and `POST /torii-chan/discord/sync` |

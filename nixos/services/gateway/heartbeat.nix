@@ -14,14 +14,10 @@ let
     tokenSecret = "heartbeat_token_env";
     tokenEnvVar = "HEARTBEAT_TOKEN";
   };
-  metricsToken =
-    if hasDedicatedMetricsToken then
-      {
-        tokenSecret = "metrics_token_env";
-        tokenEnvVar = "METRICS_TOKEN";
-      }
-    else
-      heartbeatToken;
+  metricsToken = {
+    tokenSecret = "metrics_token_env";
+    tokenEnvVar = "METRICS_TOKEN";
+  };
 
   deriveWsUrl =
     role: url:
@@ -73,12 +69,16 @@ in
             assertion = !(cfg.heartbeat.enable && cfg.metrics.enable);
             message = "my.services.gateway.heartbeat.enable and my.services.gateway.metrics.enable cannot both be true on the same host.";
           }
+          {
+            assertion = !cfg.metrics.enable || hasDedicatedMetricsToken;
+            message = "my.services.gateway.metrics.enable requires secrets/master/services/heartbeat/metrics_token.env.age; HEARTBEAT_TOKEN is not reused for metrics.";
+          }
         ];
       }
-      (lib.mkIf (cfg.heartbeat.enable || (cfg.metrics.enable && !hasDedicatedMetricsToken)) {
+      (lib.mkIf cfg.heartbeat.enable {
         age.secrets.heartbeat_token_env.rekeyFile = ../../../secrets/master/services/heartbeat/token.env.age;
       })
-      (lib.mkIf (cfg.metrics.enable && hasDedicatedMetricsToken) {
+      (lib.mkIf cfg.metrics.enable {
         age.secrets.metrics_token_env.rekeyFile = ../../../secrets/master/services/heartbeat/metrics_token.env.age;
       })
       {

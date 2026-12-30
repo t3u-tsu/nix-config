@@ -1,7 +1,7 @@
 import { loadConfig } from "./config.ts";
 import { handleDiscord, handleDiscordSync } from "./discord/index.ts";
 import { evaluateFailover } from "./failover.ts";
-import { isAuthorized, jsonResponse } from "./lib/auth.ts";
+import { isAuthorized, JSON_RESPONSE_HEADERS, jsonResponse } from "./lib/auth.ts";
 import { formatDuration, isIpv4 } from "./lib/format.ts";
 import { getFailoverStub } from "./state.ts";
 import { collectLiveStatus, computeServiceHealth } from "./status.ts";
@@ -179,7 +179,7 @@ async function handleHealth(env: WorkerEnv): Promise<Response> {
   const body = buildHealthResponseBody(health);
   return new Response(`${JSON.stringify(body, null, 2)}\n`, {
     status: health.httpStatus,
-    headers: { "Content-Type": "application/json" },
+    headers: JSON_RESPONSE_HEADERS,
   });
 }
 
@@ -191,7 +191,10 @@ async function handleWebSocketUpgrade(request: Request, url: URL, env: WorkerEnv
   if (role !== "sbc" && role !== "gcp") {
     return jsonResponse({ error: "invalid_role" }, 400);
   }
-  const expectedToken = role === "sbc" ? env.HEARTBEAT_TOKEN : (env.METRICS_TOKEN ?? env.HEARTBEAT_TOKEN);
+  const expectedToken = role === "sbc" ? env.HEARTBEAT_TOKEN : env.METRICS_TOKEN;
+  if (role === "gcp" && !expectedToken) {
+    return jsonResponse({ error: "metrics_token_not_configured" }, 503);
+  }
   if (!(await isAuthorized(request, expectedToken))) {
     return jsonResponse({ error: "unauthorized" }, 401);
   }

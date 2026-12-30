@@ -16,6 +16,44 @@ import {
 const MAX_DISCORD_BODY_BYTES = 65536;
 const DISCORD_SIGNATURE_MAX_SKEW_SEC = 300;
 const DISCORD_SNOWFLAKE_RE = /^\d{17,20}$/;
+const utf8Decoder = new TextDecoder();
+
+async function readDiscordBody(request: Request): Promise<string | null> {
+  const contentLengthHeader = request.headers.get("Content-Length");
+  if (contentLengthHeader !== null) {
+    const contentLength = Number(contentLengthHeader);
+    if (Number.isFinite(contentLength) && contentLength > MAX_DISCORD_BODY_BYTES) {
+      return null;
+    }
+  }
+  if (request.body === null) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value === undefined) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_DISCORD_BODY_BYTES) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (chunks.length === 0) return "";
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return utf8Decoder.decode(combined);
+}
 
 function hexToBytes(hex: string): Uint8Array | null {
   if (hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) {
@@ -174,12 +212,8 @@ export async function handleDiscord(
   env: WorkerEnv,
   ctx: ExecutionContext,
 ): Promise<Response> {
-  const contentLength = Number(request.headers.get("Content-Length") ?? "0");
-  if (Number.isFinite(contentLength) && contentLength > MAX_DISCORD_BODY_BYTES) {
-    return jsonResponse({ error: "payload_too_large" }, 413);
-  }
-  const rawBody = await request.text();
-  if (new TextEncoder().encode(rawBody).byteLength > MAX_DISCORD_BODY_BYTES) {
+  const rawBody = await readDiscordBody(request);
+  if (rawBody === null) {
     return jsonResponse({ error: "payload_too_large" }, 413);
   }
   if (!(await verifyDiscordSignature(request, rawBody, env.DISCORD_PUBLIC_KEY))) {
