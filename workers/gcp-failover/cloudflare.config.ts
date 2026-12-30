@@ -6,6 +6,7 @@ export default defineConfig({
     compatibilityDate: "2026-01-01",
     entrypoint: "src/index.ts",
     domains: ["099102.xyz"],
+    workersDev: false,
     env: {
       GCP_ZONE: bindings.text("asia-northeast2-a"),
       GCP_INSTANCE: bindings.text("torii-chan-gcp"),

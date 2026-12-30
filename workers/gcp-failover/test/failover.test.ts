@@ -794,7 +794,87 @@ function flushAsyncWork(): Promise<void> {
       legacy.env,
       asExecutionContext(workerCtx()),
     );
-    assert.equal(gcpFallback.status, 101);
+    assert.equal(gcpFallback.status, 503);
+    assert.equal((await jsonBody(gcpFallback))["error"], "metrics_token_not_configured");
+    assert.equal(harness.getWebSockets("gcp").length, 1);
+  });
+
+  test("role=gcp fails closed with 503 when METRICS_TOKEN is unset or empty", async () => {
+    for (const metricsToken of [undefined, ""]) {
+      const { env } = createWsEnv({ METRICS_TOKEN: metricsToken });
+      const res = await fetchHandler(
+        wsUpgradeRequest("gcp", { token: "heartbeat-token", ip: "198.51.100.7" }),
+        env,
+        asExecutionContext(workerCtx()),
+      );
+      assert.equal(res.status, 503);
+      assert.equal((await jsonBody(res))["error"], "metrics_token_not_configured");
+      assert.equal(res.headers.get("Cache-Control"), "no-store");
+      assert.equal(res.headers.get("X-Content-Type-Options"), "nosniff");
+    }
+  });
+
+  test("POST /torii-chan/discord rejects oversized bodies with 413 by Content-Length and streamed bytes", async () => {
+    const env = workerEnv();
+    const tooLarge = "x".repeat(65537);
+
+    const declared = await fetchHandler(
+      workerRequest("/torii-chan/discord", {
+        body: tooLarge,
+        headers: { "Content-Length": String(tooLarge.length) },
+      }),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(declared.status, 413);
+    assert.equal((await jsonBody(declared))["error"], "payload_too_large");
+
+    const encoder = new TextEncoder();
+    let streamCanceled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(tooLarge));
+      },
+      cancel() {
+        streamCanceled = true;
+      },
+    });
+    const streamInit = { method: "POST", body: stream, duplex: "half" } as RequestInit & { duplex: "half" };
+    const streamedRequest = new Request("https://worker.example.test/torii-chan/discord", streamInit) as FetchRequest;
+    const streamed = await fetchHandler(streamedRequest, asWorkerEnv(env), asExecutionContext(workerCtx()));
+    assert.equal(streamed.status, 413);
+    assert.equal((await jsonBody(streamed))["error"], "payload_too_large");
+    assert.equal(streamCanceled, true);
+
+    const boundary = "x".repeat(65536);
+    const accepted = await fetchHandler(
+      workerRequest("/torii-chan/discord", { body: boundary }),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(accepted.status, 401);
+    assert.equal((await jsonBody(accepted))["error"], "invalid_signature");
+  });
+
+  test("JSON API responses include no-store and nosniff security headers", async () => {
+    const env = workerEnv();
+    const healthRes = await fetchHandler(
+      workerRequest("/torii-chan/health", { method: "GET" }),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(healthRes.headers.get("Content-Type"), "application/json");
+    assert.equal(healthRes.headers.get("Cache-Control"), "no-store");
+    assert.equal(healthRes.headers.get("X-Content-Type-Options"), "nosniff");
+
+    const notFoundRes = await fetchHandler(
+      workerRequest("/torii-chan/does-not-exist", { method: "GET" }),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(notFoundRes.status, 404);
+    assert.equal(notFoundRes.headers.get("Cache-Control"), "no-store");
+    assert.equal(notFoundRes.headers.get("X-Content-Type-Options"), "nosniff");
   });
 
   test("WebSocket ping replies pong, updates lastPingMs, and refreshes Watchdog Alarm", async (t) => {
