@@ -182,6 +182,12 @@ function isAgentRole(value: unknown): value is AgentRole {
   return value === "sbc" || value === "gcp";
 }
 
+const GCP_STALE_TIMEOUT_FLOOR_MS = 90_000;
+
+function staleTimeoutMsForRole(role: AgentRole, failoverAfterMs: number): number {
+  return role === "gcp" ? Math.max(failoverAfterMs, GCP_STALE_TIMEOUT_FLOOR_MS) : failoverAfterMs;
+}
+
 function pruneDiscordClaims(stored: unknown, nowMs: number): Map<string, number> {
   const claims = new Map<string, number>();
   if (!isRecord(stored)) return claims;
@@ -464,7 +470,10 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
     let sbcSwept = false;
     for (const ws of this.ctx.getWebSockets()) {
       const attachment = readAttachment(ws.deserializeAttachment());
-      if (attachment === null || now - attachment.lastSeenMs >= failoverAfterMs) {
+      if (
+        attachment === null ||
+        now - attachment.lastSeenMs >= staleTimeoutMsForRole(attachment.role, failoverAfterMs)
+      ) {
         swept.add(ws);
         try {
           ws.close(1011, "heartbeat_timeout");
@@ -512,7 +521,7 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
     for (const ws of this.ctx.getWebSockets()) {
       const attachment = readAttachment(ws.deserializeAttachment());
       if (attachment !== null) {
-        candidates.push(attachment.lastSeenMs + failoverAfterMs);
+        candidates.push(attachment.lastSeenMs + staleTimeoutMsForRole(attachment.role, failoverAfterMs));
       }
     }
 
@@ -549,7 +558,11 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
   async getAgentConnection(role: AgentRole): Promise<AgentConnectionInfo> {
     const now = Date.now();
     const { failoverAfterSec } = loadConfig(this.env);
-    const fresh = this.findFreshSocket(role, now, failoverAfterSec * 1000);
+    const fresh = this.findFreshSocket(
+      role,
+      now,
+      staleTimeoutMsForRole(role, failoverAfterSec * 1000),
+    );
     if (fresh === null) {
       return { connected: false, ip: null, connectedAtMs: null, lastSeenMs: null };
     }
@@ -568,7 +581,11 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
   async requestLiveMetrics(role: AgentRole, timeoutMs = LIVE_METRICS_TIMEOUT_MS): Promise<LiveAgentReport> {
     const now = Date.now();
     const { failoverAfterSec } = loadConfig(this.env);
-    const fresh = this.findFreshSocket(role, now, failoverAfterSec * 1000);
+    const fresh = this.findFreshSocket(
+      role,
+      now,
+      staleTimeoutMsForRole(role, failoverAfterSec * 1000),
+    );
     if (fresh === null) {
       return { connected: false, ip: null, connectedAtMs: null, lastSeenMs: null, metrics: null };
     }

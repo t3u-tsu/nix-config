@@ -14,7 +14,7 @@ export default defineConfig({
       SBC_DNS_HOST: bindings.text("torii-chan-sbc.t3u.uk"),
       GCP_DNS_HOST: bindings.text("torii-chan-gcp.t3u.uk"),
       PROD_DOMAINS: bindings.text("torii-chan.t3u.uk,mc.t3u.uk,*.mc.t3u.uk"),
-      FAILOVER_AFTER_SEC: bindings.text("90"),
+      FAILOVER_AFTER_SEC: bindings.text("30"),
       FAILBACK_STABLE_SEC: bindings.text("300"),
       FAILOVER_DO: bindings.durableObject({
         worker: "torii-chan-failover",

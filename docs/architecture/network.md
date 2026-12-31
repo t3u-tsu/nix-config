@@ -23,7 +23,7 @@ flowchart TD
     Player -->|"TCP 25565"| CF
     CF -->|"通常時 A レコード"| Torii
     CF -.->|"フェイルオーバー時"| GCPVM
-    Torii -->|"WSS /torii-chan/ws?role=sbc (30 秒 ping/pong)"| Worker
+    Torii -->|"WSS /torii-chan/ws?role=sbc (10 秒 ping/pong)"| Worker
     Worker -.->|"VM 起動・停止"| GCPVM
     Torii -->|"DNAT :25565 (Nebula 経由)"| Shosoin
     GCPVM -.->|"DNAT :25565 (切替時)"| Shosoin
@@ -121,12 +121,14 @@ Nebula ファイアウォールはノードのグループで通信を分離す�
 
 外部公開系と管理系は次の役割分担でフェイルオーバーする．
 
-1. 物理 SBC の `torii-chan-agent.service` ([nixos/services/gateway/heartbeat.nix](../../nixos/services/gateway/heartbeat.nix)) が `wss://099102.xyz/torii-chan/ws?role=sbc` へ常駐 WebSocket 接続を維持し，30 秒間隔の ping/pong による死活監視と `CF-Connecting-IP` による DDNS 更新を兼ねる．
+1. 物理 SBC の `torii-chan-agent.service` ([nixos/services/gateway/heartbeat.nix](../../nixos/services/gateway/heartbeat.nix)) が `wss://099102.xyz/torii-chan/ws?role=sbc` へ常駐 WebSocket 接続を維持し，10 秒間隔の ping/pong による死活監視と `CF-Connecting-IP` による DDNS 更新を兼ねる．
 2. Cloudflare Worker (`torii-chan-failover`) が SBC の受信ヘッダ `CF-Connecting-IP` の IPv4 変化を検知して `torii-chan-sbc.t3u.uk` を更新し，GCP エージェント接続時とフェイルオーバー時に `torii-chan-gcp.t3u.uk` を更新する (`ddclient` は使わない)．
-3. WebSocket 切断や無応答が続くと，Cron を使わず Durable Object Alarm のイベント駆動で Worker が `torii-chan-gcp` を起動し，本番 A レコードと `torii-chan-gcp.t3u.uk` を GCP 側へ切り替える．
+3. WebSocket 切断や無応答が 30 秒 (`FAILOVER_AFTER_SEC = 30`) 続くと，Cron を使わず Durable Object Alarm のイベント駆動で Worker が `torii-chan-gcp` を起動し，本番 A レコードと `torii-chan-gcp.t3u.uk` を GCP 側へ切り替える．
 4. SBC の復旧が安定すると，Worker が先に GCP VM を `TERMINATED` まで停止し，停止を確認してから本番 A レコードを SBC の IPv4 へ復元し，`torii-chan-gcp.t3u.uk` の A レコードを `192.0.2.1` (RFC 5737 `TEST-NET-1`, TTL 60 秒) へパークする (レコード削除で発生する Cloudflare の 1800 秒 SOA NXDOMAIN ネガティブキャッシュを避けつつ，解放済みエフェメラル IP への誤送信を防ぐ)．
 
-GCP 待機 VM は稼働中に `torii-chan-agent.service` が `wss://099102.xyz/torii-chan/ws?role=gcp` へ接続し，オンデマンドのシステムメトリクス応答と `torii-chan-gcp.t3u.uk` の DDNS 更新を行う．`role=gcp` を死活判定から分離することで，VM 側の切断や応答失敗がフェイルオーバー状態を誤動作させない．
+GCP 待機 VM は稼働中に `torii-chan-agent.service` が `wss://099102.xyz/torii-chan/ws?role=gcp` へ接続し，オンデマンドのシステムメトリクス応答と `torii-chan-gcp.t3u.uk` の DDNS 更新を行う．GCP エージェントの ping 間隔はメトリクス更新用の 30 秒を維持する．`role=gcp` を死活判定から分離することで，VM 側の切断や応答失敗がフェイルオーバー状態を誤動作させない．
+
+閾値を短縮する場合は，先に SBC の ping 間隔を 10 秒へ変更してから Worker の `FAILOVER_AFTER_SEC` を下げる．逆順では SBC の正常な ping 間隔に対して閾値が不足し，正常動作中の SBC を障害と判定する．
 
 切り戻しの順序「VM 停止確認 → DNS 復元」は，公開 A レコードが両ゲートウェイへ分裂して DNAT が分散するのを防ぐ必須条件である．TTL 60 秒の A レコードを VM 停止より先に戻すと，SBC と GCP VM の双方へ公開トラフィックが到達する．VM 停止を先に行うことで切り戻し途中の一貫性を保証する．
 

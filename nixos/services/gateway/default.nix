@@ -37,7 +37,7 @@
 
       interval = lib.mkOption {
         type = lib.types.str;
-        default = "30s";
+        default = "10s";
         description = "WebSocket ping interval for the SBC agent";
       };
     };

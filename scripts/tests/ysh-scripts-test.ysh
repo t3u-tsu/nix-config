@@ -667,6 +667,177 @@ proc main() {
       assert [not down_empty_cf_text.contains('192.0.2.1')]
     }
 
+    run_case 'rotate-watcher-key.ysh: happy path, rollback, --keep-old, --dry-run, and verify guard' {
+      source scripts/lib/common.ysh
+      var rot_bin = "${_tmp_dir}/rotate-watcher-bin"
+      var rot_log_dir = "${_tmp_dir}/rotate-watcher-logs"
+      mkdir -p $rot_bin $rot_log_dir
+
+      var rot_fake_gcloud = r'''
+        #!/bin/sh
+        printf '%s\n' "$*" >> "$MOCK_GCLOUD_LOG"
+        case "$1 $2 $3 $4" in
+          "iam service-accounts keys list")
+            printf '[{"name":"projects/torii-chan-vps/serviceAccounts/test-watcher/keys/old-key-1"},{"name":"projects/torii-chan-vps/serviceAccounts/test-watcher/keys/old-key-2"}]\n'
+            exit 0
+            ;;
+          "iam service-accounts keys create")
+            out_file="$5"
+            if [ -n "${MOCK_KEY_PATH_LOG:-}" ]; then
+              printf '%s\n' "$out_file" > "$MOCK_KEY_PATH_LOG"
+            fi
+            if [ -n "${MOCK_KEY_MODE_LOG:-}" ]; then
+              stat -c '%a' "$out_file" > "$MOCK_KEY_MODE_LOG"
+            fi
+            printf '{"type":"service_account","private_key_id":"new-key-999","private_key":"SUPER-SECRET-KEY-MATERIAL"}\n' > "$out_file"
+            exit 0
+            ;;
+          "iam service-accounts keys delete")
+            exit 0
+            ;;
+        esac
+        exit 1
+        '''
+      write --end '' -- $rot_fake_gcloud > "${rot_bin}/gcloud"
+      chmod +x "${rot_bin}/gcloud"
+
+      var rot_fake_pnpm = r'''
+        #!/bin/sh
+        printf '%s\n' "$*" >> "$MOCK_PNPM_ARGV_LOG"
+        if [ -n "${MOCK_PNPM_STDIN_LOG:-}" ]; then
+          cat > "$MOCK_PNPM_STDIN_LOG"
+        else
+          cat >/dev/null
+        fi
+        if [ "${MOCK_PNPM_FAIL:-0}" = "1" ]; then
+          echo "mock cf upload failure" >&2
+          exit 1
+        fi
+        exit 0
+        '''
+      write --end '' -- $rot_fake_pnpm > "${rot_bin}/pnpm"
+      chmod +x "${rot_bin}/pnpm"
+
+      var rot_fake_bw = r'''
+        #!/bin/sh
+        exit 1
+        '''
+      write --end '' -- $rot_fake_bw > "${rot_bin}/bw"
+      chmod +x "${rot_bin}/bw"
+
+      var rot_fake_curl = r'''
+        #!/bin/sh
+        cat >/dev/null
+        if [ "${MOCK_WORKER_STATUS_FAIL:-0}" = "1" ]; then
+          printf '{"gcp":{"gceStatus":"UNKNOWN","error":"GCP auth failed"}}\n'
+          exit 0
+        fi
+        printf '{"gcp":{"gceStatus":"TERMINATED","error":null}}\n'
+        exit 0
+        '''
+      write --end '' -- $rot_fake_curl > "${rot_bin}/curl"
+      chmod +x "${rot_bin}/curl"
+
+      var rot_path = "${rot_bin}:$[ENV.PATH]"
+      var rot_sa = 'test-watcher@torii-chan-vps.iam.gserviceaccount.com'
+
+      # Happy path with Worker status verification and old key cleanup
+      var rot_ok_gcloud_log = "${rot_log_dir}/ok-gcloud.log"
+      var rot_ok_pnpm_argv = "${rot_log_dir}/ok-pnpm-argv.log"
+      var rot_ok_pnpm_stdin = "${rot_log_dir}/ok-pnpm-stdin.log"
+      var rot_ok_key_path_log = "${rot_log_dir}/ok-key-path.log"
+      var rot_ok_key_mode_log = "${rot_log_dir}/ok-key-mode.log"
+      var rot_ok_res = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "PATH=${rot_path}" "GCP_WATCHER_SA=${rot_sa}" "ADMIN_TOKEN=mock-admin-tok" "MOCK_GCLOUD_LOG=${rot_ok_gcloud_log}" "MOCK_PNPM_ARGV_LOG=${rot_ok_pnpm_argv}" "MOCK_PNPM_STDIN_LOG=${rot_ok_pnpm_stdin}" "MOCK_KEY_PATH_LOG=${rot_ok_key_path_log}" "MOCK_KEY_MODE_LOG=${rot_ok_key_mode_log}" ysh scripts/gcp/rotate-watcher-key.ysh))
+      assert [rot_ok_res.status === 0]
+      assert [not rot_ok_res.stdout.contains('SUPER-SECRET-KEY-MATERIAL')]
+      assert [not rot_ok_res.stderr.contains('SUPER-SECRET-KEY-MATERIAL')]
+      assert [rot_ok_res.stdout.contains('Verified Worker GCP authentication (GCE status: TERMINATED)')]
+      var rot_ok_pnpm_argv_text = read_file(rot_ok_pnpm_argv)
+      assert [rot_ok_pnpm_argv_text !== null]
+      assert [rot_ok_pnpm_argv_text.contains('exec cf workers secrets update GCP_SA_KEY --type secret_text')]
+      assert [not rot_ok_pnpm_argv_text.contains('SUPER-SECRET-KEY-MATERIAL')]
+      var rot_ok_pnpm_stdin_text = read_file(rot_ok_pnpm_stdin)
+      assert [rot_ok_pnpm_stdin_text !== null]
+      var rot_ok_uploaded = json_dict(rot_ok_pnpm_stdin_text)
+      assert [rot_ok_uploaded !== null and rot_ok_uploaded.private_key_id === 'new-key-999']
+      assert [rot_ok_uploaded.private_key === 'SUPER-SECRET-KEY-MATERIAL']
+      assert [read_file(rot_ok_key_mode_log).trim() === '600']
+      var rot_ok_gcloud_text = read_file(rot_ok_gcloud_log)
+      assert [rot_ok_gcloud_text.contains("iam service-accounts keys delete old-key-1 --iam-account=${rot_sa} --quiet")]
+      assert [rot_ok_gcloud_text.contains("iam service-accounts keys delete old-key-2 --iam-account=${rot_sa} --quiet")]
+      assert [not rot_ok_gcloud_text.contains('keys delete new-key-999')]
+      var rot_ok_created_key = read_file(rot_ok_key_path_log).trim()
+      assert [rot_ok_created_key !== '']
+      assert [not path_exists(rot_ok_created_key)]
+      assert [not dir_exists(parent_dir(rot_ok_created_key))]
+
+      # Without token and without --skip-verify: prints warning and preserves old keys
+      var rot_notok_gcloud_log = "${rot_log_dir}/notok-gcloud.log"
+      var rot_notok_res = io.captureAll(^(env -u ADMIN_TOKEN AGENIX_SWAP_GUARD=1 "PATH=${rot_path}" "GCP_WATCHER_SA=${rot_sa}" "MOCK_GCLOUD_LOG=${rot_notok_gcloud_log}" "MOCK_PNPM_ARGV_LOG=${rot_log_dir}/notok-pnpm-argv.log" ysh scripts/gcp/rotate-watcher-key.ysh))
+      assert [rot_notok_res.status === 0]
+      assert [rot_notok_res.stderr.contains('post-upload verification skipped')]
+      assert [rot_notok_res.stderr.contains('preserving old keys')]
+      var rot_notok_gcloud_text = read_file(rot_notok_gcloud_log)
+      assert [not rot_notok_gcloud_text.contains('keys delete old-key-1')]
+      assert [not rot_notok_gcloud_text.contains('keys delete old-key-2')]
+
+      # With --skip-verify and without token: explicitly deletes old keys
+      var rot_skipv_gcloud_log = "${rot_log_dir}/skipv-gcloud.log"
+      var rot_skipv_res = io.captureAll(^(env -u ADMIN_TOKEN AGENIX_SWAP_GUARD=1 "PATH=${rot_path}" "GCP_WATCHER_SA=${rot_sa}" "MOCK_GCLOUD_LOG=${rot_skipv_gcloud_log}" "MOCK_PNPM_ARGV_LOG=${rot_log_dir}/skipv-pnpm-argv.log" ysh scripts/gcp/rotate-watcher-key.ysh --skip-verify))
+      assert [rot_skipv_res.status === 0]
+      var rot_skipv_gcloud_text = read_file(rot_skipv_gcloud_log)
+      assert [rot_skipv_gcloud_text.contains("iam service-accounts keys delete old-key-1 --iam-account=${rot_sa} --quiet")]
+      assert [rot_skipv_gcloud_text.contains("iam service-accounts keys delete old-key-2 --iam-account=${rot_sa} --quiet")]
+      assert [not rot_skipv_gcloud_text.contains('keys delete new-key-999')]
+
+      # Verification failure exits 1 WITHOUT deleting old keys
+      var rot_vfail_gcloud_log = "${rot_log_dir}/vfail-gcloud.log"
+      var rot_vfail_res = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "PATH=${rot_path}" "GCP_WATCHER_SA=${rot_sa}" "ADMIN_TOKEN=mock-admin-tok" MOCK_WORKER_STATUS_FAIL=1 "MOCK_GCLOUD_LOG=${rot_vfail_gcloud_log}" "MOCK_PNPM_ARGV_LOG=${rot_log_dir}/vfail-pnpm-argv.log" ysh scripts/gcp/rotate-watcher-key.ysh))
+      assert [rot_vfail_res.status === 1]
+      var rot_vfail_gcloud_text = read_file(rot_vfail_gcloud_log)
+      assert [not rot_vfail_gcloud_text.contains('keys delete old-key-1')]
+      assert [not rot_vfail_gcloud_text.contains('keys delete old-key-2')]
+
+      # Upload failure rollback: deletes newly created key and leaves old keys untouched
+      var rot_fail_gcloud_log = "${rot_log_dir}/fail-gcloud.log"
+      var rot_fail_key_path_log = "${rot_log_dir}/fail-key-path.log"
+      var rot_fail_res = io.captureAll(^(env -u ADMIN_TOKEN AGENIX_SWAP_GUARD=1 "PATH=${rot_path}" "GCP_WATCHER_SA=${rot_sa}" MOCK_PNPM_FAIL=1 "MOCK_GCLOUD_LOG=${rot_fail_gcloud_log}" "MOCK_PNPM_ARGV_LOG=${rot_log_dir}/fail-pnpm-argv.log" "MOCK_KEY_PATH_LOG=${rot_fail_key_path_log}" ysh scripts/gcp/rotate-watcher-key.ysh))
+      assert [rot_fail_res.status === 1]
+      var rot_fail_gcloud_text = read_file(rot_fail_gcloud_log)
+      assert [rot_fail_gcloud_text.contains("iam service-accounts keys delete new-key-999 --iam-account=${rot_sa} --quiet")]
+      assert [not rot_fail_gcloud_text.contains('keys delete old-key-1')]
+      assert [not rot_fail_gcloud_text.contains('keys delete old-key-2')]
+      var rot_fail_created_key = read_file(rot_fail_key_path_log).trim()
+      assert [rot_fail_created_key !== '' and not path_exists(rot_fail_created_key)]
+
+      # --keep-old skips deleting old keys
+      var rot_keep_gcloud_log = "${rot_log_dir}/keep-gcloud.log"
+      var rot_keep_res = io.captureAll(^(env -u ADMIN_TOKEN AGENIX_SWAP_GUARD=1 "PATH=${rot_path}" "GCP_WATCHER_SA=${rot_sa}" "MOCK_GCLOUD_LOG=${rot_keep_gcloud_log}" "MOCK_PNPM_ARGV_LOG=${rot_log_dir}/keep-pnpm-argv.log" ysh scripts/gcp/rotate-watcher-key.ysh --keep-old --skip-verify))
+      assert [rot_keep_res.status === 0]
+      var rot_keep_gcloud_text = read_file(rot_keep_gcloud_log)
+      assert [rot_keep_gcloud_text.contains('keys create')]
+      assert [not rot_keep_gcloud_text.contains('keys delete')]
+
+      # --dry-run makes zero mutating calls
+      var rot_dry_gcloud_log = "${rot_log_dir}/dry-gcloud.log"
+      var rot_dry_pnpm_argv = "${rot_log_dir}/dry-pnpm-argv.log"
+      var rot_dry_res = io.captureAll(^(env -u ADMIN_TOKEN AGENIX_SWAP_GUARD=1 "PATH=${rot_path}" "GCP_WATCHER_SA=${rot_sa}" "MOCK_GCLOUD_LOG=${rot_dry_gcloud_log}" "MOCK_PNPM_ARGV_LOG=${rot_dry_pnpm_argv}" ysh scripts/gcp/rotate-watcher-key.ysh --dry-run))
+      assert [rot_dry_res.status === 0]
+      assert [rot_dry_res.stdout.contains('Dry run:')]
+      var rot_dry_gcloud_text = read_file(rot_dry_gcloud_log)
+      assert [rot_dry_gcloud_text.contains('keys list')]
+      assert [not rot_dry_gcloud_text.contains('keys create')]
+      assert [not rot_dry_gcloud_text.contains('keys delete')]
+      assert [not path_exists(rot_dry_pnpm_argv)]
+
+      # --help and invalid flag exit codes
+      var rot_help_res = io.captureAll(^(ysh scripts/gcp/rotate-watcher-key.ysh --help))
+      assert [rot_help_res.status === 0]
+      assert [rot_help_res.stdout.contains('rotate-watcher-key.ysh')]
+      var rot_bad_res = io.captureAll(^(ysh scripts/gcp/rotate-watcher-key.ysh --bogus))
+      assert [rot_bad_res.status === 2]
+    }
+
     run_case 'restart-touchpad.ysh: uses common parent_dir' {
       source scripts/hardware/restart-touchpad.ysh
       assert [parent_dir('/ysh') === '/']

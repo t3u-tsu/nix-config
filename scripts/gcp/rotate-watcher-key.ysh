@@ -1,0 +1,261 @@
+#!/usr/bin/env ysh
+#
+# Rotates the GCP watcher service account key and uploads it to the
+# Cloudflare failover Worker as GCP_SA_KEY.
+#
+# Usage:
+#   ysh scripts/gcp/rotate-watcher-key.ysh [--keep-old] [--skip-verify] [--dry-run]
+
+source $_this_dir/../lib/common.ysh
+source $_this_dir/lib/config.ysh
+source $_this_dir/lib/worker.ysh
+
+const REPO_ROOT = _this_dir ++ '/../..'
+
+var _tmp_dir = ''
+var _key_file = ''
+
+proc usage(; ; to_stderr=false) {
+  var text = '''
+    usage: ysh scripts/gcp/rotate-watcher-key.ysh [--keep-old] [--skip-verify] [--dry-run]
+
+    Options:
+      --keep-old      Skip deleting previous user-managed GCP service account keys
+      --skip-verify   Skip post-upload Worker /status authentication check
+      --dry-run       Print planned steps without modifying GCP or Cloudflare
+      -h, --help      Show this help message
+    '''
+  if (to_stderr) {
+    write --end '' -- $text >&2
+  } else {
+    write --end '' -- $text
+  }
+}
+
+proc cleanup_key() {
+  push-registers {
+    if (_key_file !== '' and file_exists(_key_file)) {
+      try { shred -u -- $_key_file }
+      if failed {
+        try { rm -f -- $_key_file }
+      }
+      setglobal _key_file = ''
+    }
+    if (_tmp_dir !== '' and dir_exists(_tmp_dir)) {
+      try { rm -rf -- $_tmp_dir }
+      setglobal _tmp_dir = ''
+    }
+  }
+}
+
+func extract_key_id(name) {
+  if (type(name) !== 'Str' or name === '') { return ('') }
+  var parts = name.split('/')
+  return (parts[-1].trim())
+}
+
+func list_user_managed_key_ids(watcher_sa) {
+  var raw = ''
+  shopt --unset verbose_errexit {
+    try {
+      setvar raw = $(gcloud iam service-accounts keys list --iam-account=$watcher_sa --managed-by=user --format=json)
+    }
+  }
+  if failed {
+    die "failed to list service account keys for ${watcher_sa}"
+  }
+  var parsed = null
+  try { setvar parsed = fromJson(raw) }
+  if failed {
+    die "unexpected JSON from gcloud keys list for ${watcher_sa}"
+  }
+  if (type(parsed) !== 'List') {
+    die "unexpected JSON from gcloud keys list for ${watcher_sa}"
+  }
+  var ids = []
+  for entry in (parsed) {
+    if (type(entry) === 'Dict') {
+      var key_id = extract_key_id(get(entry, 'name', ''))
+      if (key_id !== '') {
+        call ids->append(key_id)
+      }
+    }
+  }
+  return (ids)
+}
+
+func worker_gce_status(st) {
+  if (type(st) !== 'Dict') { return ('') }
+  var gcp = get(st, 'gcp', null)
+  if (type(gcp) !== 'Dict') { return ('') }
+  var gcp_err = get(gcp, 'error', null)
+  if (type(gcp_err) === 'Str' and gcp_err !== '') {
+    return ('')
+  }
+  var status = get(gcp, 'gceStatus', null)
+  if (type(status) === 'Str' and status !== '' and status !== 'UNKNOWN') {
+    return (status)
+  }
+  return ('')
+}
+
+proc main(; argv) {
+  var keep_old = false
+  var skip_verify = false
+  var dry_run = false
+
+  for arg in (argv) {
+    case (arg) {
+      ('--keep-old') { setvar keep_old = true }
+      ('--skip-verify') { setvar skip_verify = true }
+      ('--dry-run') { setvar dry_run = true }
+      ('-h') | ('--help') { usage; exit 0 }
+      (else) {
+        echo "ERROR: unknown argument: ${arg}" >&2
+        usage (to_stderr=true)
+        exit 2
+      }
+    }
+  }
+
+  age_swap_guard "${_this_dir}/rotate-watcher-key.ysh" @[argv]
+
+  require_cmd 'gcloud'
+  if (not dry_run) {
+    for cmd in (['pnpm', 'shred', 'install', 'mktemp']) {
+      require_cmd $cmd
+    }
+  }
+
+  var watcher_sa = resolve_gcp_config(
+    'GCP_WATCHER_SA',
+    'watcher_service_account_email',
+    'torii-chan-watcher@torii-chan-vps.iam.gserviceaccount.com',
+  )
+  var worker_dir = "${REPO_ROOT}/workers/gcp-failover"
+  var old_key_ids = list_user_managed_key_ids(watcher_sa)
+
+  if (dry_run) {
+    echo "Dry run: rotate watcher key for ${watcher_sa}"
+    if (len(old_key_ids) > 0) {
+      echo "  Existing user-managed keys: $[join(old_key_ids, ', ')]"
+    } else {
+      echo '  Existing user-managed keys: (none)'
+    }
+    echo '  1. Create temporary 0700 directory and pre-create 0600 key file'
+    echo "  2. Create new GCP service account key for ${watcher_sa}"
+    echo "  3. Upload GCP_SA_KEY via stdin using pnpm --dir ${worker_dir} exec cf workers secrets update GCP_SA_KEY --type secret_text"
+    if (skip_verify) {
+      echo '  4. Skip Worker /status verification (--skip-verify)'
+    } else {
+      echo '  4. Verify Worker /status GCP authentication (if ADMIN_TOKEN or unlocked Bitwarden is available)'
+    }
+    if (keep_old) {
+      echo '  5. Keep existing GCP service account keys (--keep-old)'
+    } elif (len(old_key_ids) > 0) {
+      echo "  5. Delete old GCP service account keys: $[join(old_key_ids, ', ')]"
+    } else {
+      echo '  5. No old GCP service account keys to delete'
+    }
+    echo '  6. Shred and remove temporary key file'
+    return
+  }
+
+  setglobal _tmp_dir = $(mktemp -d)
+  trap --add EXIT { cleanup_key }
+  trap --add INT { exit 130 }
+  trap --add TERM { exit 143 }
+  trap --add HUP { exit 129 }
+  trap --add QUIT { exit 131 }
+  chmod 700 $_tmp_dir
+  setglobal _key_file = "${_tmp_dir}/watcher-key.json"
+
+  install -m 0600 /dev/null $_key_file
+  echo "Creating new service account key for ${watcher_sa}..."
+  try {
+    gcloud iam service-accounts keys create $_key_file --iam-account=$watcher_sa
+  }
+  if failed {
+    die "failed to create service account key for ${watcher_sa}"
+  }
+
+  var key_raw = read_file(_key_file)
+  if (key_raw === null or key_raw.trim() === '') {
+    die 'created service account key file is empty'
+  }
+  var key_doc = null
+  try { setvar key_doc = fromJson(key_raw) }
+  if failed {
+    die 'created service account key file is not valid JSON'
+  }
+  if (type(key_doc) !== 'Dict') {
+    die 'created service account key file is not a JSON object'
+  }
+  var new_key_id = get(key_doc, 'private_key_id', '')
+  if (type(new_key_id) !== 'Str' or new_key_id === '') {
+    die 'missing private_key_id in created service account key JSON'
+  }
+  echo "Created new key: ${new_key_id}"
+
+  echo 'Uploading GCP_SA_KEY to Cloudflare Worker...'
+  try {
+    pnpm --dir $worker_dir exec cf workers secrets update GCP_SA_KEY --type secret_text < $_key_file
+  }
+  if failed {
+    echo "ERROR: failed to upload GCP_SA_KEY; rolling back newly created key ${new_key_id}" >&2
+    try {
+      gcloud iam service-accounts keys delete $new_key_id --iam-account=$watcher_sa --quiet
+    }
+    if failed {
+      echo "WARNING: rollback failed for key ${new_key_id}; delete it manually" >&2
+    }
+    die 'Cloudflare secret upload failed; old keys were left untouched'
+  }
+  echo 'Uploaded GCP_SA_KEY to Cloudflare Worker'
+
+  var can_delete_old = not keep_old
+  if (not skip_verify) {
+    var token = worker_try_token(REPO_ROOT, allow_unlock=false)
+    if (token === '') {
+      echo "WARNING: post-upload verification skipped (no ADMIN_TOKEN and Bitwarden is locked); preserving old keys. Run 'just gcp status' to verify, or re-run with --skip-verify to allow unverified old-key deletion." >&2
+      setvar can_delete_old = false
+    } else {
+      var st = worker_get_status(token)
+      var gce_status = worker_gce_status(st)
+      if (gce_status === '') {
+        echo 'ERROR: Worker /status check failed to confirm GCP authentication with the new key; leaving old keys untouched' >&2
+        exit 1
+      }
+      echo "Verified Worker GCP authentication (GCE status: ${gce_status})"
+    }
+  }
+
+  if (keep_old) {
+    echo 'Keeping old service account keys (--keep-old)'
+  } elif (not can_delete_old) {
+    echo 'Preserving old service account keys until Worker authentication is verified'
+  } else {
+    var deleted = 0
+    for key_id in (old_key_ids) {
+      if (key_id === new_key_id) { continue }
+      echo "Deleting old key: ${key_id}"
+      try {
+        gcloud iam service-accounts keys delete $key_id --iam-account=$watcher_sa --quiet
+      }
+      if failed {
+        die "failed to delete old service account key ${key_id}"
+      }
+      setvar deleted += 1
+    }
+    if (deleted === 0) {
+      echo 'No old user-managed keys to delete'
+    }
+  }
+
+  cleanup_key
+  echo "Watcher key rotation complete (active key: ${new_key_id})"
+}
+
+if is-main {
+  main (ARGV)
+}
