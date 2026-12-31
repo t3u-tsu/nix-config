@@ -2,7 +2,8 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export interface WorkerEnv extends Env {
+export interface WorkerEnv extends Omit<Env, "GCP_DNS_HOST"> {
+  GCP_DNS_HOST?: string;
   GCP_PROJECT_ID: string;
   GCP_SA_KEY: string;
   CF_API_TOKEN: string;
@@ -243,6 +244,7 @@ export interface LiveDnsStatus {
   records: LiveDnsRecord[];
   prodSynced: boolean;
   sbcSynced: boolean;
+  gcpSynced: boolean;
   error: string | null;
 }
 
@@ -324,6 +326,7 @@ export interface FailoverSnapshot {
   recoveredSinceMs: number | null;
   sbcIp: string | null;
   sbcSyncedIp: string | null;
+  gcpSyncedIp: string | null;
   prodSyncedIp: string | null;
   gceIp: string | null;
   lastDnsErrorNotifyMs: number | null;

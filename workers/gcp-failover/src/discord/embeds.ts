@@ -79,7 +79,7 @@ function formatDnsSummary(dns: LiveDnsStatus): string {
   if (dns.error !== null) return "🔴 Unavailable";
   if (dns.records.length === 0) return "No records";
   return dns.records
-    .slice(0, 4)
+    .slice(0, 5)
     .map((r) => `${r.synced ? "🟢" : "🔴"} \`${r.name}\` -> \`${r.ip ?? "none"}\``)
     .join("\n");
 }

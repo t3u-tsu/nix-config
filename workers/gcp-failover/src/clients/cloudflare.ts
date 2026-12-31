@@ -3,11 +3,16 @@ import { isRecord } from "../types.ts";
 import type { WorkerEnv } from "../types.ts";
 
 const zoneIdCache = new Map<string, string>();
+const DEFAULT_GCP_DNS_HOST = "torii-chan-gcp.t3u.uk";
 
 interface CfApiInit {
   method?: string;
   body?: string;
   headers?: Record<string, string>;
+}
+
+export function gcpDnsHost(env: WorkerEnv): string {
+  return env.GCP_DNS_HOST?.trim() || DEFAULT_GCP_DNS_HOST;
 }
 
 export function prodDomains(env: WorkerEnv): string[] {
@@ -81,6 +86,18 @@ export async function readDnsARecords(
     }),
   );
   return Object.fromEntries(entries);
+}
+
+export async function deleteDnsRecord(env: WorkerEnv, name: string): Promise<boolean> {
+  const target = name.trim();
+  if (!target) return false;
+
+  const zoneId = await getZoneId(env);
+  const existing = await cfApi(env, `/zones/${zoneId}/dns_records?type=A&name=${encodeURIComponent(target)}`);
+  const recordId = firstRecordId(existing);
+  if (recordId === null) return false;
+  await cfApi(env, `/zones/${zoneId}/dns_records/${recordId}`, { method: "DELETE" });
+  return true;
 }
 
 export async function updateDnsRecords(env: WorkerEnv, domains: string[], targetIp: string): Promise<string[]> {
