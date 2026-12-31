@@ -255,6 +255,7 @@ let
         mode = "ssh";
         inherit (entry) system;
         target = "${entry.username}@${entry.hostName}.${nebula.domain}";
+        cfTarget = "${entry.hostName}-cf";
         extra = [ ];
       }
     else if entry.deployMode == "gcp-image" then

@@ -375,10 +375,11 @@ proc main() {
     }
 
     run_case 'deploy.ysh: SSOT list, errors, flake validation, and mocked commands' {
+      source scripts/lib/common.ysh
       var list_res = io.captureAll(^(ysh scripts/deploy/deploy.ysh list))
       assert [list_res.status === 0]
       assert [list_res.stdout.contains('shosoin-tan -> t3u@shosoin-tan.internal')]
-      assert [list_res.stdout.contains('torii-chan-sbc-hdd -> t3u@torii-chan-sbc.internal')]
+      assert [list_res.stdout.contains('torii-chan-sbc-hdd -> t3u@torii-chan-sbc.internal (cf: torii-chan-sbc-cf)')]
       assert [not list_res.stdout.contains('BrokenPC')]
 
       var help_res = io.captureAll(^(ysh scripts/deploy/deploy.ysh --help))
@@ -440,6 +441,9 @@ proc main() {
 
       var mock_ssh = r'''
         #!/bin/sh
+        if [ -n "${MOCK_SSH_ARGS_LOG:-}" ]; then
+          printf '%s\n' "$*" >> "${MOCK_SSH_ARGS_LOG}"
+        fi
         if [ -n "${MOCK_SSH_FAIL:-}" ]; then
           exit "${MOCK_SSH_FAIL}"
         fi
@@ -463,11 +467,29 @@ proc main() {
       assert [switch_res.stdout.contains('t3u@shosoin-tan.internal')]
       assert [switch_res.stdout.contains('--flag-after-dash')]
 
-      var sbc_res = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=aarch64 ysh scripts/deploy/deploy.ysh switch torii-chan-sbc-hdd))
+      var sbc_ssh_log = "${_tmp_dir}/sbc-ssh.log"
+      var sbc_res = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=aarch64 "MOCK_SSH_ARGS_LOG=${sbc_ssh_log}" ysh scripts/deploy/deploy.ysh switch torii-chan-sbc-hdd))
       assert [sbc_res.status === 0]
+      assert [sbc_res.stdout.contains('--target-host')]
+      assert [sbc_res.stdout.contains('t3u@torii-chan-sbc.internal')]
       assert [not sbc_res.stdout.contains('--option')]
       assert [not sbc_res.stdout.contains(u'\nsandbox\n')]
       assert [not sbc_res.stdout.contains('filter-syscalls')]
+      var sbc_ssh_text = read_file(sbc_ssh_log)
+      assert [sbc_ssh_text !== null]
+      assert [sbc_ssh_text.contains('-o ConnectTimeout=10')]
+      assert [sbc_ssh_text.contains(' t3u@torii-chan-sbc.internal ')]
+
+      var cf_ssh_log = "${_tmp_dir}/cf-ssh.log"
+      var cf_res = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=aarch64 "MOCK_SSH_ARGS_LOG=${cf_ssh_log}" ysh scripts/deploy/deploy.ysh switch torii-chan-sbc-hdd --cf))
+      assert [cf_res.status === 0]
+      assert [cf_res.stdout.contains('--target-host')]
+      assert [cf_res.stdout.contains('torii-chan-sbc-cf')]
+      assert [not cf_res.stdout.contains('t3u@torii-chan-sbc.internal')]
+      var cf_ssh_text = read_file(cf_ssh_log)
+      assert [cf_ssh_text !== null]
+      assert [cf_ssh_text.contains('-o ConnectTimeout=30')]
+      assert [cf_ssh_text.contains(' torii-chan-sbc-cf ')]
 
       var arch_mismatch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 ysh scripts/deploy/deploy.ysh switch torii-chan-sbc-hdd))
       assert [arch_mismatch.status === 1]
