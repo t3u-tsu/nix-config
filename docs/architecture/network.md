@@ -102,6 +102,10 @@ Nebula ファイアウォールはノードのグループで通信を分離す�
 
 証明書の発行・失効・更新手順は [シークレット & 鍵運用](../operations/secrets.md) を参照する．CA 証明書は `nebula-cert ca` に `-groups` を指定せずに発行し，許可するグループの一覧は [lib/fleet.nix](../../lib/fleet.nix) の `allowedNebulaGroups` で検証する．新しいグループは `allowedNebulaGroups` へ追加し，対象ノードの証明書だけを既存 CA で再署名すれば CA 全体の再発行なしに導入できる．
 
+### SSH 接続設定と多重化
+
+[home/programs/ssh.nix](../../home/programs/ssh.nix) は全ホスト (`*`) に `AddKeysToAgent = "4h"` を設定し，復号した SSH 鍵を ssh-agent に 4 時間保持する．Nebula 内の対象ホスト (`torii-chan-sbc`, `torii-chan-gcp`, `sando-kun`, `kagutsuchi-sama`, `shosoin-tan`, `*.internal`, `10.115.*`) では `ControlMaster = "auto"`, `ControlPath = "~/.ssh/cm-%C"`, `ControlPersist = "10m"` を設定し，同一ホストへの接続を既存のマスター接続へ多重化する．Cloudflare Tunnel 経由の `*-cf` と `*.099102.xyz` は cloudflared の `ProxyCommand` プロセスがバックグラウンドに残留するのを防ぐため，`ControlMaster = "no"` と `ControlPersist = "no"` を明示する．
+
 ## エッジ・外部公開・DNS 層
 
 | FQDN | 用途 | 更新主体 |
