@@ -341,7 +341,7 @@ function flushAsyncWork(): Promise<void> {
       failoverAfterSec: config.FAILOVER_AFTER_SEC,
       failbackStableSec: config.FAILBACK_STABLE_SEC,
     });
-    assert.equal(config.FAILOVER_AFTER_SEC, 90);
+    assert.equal(config.FAILOVER_AFTER_SEC, 30);
     assert.equal(config.FAILBACK_STABLE_SEC, 300);
     assert.equal(config.DISCORD_API_BASE, "https://discord.com/api/v10");
     assert.equal(config.FETCH_TIMEOUT_MS, 10000);
@@ -351,7 +351,7 @@ function flushAsyncWork(): Promise<void> {
       failbackStableSec: 45,
     });
     assert.deepEqual(config.loadConfig(asWorkerEnv({ FAILOVER_AFTER_SEC: "" })), {
-      failoverAfterSec: 90,
+      failoverAfterSec: 30,
       failbackStableSec: 300,
     });
 
@@ -1419,9 +1419,86 @@ function flushAsyncWork(): Promise<void> {
     assert.equal(harness.getWebSockets("sbc").length, 0);
   });
 
+  test("role=gcp socket stale timeout stays at 90s with 30s failover threshold", async (t) => {
+    mockGcpCloudflareFetch(t);
+    const { harness, env } = createWsEnv();
+
+    await fetchHandler(
+      wsUpgradeRequest("gcp", { token: "metrics-token", ip: "198.51.100.120" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    await harness.flushWaitUntil();
+
+    const gcpWs = harness.getWebSockets("gcp")[0];
+    assert.ok(gcpWs !== undefined);
+
+    const freshLastSeenMs = Date.now() - 35_000;
+    gcpWs.serializeAttachment({
+      role: "gcp",
+      ip: "198.51.100.120",
+      connectedAtMs: freshLastSeenMs,
+      lastSeenMs: freshLastSeenMs,
+    });
+    assert.equal(await harness.stub.syncAlarm(), freshLastSeenMs + 90_000);
+
+    await harness.stub.alarm();
+    assert.equal(gcpWs.closed, false);
+    assert.equal(harness.getWebSockets("gcp").length, 1);
+
+    assert.deepEqual(await harness.stub.getAgentConnection("gcp"), {
+      connected: true,
+      ip: "198.51.100.120",
+      connectedAtMs: freshLastSeenMs,
+      lastSeenMs: freshLastSeenMs,
+    });
+
+    gcpWs._onSend = (raw: string) => {
+      const msg: unknown = JSON.parse(raw);
+      if (isRecord(msg) && msg["type"] === "sys_req" && typeof msg["id"] === "string") {
+        void harness.stub.webSocketMessage(
+          gcpWs,
+          JSON.stringify({
+            type: "sys_res",
+            id: msg["id"],
+            metrics: { host: "gcp", uptimeSec: 60 },
+          }),
+        );
+      }
+    };
+    const liveReport = await harness.stub.requestLiveMetrics("gcp", 500);
+    assert.equal(liveReport.connected, true);
+    assert.ok(liveReport.metrics !== null);
+
+    gcpWs._onSend = null;
+    const staleLastSeenMs = Date.now() - 95_000;
+    gcpWs.serializeAttachment({
+      role: "gcp",
+      ip: "198.51.100.120",
+      connectedAtMs: staleLastSeenMs,
+      lastSeenMs: staleLastSeenMs,
+    });
+
+    assert.deepEqual(await harness.stub.getAgentConnection("gcp"), {
+      connected: false,
+      ip: null,
+      connectedAtMs: null,
+      lastSeenMs: null,
+    });
+    const staleReport = await harness.stub.requestLiveMetrics("gcp", 50);
+    assert.equal(staleReport.connected, false);
+    assert.equal(staleReport.metrics, null);
+
+    await harness.stub.alarm();
+    assert.equal(gcpWs.closed, true);
+    assert.equal(gcpWs.closeCode, 1011);
+    assert.equal(gcpWs.closeReason, "heartbeat_timeout");
+    assert.equal(harness.getWebSockets("gcp").length, 0);
+  });
+
   test("WS disconnect returns /health 503 immediately, schedules grace alarm, and triggers failover", async (t) => {
     const { calls } = mockGcpCloudflareFetch(t, { statusSequence: ["TERMINATED"], natIp: "198.51.100.77" });
-    const { harness, env } = createWsEnv({ FAILOVER_AFTER_SEC: "90" });
+    const { harness, env } = createWsEnv();
 
     await fetchHandler(
       wsUpgradeRequest("sbc", { token: "heartbeat-token", ip: "203.0.113.50" }),
@@ -1462,8 +1539,8 @@ function flushAsyncWork(): Promise<void> {
     const stateAfterDisconnect = await harness.stub.getState();
     assert.ok(stateAfterDisconnect.sbcDisconnectedAtMs !== null);
     const scheduledAlarm = harness.getAlarm();
-    assert.equal(scheduledAlarm, lastPingBefore + 90_000);
-    assert.equal(await harness.stub.syncAlarm(), lastPingBefore + 90_000);
+    assert.equal(scheduledAlarm, lastPingBefore + 30_000);
+    assert.equal(await harness.stub.syncAlarm(), lastPingBefore + 30_000);
 
     const downRes = await fetchHandler(
       workerRequest("/torii-chan/health", { method: "GET" }),
@@ -1486,7 +1563,7 @@ function flushAsyncWork(): Promise<void> {
     assert.equal("last_heartbeat_ago" in downBody, false);
     assert.equal("last_seen_ago" in downBody, false);
 
-    await harness.stub.patchState(asFailoverPatch({ lastPingMs: Date.now() - 95_000 }));
+    await harness.stub.patchState(asFailoverPatch({ lastPingMs: Date.now() - 35_000 }));
     await harness.stub.alarm();
 
     const afterFailover = await harness.stub.getState();
@@ -1497,7 +1574,7 @@ function flushAsyncWork(): Promise<void> {
 
   test("SBC reconnect in FAILOVER sets recoveredSinceMs and alarm() completes failback after stable window", async (t) => {
     const { calls } = mockGcpCloudflareFetch(t, { fixedStatus: "TERMINATED" });
-    const { harness, env } = createWsEnv({ FAILOVER_AFTER_SEC: "90", FAILBACK_STABLE_SEC: "300" });
+    const { harness, env } = createWsEnv({ FAILOVER_AFTER_SEC: "30", FAILBACK_STABLE_SEC: "300" });
 
     await harness.stub.patchState(
       asFailoverPatch({
@@ -1831,7 +1908,7 @@ function flushAsyncWork(): Promise<void> {
 
   test("autoFailover=false suppresses failoverInSec/failbackInSec and /health reports recovering fields (M-2 & M-3)", async (t) => {
     mockGcpCloudflareFetch(t, { fixedStatus: "TERMINATED" });
-    const { harness, env } = createWsEnv({ FAILOVER_AFTER_SEC: "90", FAILBACK_STABLE_SEC: "300" });
+    const { harness, env } = createWsEnv({ FAILOVER_AFTER_SEC: "30", FAILBACK_STABLE_SEC: "300" });
 
     // Disconnected SBC with autoFailover=false -> no failoverInSec in /health or /status.
     await harness.stub.patchState(
@@ -1965,7 +2042,7 @@ function flushAsyncWork(): Promise<void> {
 
   test("GET /health reports down with active_host=null when FAILOVER has GCP offline, and switching states during transitions", async (t) => {
     mockGcpCloudflareFetch(t, { fixedStatus: "TERMINATED" });
-    const { harness, env } = createWsEnv({ FAILOVER_AFTER_SEC: "90" });
+    const { harness, env } = createWsEnv({ FAILOVER_AFTER_SEC: "30" });
 
     // FAILOVER mode with both SBC and GCP offline -> down, active_host=null, mode.duration set, gcp.last_seen_ago emitted when known.
     await harness.stub.patchState(
@@ -2010,7 +2087,7 @@ function flushAsyncWork(): Promise<void> {
         mode: "NORMAL",
         transition: "failing_over",
         transitionStartedAtMs: Date.now() - 12_000,
-        lastPingMs: Date.now() - 30_000,
+        lastPingMs: Date.now() - 10_000,
         autoFailover: true,
       }),
     );

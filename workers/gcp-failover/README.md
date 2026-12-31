@@ -18,7 +18,7 @@ The Worker is bound to `099102.xyz` (canonical `/torii-chan/*` prefix). Incoming
 | `POST /torii-chan/discord` | Discord Ed25519 signature | Handles Discord Interactions (`PING`, `/torii` subcommands, confirmation buttons) for `DISCORD_ALLOWED_USER_IDS`. Interaction IDs are claimed in `FailoverState` for twice the signature max-skew window (10 minutes); replays return `409` (`replayed_interaction`). |
 | `POST /torii-chan/discord/sync` | `ADMIN_TOKEN` | Registers or updates the `/torii` slash command via the Discord API (`{ applicationId, guildId? }`). |
 
-Failover and failback are 100% event-driven via Hibernatable WebSockets and the Durable Object Alarm watchdog (`FailoverState.alarm()`), with zero cron triggers. The watchdog sweeps stale sockets, schedules exact threshold deadlines, retries pending transitions every 15s (`PENDING_ALARM_RETRY_MS`), and resumes automatic failover when an optional `autoResumeAtMs` TTL expires.
+Failover and failback are 100% event-driven via Hibernatable WebSockets and the Durable Object Alarm watchdog (`FailoverState.alarm()`), with zero cron triggers. The watchdog sweeps stale sockets, schedules exact threshold deadlines (`FAILOVER_AFTER_SEC` defaults to 30s; `FAILBACK_STABLE_SEC` defaults to 300s), retries pending transitions every 15s (`PENDING_ALARM_RETRY_MS`), and resumes automatic failover when an optional `autoResumeAtMs` TTL expires.
 
 JSON API responses include `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. `POST /torii-chan/discord` rejects bodies larger than 64 KiB with `413 Payload Too Large` (checked via both `Content-Length` and streamed bytes). The Worker is not served on `workers.dev` (`workersDev: false` in [cloudflare.config.ts](cloudflare.config.ts)).
 
@@ -62,7 +62,7 @@ State is stored in the SQLite-backed Durable Object binding `FAILOVER_DO`, expor
 | Secret | Required | Description |
 | :--- | :--- | :--- |
 | `GCP_PROJECT_ID` | Yes | Google Cloud project ID hosting `torii-chan-gcp` |
-| `GCP_SA_KEY` | Yes | JSON key for `torii-chan-watcher` (created out-of-band via `gcloud`) |
+| `GCP_SA_KEY` | Yes | JSON key for `torii-chan-watcher` (created out-of-band via `gcloud`; rotate annually or after suspected exposure with `just gcp rotate-watcher-key` in `scripts/gcp/rotate-watcher-key.ysh`) |
 | `CF_API_TOKEN` | Yes | Cloudflare API token with `Zone:Read` and `DNS:Edit` on `t3u.uk` |
 | `HEARTBEAT_TOKEN` | Yes | Bearer token for `GET /torii-chan/ws?role=sbc` |
 | `METRICS_TOKEN` | Yes | Dedicated Bearer token for `GET /torii-chan/ws?role=gcp`; `role=gcp` fails closed with `503` when unset |

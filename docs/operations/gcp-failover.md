@@ -94,11 +94,30 @@ just gcp auto on
 
 | 項目 | 設定値 | 挙動 |
 | :--- | :--- | :--- |
-| エージェント常駐接続 | `30s` ping/pong | `torii-chan-agent.service` が Worker へ常駐 WSS 接続を維持 (`my.services.gateway.heartbeat.interval` / `metrics.interval`)．SBC (`role=sbc`) は死活・DDNS・メトリクス応答，GCP (`role=gcp`) は稼働中のみメトリクス応答と `torii-chan-gcp.t3u.uk` の DDNS 更新 (接続時・ping 再試行時) を行い死活判定には関与しない |
+| エージェント常駐接続 | SBC `10s` / GCP `30s` ping/pong | `torii-chan-agent.service` が Worker へ常駐 WSS 接続を維持 (`my.services.gateway.heartbeat.interval` = `10s`, `metrics.interval` = `30s`)．SBC (`role=sbc`) は 10 秒間隔の ping/pong で死活・DDNS・メトリクス応答を行い，GCP (`role=gcp`) は 30 秒間隔のまま稼働中のみメトリクス応答と `torii-chan-gcp.t3u.uk` の DDNS 更新 (接続時・ping 再試行時) を行い死活判定には関与しない |
 | Worker 監視方式 | イベント駆動 (DO Alarm Watchdog，Cron なし) | WebSocket 切断検知・閾値到達時に Durable Object Alarm で評価し，遷移中は 15 秒間隔で再試行 |
-| 障害判定 | `FAILOVER_AFTER_SEC = 90` (90 秒) | SBC の WebSocket 切断・無応答が 90 秒継続すると `FAILOVER` へ移行し，GCE VM を起動して本番 A レコードと `torii-chan-gcp.t3u.uk` を切替 |
+| 障害判定 | `FAILOVER_AFTER_SEC = 30` (30 秒) | SBC の WebSocket 切断・無応答が 30 秒継続すると `FAILOVER` へ移行し，GCE VM を起動して本番 A レコードと `torii-chan-gcp.t3u.uk` を切替 |
 | 復帰判定 | `FAILBACK_STABLE_SEC = 300` (5 分) | `FAILOVER` 中に SBC 接続が 5 分間継続すると GCE VM を停止し，本番 A レコードを SBC IP へ復元して `torii-chan-gcp.t3u.uk` を `192.0.2.1` (RFC 5737 `TEST-NET-1`, TTL 60 秒) へパークし，`NORMAL` へ復帰 |
 | 自動実行スイッチ | `autoFailover` (既定 `true`) | `false` 中は Alarm による閾値判定を停止し，`just gcp auto on\|off` や `/torii auto <enabled>` で即時切替 (`autoResumeSec` 指定時は期限後に Alarm で自動復帰) |
+
+閾値を短縮する場合は，先に SBC の ping 間隔を 10 秒へ変更してデプロイし，その後 Worker の `FAILOVER_AFTER_SEC` を 30 秒へ下げる．逆順では SBC の ping 間隔 (30 秒) に対して閾値 (30 秒) が不足し，正常動作中の SBC を障害と判定する．
+
+## セキュリティと認証情報の運用
+
+### Cloudflare WAF と Rate Limiting
+
+Cloudflare Free プランの Rate Limiting と WAF カスタムルールを `http.host eq "099102.xyz"` に限定して設定し，本公開ドメイン `t3u.uk` へ影響させない．`http.host eq "099102.xyz"` に限定することで，同一ゾーン内の非常用 SSH Tunnel 用サブドメイン (`torii-chan-sbc.099102.xyz`, `torii-chan-gcp.099102.xyz`) をルールのブロック対象から除外する．
+
+| ルール | 条件 | 動作 |
+| :--- | :--- | :--- |
+| Rate Limiting | `http.host eq "099102.xyz"` で同一 IP から 10 秒間に 30 リクエスト | 10 秒間ブロック |
+| WAF カスタムルール | `http.host eq "099102.xyz"` かつメソッドが `GET` / `POST` 以外，またはパスが `starts_with` で `/torii-chan` と `/discord` のいずれにも一致しない | ブロック |
+
+### GCP_SA_KEY の運用
+
+Workload Identity Federation (WIF) は採用していない．Cloudflare Workers に標準の OIDC トークン発行機能がないためである．`torii-chan-watcher` サービスアカウントの権限を VM の電源操作権限 3 つ (`compute.instances.get`, `compute.instances.start`, `compute.instances.stop`) に限定しており，静的な `GCP_SA_KEY` を利用しても影響範囲を抑えられる．
+
+`GCP_SA_KEY` は年次および漏えいが疑われる場合に `just gcp rotate-watcher-key` (`scripts/gcp/rotate-watcher-key.ysh`) でローテーションする．アップロード後の Worker 検証に失敗した場合や，ロック解除されたトークンがなく検証を実行できない場合，スクリプトは旧キーを保持する．この場合に旧キーを削除するには，`--skip-verify` を明示して検証を省略するか，別途 `just gcp status` で新キーの認証を確認した後に手動で削除する．
 
 ## 運用上の注意
 
