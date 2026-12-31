@@ -24,3 +24,7 @@ deploy-image *args:
 # Inspect or toggle the Cloudflare Worker auto-failover state (status | on | off).
 auto *args:
     @ysh scripts/gcp/failover.ysh auto "$@"
+
+# Rotate the GCP watcher service account key and update the Worker secret.
+rotate-watcher-key *args:
+    @ysh scripts/gcp/rotate-watcher-key.ysh "$@"
