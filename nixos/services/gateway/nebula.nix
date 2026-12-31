@@ -12,11 +12,11 @@ in
       extraInbound = [
         {
           port = 22;
-          group = "mgmt";
+          group = "admin";
         }
         {
           port = 25565;
-          group = "app";
+          group = "minecraft";
         }
       ];
     };

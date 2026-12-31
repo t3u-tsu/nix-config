@@ -101,9 +101,6 @@ in
 
   virtualisation.googleComputeImage.efi = true;
 
-  # Temporarily share torii-chan's Nebula identity until torii-chan-gcp gets its own Nebula node.
-  my.networking.nebula.nodeName = "torii-chan";
-
   my.services = {
     emergencySsh.enable = true;
     gateway = {
@@ -140,7 +137,7 @@ in
   boot.kernel.sysctl."vm.swappiness" = 10;
 
   systemd.services.gcp-fetch-host-key = {
-    description = "Fetch torii-chan SSH host key from GCP Secret Manager on first boot";
+    description = "Fetch torii-chan-gcp SSH host key from GCP Secret Manager on first boot";
     # Run before sshd-keygen/sshd so sshd does not generate a random host key first.
     before = [
       "sshd-keygen.service"

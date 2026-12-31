@@ -6,7 +6,7 @@ _:
     extraInbound = [
       {
         port = 22;
-        group = "mgmt";
+        group = "admin";
       }
     ];
   };

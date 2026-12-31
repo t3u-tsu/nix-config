@@ -26,7 +26,7 @@ in
     # paths derive from networking.hostName.
     hostName = lib.mkOption {
       type = lib.types.str;
-      default = "torii-chan";
+      default = "torii-chan-sbc";
       description = "Hostname used by the installer environment.";
     };
 

@@ -6,8 +6,12 @@
     enableDefaultConfig = false;
 
     settings = {
-      "torii-chan" = {
-        HostName = "torii-chan.internal";
+      "torii-chan-sbc" = {
+        HostName = "torii-chan-sbc.internal";
+        User = osConfig.my.user.name;
+      };
+      "torii-chan-gcp" = {
+        HostName = "torii-chan-gcp.internal";
         User = osConfig.my.user.name;
       };
       "sando-kun" = {
@@ -22,7 +26,7 @@
         HostName = "shosoin-tan.internal";
         User = osConfig.my.user.name;
       };
-      "torii-chan sando-kun kagutsuchi-sama shosoin-tan 10.0.0.* *.internal" = {
+      "torii-chan-sbc torii-chan-gcp sando-kun kagutsuchi-sama shosoin-tan *.internal 10.115.*" = {
         IdentityFile = "~/.ssh/id_ed25519";
         ServerAliveInterval = 60;
       };

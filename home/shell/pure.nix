@@ -12,7 +12,7 @@ let
   hostColor =
     if hostName == "torii-chan-gcp" then
       "red"
-    else if hostName == "torii-chan" then
+    else if hostName == "torii-chan-sbc" then
       "cyan"
     else if profile != "" && profile != "desktop" then
       "yellow"
