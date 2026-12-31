@@ -589,7 +589,7 @@ proc main() {
       assert [legacy_out.stdout.contains('Mode           : NORMAL')]
     }
 
-    run_case 'failover.ysh: GCP_DNS_HOST guarding, failover update, and failback deletion' {
+    run_case 'failover.ysh: GCP_DNS_HOST guarding, failover update, and failback parking' {
       source scripts/lib/common.ysh
       var failover_bin = "${_tmp_dir}/failover-bin"
       var failover_log_dir = "${_tmp_dir}/failover-logs"
@@ -624,37 +624,6 @@ proc main() {
       write --end '' -- $fake_cf > "${failover_bin}/cf"
       chmod +x "${failover_bin}/cf"
 
-      var fake_curl = r'''
-        #!/bin/sh
-        method="GET"
-        url=""
-        header_stdin=0
-        while [ $# -gt 0 ]; do
-          case "$1" in
-            -X) shift; method="$1" ;;
-            -H)
-              shift
-              if [ "$1" = "@-" ]; then header_stdin=1; fi
-              ;;
-            http*) url="$1" ;;
-          esac
-          shift
-        done
-        if [ "$header_stdin" = 1 ]; then cat >/dev/null; fi
-        printf '%s %s\n' "$method" "$url" >> "$MOCK_CURL_LOG"
-        if [ "$method" = "GET" ]; then
-          if [ -n "$MOCK_CURL_EMPTY" ]; then
-            printf '{"success":true,"result":[]}\n'
-          else
-            printf '{"success":true,"result":[{"id":"rec-gcp-1"}]}\n'
-          fi
-        else
-          printf '{"success":true,"result":{"id":"rec-gcp-1"}}\n'
-        fi
-        '''
-      write --end '' -- $fake_curl > "${failover_bin}/curl"
-      chmod +x "${failover_bin}/curl"
-
       var fake_bw = r'''
         #!/bin/sh
         exit 1
@@ -665,7 +634,7 @@ proc main() {
       var failover_path = "${failover_bin}:$[ENV.PATH]"
 
       var empty_gcp_cf_log = "${failover_log_dir}/cf-empty-gcp.log"
-      var up_empty = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "PATH=${failover_path}" GCP_INSTANCE=torii-chan-gcp GCP_ZONE=zone-a "GCP_DNS_HOST=" "MOCK_GCLOUD_LOG=${failover_log_dir}/gcloud-empty-gcp.log" "MOCK_CF_LOG=${empty_gcp_cf_log}" "MOCK_CURL_LOG=${failover_log_dir}/curl-empty-gcp.log" ysh scripts/gcp/failover.ysh up))
+      var up_empty = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "PATH=${failover_path}" GCP_INSTANCE=torii-chan-gcp GCP_ZONE=zone-a "GCP_DNS_HOST=" "MOCK_GCLOUD_LOG=${failover_log_dir}/gcloud-empty-gcp.log" "MOCK_CF_LOG=${empty_gcp_cf_log}" ysh scripts/gcp/failover.ysh up))
       assert [up_empty.status === 0]
       var empty_gcp_cf_text = read_file(empty_gcp_cf_log)
       assert [empty_gcp_cf_text.contains('--name torii-chan.t3u.uk --type A')]
@@ -673,31 +642,29 @@ proc main() {
       assert [not empty_gcp_cf_text.contains('--name  --type')]
 
       var up_cf_log = "${failover_log_dir}/cf-up.log"
-      var up = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "PATH=${failover_path}" GCP_INSTANCE=torii-chan-gcp GCP_ZONE=zone-a "MOCK_GCLOUD_LOG=${failover_log_dir}/gcloud-up.log" "MOCK_CF_LOG=${up_cf_log}" "MOCK_CURL_LOG=${failover_log_dir}/curl-up.log" ysh scripts/gcp/failover.ysh up))
+      var up = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "PATH=${failover_path}" GCP_INSTANCE=torii-chan-gcp GCP_ZONE=zone-a "MOCK_GCLOUD_LOG=${failover_log_dir}/gcloud-up.log" "MOCK_CF_LOG=${up_cf_log}" ysh scripts/gcp/failover.ysh up))
       assert [up.status === 0]
       var up_cf_text = read_file(up_cf_log)
       assert [up_cf_text.contains('--name torii-chan-gcp.t3u.uk --type A')]
       assert [up_cf_text.contains('"name":"torii-chan-gcp.t3u.uk","content":"203.0.113.10"')]
 
       var down_cf_log = "${failover_log_dir}/cf-down.log"
-      var down_curl_log = "${failover_log_dir}/curl-down.log"
-      var down = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "PATH=${failover_path}" GCP_INSTANCE=torii-chan-gcp GCP_ZONE=zone-a "CLOUDFLARE_API_TOKEN=test-token" "MOCK_GCLOUD_LOG=${failover_log_dir}/gcloud-down.log" "MOCK_CF_LOG=${down_cf_log}" "MOCK_CURL_LOG=${down_curl_log}" ysh scripts/gcp/failover.ysh down --ip 198.51.100.20))
+      var down = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "PATH=${failover_path}" GCP_INSTANCE=torii-chan-gcp GCP_ZONE=zone-a "MOCK_GCLOUD_LOG=${failover_log_dir}/gcloud-down.log" "MOCK_CF_LOG=${down_cf_log}" ysh scripts/gcp/failover.ysh down --ip 198.51.100.20))
       assert [down.status === 0]
       var down_cf_text = read_file(down_cf_log)
       assert [down_cf_text.contains('--name torii-chan.t3u.uk --type A')]
       assert [down_cf_text.contains('"name":"torii-chan.t3u.uk","content":"198.51.100.20"')]
-      assert [not down_cf_text.contains('torii-chan-gcp.t3u.uk')]
-      var down_curl_text = read_file(down_curl_log)
-      assert [down_curl_text.contains('GET https://api.cloudflare.com/client/v4/zones/zone-test-1/dns_records?type=A&name=torii-chan-gcp.t3u.uk')]
-      assert [down_curl_text.contains('DELETE https://api.cloudflare.com/client/v4/zones/zone-test-1/dns_records/rec-gcp-1')]
-      assert [down.stdout.contains('DNS deleted: torii-chan-gcp.t3u.uk')]
+      assert [down_cf_text.contains('--name torii-chan-gcp.t3u.uk --type A')]
+      assert [down_cf_text.contains('"name":"torii-chan-gcp.t3u.uk","content":"192.0.2.1","ttl":60,"proxied":false')]
+      assert [down.stdout.contains('DNS updated: torii-chan-gcp.t3u.uk -> 192.0.2.1')]
 
-      var absent_curl_log = "${failover_log_dir}/curl-absent.log"
-      var absent_res = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "PATH=${failover_path}" "MOCK_CURL_EMPTY=1" "MOCK_CURL_LOG=${absent_curl_log}" ysh -c 'source scripts/gcp/failover.ysh; assert [delete_dns_record("token", "zone-test-1", "absent.example") === "absent"]'))
-      assert [absent_res.status === 0]
-      var absent_curl_text = read_file(absent_curl_log)
-      assert [absent_curl_text.contains('GET ')]
-      assert [not absent_curl_text.contains('DELETE ')]
+      var down_empty_cf_log = "${failover_log_dir}/cf-down-empty-gcp.log"
+      var down_empty = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "PATH=${failover_path}" GCP_INSTANCE=torii-chan-gcp GCP_ZONE=zone-a "GCP_DNS_HOST=" "MOCK_GCLOUD_LOG=${failover_log_dir}/gcloud-down-empty-gcp.log" "MOCK_CF_LOG=${down_empty_cf_log}" ysh scripts/gcp/failover.ysh down --ip 198.51.100.20))
+      assert [down_empty.status === 0]
+      var down_empty_cf_text = read_file(down_empty_cf_log)
+      assert [down_empty_cf_text.contains('--name torii-chan.t3u.uk --type A')]
+      assert [not down_empty_cf_text.contains('torii-chan-gcp.t3u.uk')]
+      assert [not down_empty_cf_text.contains('192.0.2.1')]
     }
 
     run_case 'restart-touchpad.ysh: uses common parent_dir' {

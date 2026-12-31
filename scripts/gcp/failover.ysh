@@ -15,6 +15,9 @@ source $_this_dir/lib/worker.ysh
 const REPO_ROOT = _this_dir ++ '/../..'
 # Keep in sync with workers/gcp-failover/cloudflare.config.ts.
 const PROD_DOMAINS = ['torii-chan.t3u.uk', 'mc.t3u.uk', '*.mc.t3u.uk']
+# RFC 5737 TEST-NET-1 parks stopped GCP DNS without triggering Cloudflare's
+# 1800s SOA NXDOMAIN negative caching. Keep in sync with workers/gcp-failover/src/clients/cloudflare.ts.
+const GCP_PARKED_IP = '192.0.2.1'
 
 func probe_domain(domain) {
   if (domain.startsWith('*.')) { return ('probe.' ++ domain[2:]) }
@@ -116,90 +119,6 @@ func cf_verify_zone(zone_name) {
     die "missing zone id in Cloudflare response for ${zone_name}"
   }
   return (zone_id)
-}
-
-func cf_api_token() {
-  var token = get(ENV, 'CLOUDFLARE_API_TOKEN', '').trim()
-  if (token === '') { setvar token = get(ENV, 'CF_API_TOKEN', '').trim() }
-  return (token)
-}
-
-func delete_dns_record(cf_token, zone_id, name) {
-  var base_url = "https://api.cloudflare.com/client/v4/zones/${zone_id}/dns_records"
-  var list_url = "${base_url}?type=A&name=${name}"
-  var raw = ''
-  shopt --unset verbose_errexit {
-    try {
-      setvar raw = $(write -- "Authorization: Bearer ${cf_token}" | curl -fsS --max-time 10 -X GET -H '@-' $list_url 2>/dev/null)
-    }
-  }
-  if failed { return ('') }
-  var resp = null
-  try { setvar resp = fromJson(raw) }
-  if failed { return ('') }
-  var records = null
-  if (type(resp) === 'Dict') {
-    if (get(resp, 'success', true) !== true) { return ('') }
-    setvar records = get(resp, 'result', null)
-  } elif (type(resp) === 'List') {
-    setvar records = resp
-  }
-  if (type(records) !== 'List') { return ('') }
-  if (len(records) === 0) { return ('absent') }
-  if (len(records) > 1) {
-    echo "WARNING: multiple A records ($[len(records)]) found for ${name}; deleting only the first" >&2
-  }
-  var rec_id = ''
-  if (type(records[0]) === 'Dict') {
-    var raw_id = get(records[0], 'id', '')
-    if (type(raw_id) === 'Str') { setvar rec_id = raw_id.trim() }
-  }
-  if (rec_id === '') { return ('') }
-  var del_raw = ''
-  shopt --unset verbose_errexit {
-    try {
-      setvar del_raw = $(write -- "Authorization: Bearer ${cf_token}" | curl -fsS --max-time 10 -X DELETE -H '@-' "${base_url}/${rec_id}" 2>/dev/null)
-    }
-  }
-  if failed { return ('') }
-  if (del_raw.trim() === '') { return ('deleted') }
-  var del_resp = null
-  try { setvar del_resp = fromJson(del_raw) }
-  if failed { return ('') }
-  if (type(del_resp) === 'Dict') {
-    if (get(del_resp, 'success', true) !== true) { return ('') }
-  }
-  return ('deleted')
-}
-
-proc cf_delete_dns(; zone_name, zone_id, name) {
-  if (name === '') { return }
-  var token = cf_api_token()
-  if (token !== '') {
-    var result = delete_dns_record(token, zone_id, name)
-    if (result === '') { die "failed to delete DNS record for ${name}" }
-    if (result === 'deleted') { echo "DNS deleted: ${name}" }
-    return
-  }
-  var raw = ''
-  shopt --unset verbose_errexit {
-    try { setvar raw = $(cf dns records list -q -z $zone_name --name $name --type A) }
-  }
-  if failed { die "failed to list A records for ${name}" }
-  var records = null
-  try { setvar records = fromJson(raw) }
-  if failed { die "unexpected JSON from 'cf dns records list' for ${name}" }
-  if (type(records) !== 'List') { die "unexpected JSON from 'cf dns records list' for ${name}" }
-  if (len(records) === 0) { return }
-  var rec_id = ''
-  if (type(records[0]) === 'Dict') {
-    var raw_id = get(records[0], 'id', '')
-    if (type(raw_id) === 'Str') { setvar rec_id = raw_id.trim() }
-  }
-  if (rec_id === '') { die "missing record id in Cloudflare response for ${name}" }
-  try { cf dns records delete $rec_id -q -z $zone_name -f >/dev/null }
-  if failed { die "failed to delete DNS record for ${name}" }
-  echo "DNS deleted: ${name}"
 }
 
 proc cf_update_dns(; zone_name, ip, domains) {
@@ -345,9 +264,8 @@ proc cmd_up(; instance, zone, cf_zone, gcp_dns_host, skip_dns) {
 proc cmd_down(; instance, zone, cf_zone, sbc_host, gcp_dns_host, skip_dns, target_ip) {
   require_cmd 'gcloud'
   var ip = target_ip
-  var zone_id = ''
   if (not skip_dns) {
-    setvar zone_id = cf_verify_zone(cf_zone)
+    call cf_verify_zone(cf_zone)
     if (ip !== '') {
       if (not is_ipv4(ip)) { die "invalid IPv4 address for --ip: ${ip}" }
     } else {
@@ -362,7 +280,7 @@ proc cmd_down(; instance, zone, cf_zone, sbc_host, gcp_dns_host, skip_dns, targe
   if (skip_dns) { return }
   cf_update_dns (cf_zone, ip, PROD_DOMAINS)
   if (gcp_dns_host !== '') {
-    cf_delete_dns (cf_zone, zone_id, gcp_dns_host)
+    cf_update_dns (cf_zone, GCP_PARKED_IP, [gcp_dns_host])
   }
   sync_worker_mode ('NORMAL')
 }

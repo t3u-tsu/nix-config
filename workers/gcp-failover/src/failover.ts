@@ -1,5 +1,5 @@
 import { getGcpAccessToken, getGceInstance, postGceAction, waitForGce } from "./clients/gcp.ts";
-import { deleteDnsRecord, gcpDnsHost, prodDomains, updateDnsRecords } from "./clients/cloudflare.ts";
+import { GCP_PARKED_IP, gcpDnsHost, prodDomains, updateDnsRecords } from "./clients/cloudflare.ts";
 import { loadConfig } from "./config.ts";
 import { COLOR_AMBER, COLOR_GREEN, COLOR_RED, notifyDiscord } from "./discord/embeds.ts";
 import { formatDuration, isIpv4 } from "./lib/format.ts";
@@ -147,7 +147,13 @@ export async function syncGcpDdns(
     const dnsSynced = await updateDnsRecords(env, domains, connectingIp);
     const latest = await stub.getState();
     if (latest.mode !== "FAILOVER" && latest.transition !== "failing_over") {
-      await deleteDnsRecord(env, host).catch(() => false);
+      try {
+        await updateDnsRecords(env, [host], GCP_PARKED_IP);
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        console.error(`Failed to park GCP DDNS (mode_changed): ${reason}`);
+        await stub.appendEvent("dns_error", `park_gcp_ddns: ${reason}`).catch(() => {});
+      }
       await stub.patchState({ gcpSyncedIp: null });
       return { ok: false, error: "mode_changed", dnsSynced: [], dnsSyncError: null };
     }
@@ -175,11 +181,9 @@ export async function clearGcpDdns(
   source: string,
 ): Promise<void> {
   const host = gcpDnsHost(env);
-  const deleted = await deleteDnsRecord(env, host);
+  await updateDnsRecords(env, [host], GCP_PARKED_IP);
   await stub.patchState({ gcpSyncedIp: null });
-  if (deleted) {
-    await stub.appendEvent("ddns", `${host} deleted (${source})`).catch(() => {});
-  }
+  await stub.appendEvent("ddns", `${host} -> ${GCP_PARKED_IP} (parked, ${source})`).catch(() => {});
 }
 
 async function clearGcpDdnsBestEffort(

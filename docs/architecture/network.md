@@ -70,7 +70,7 @@ Nebula サブネットは `10.115.64.0/18` で，第 3 オクテットの役割�
 | `BrokenPC` | `10.115.100.1` | 拠点A / モバイル | `admin` | サブ機 (可搬ノートPC)，ローカル LLM 推論 |
 | `x1c7` | `10.115.100.2` | 拠点A / モバイル | `admin` | モバイルノートPC (ThinkPad X1C7) |
 
-`torii-chan-sbc` と `torii-chan-gcp` はそれぞれ独立した Nebula ノードであり，固有の IP，証明書，ノード鍵を持つ．どちらも Lighthouse 兼 Relay として `torii-chan-sbc.t3u.uk:4242` と `torii-chan-gcp.t3u.uk:4242` を endpoint に持ち，クライアントと各 Lighthouse の `static_map` は 30 秒間隔 (`static_map.cadence = "30s"`) で A レコード (Cloudflare TTL 60 秒) を再解決する．Worker と [scripts/gcp/failover.ysh](../../scripts/gcp/failover.ysh) は GCP VM の起動・フェイルオーバー時に `torii-chan-gcp.t3u.uk` の A レコードを GCE 外部 IPv4 へ更新し，切り戻し・VM 停止時は再利用されたエフェメラル IP へ Nebula がプローブしないよう同レコードを削除する．Minecraft DNAT の転送先は `shosoin-tan` の Nebula IP (`10.115.70.3`) を直接参照する．SSH，リモートデプロイ，Restic バックアップは `<hostname>.internal` を参照し，内部 DNS が台帳の Nebula IP を返す．リモートデプロイ (`scripts/deploy/deploy.ysh`) は展開前に `uname -m` と全ホストが出力する `/etc/nixos-config-name` の双方を検証し，`torii-chan-sbc-hdd` と `torii-chan-sbc-sd` などの取り違えを防ぐ．
+`torii-chan-sbc` と `torii-chan-gcp` はそれぞれ独立した Nebula ノードであり，固有の IP，証明書，ノード鍵を持つ．どちらも Lighthouse 兼 Relay として `torii-chan-sbc.t3u.uk:4242` と `torii-chan-gcp.t3u.uk:4242` を endpoint に持ち，クライアントと各 Lighthouse の `static_map` は 30 秒間隔 (`static_map.cadence = "30s"`) で A レコード (Cloudflare TTL 60 秒) を再解決する．Worker と [scripts/gcp/failover.ysh](../../scripts/gcp/failover.ysh) は GCP VM の起動・フェイルオーバー時に `torii-chan-gcp.t3u.uk` の A レコードを GCE 外部 IPv4 へ更新し，切り戻し・VM 停止時は `192.0.2.1` (RFC 5737 `TEST-NET-1`, TTL 60 秒) へパークする．レコード削除で発生する Cloudflare の 1800 秒 SOA NXDOMAIN ネガティブキャッシュを避けつつ，再利用されたエフェメラル IP への Nebula プローブを防ぐ．Minecraft DNAT の転送先は `shosoin-tan` の Nebula IP (`10.115.70.3`) を直接参照する．SSH，リモートデプロイ，Restic バックアップは `<hostname>.internal` を参照し，内部 DNS が台帳の Nebula IP を返す．リモートデプロイ (`scripts/deploy/deploy.ysh`) は展開前に `uname -m` と全ホストが出力する `/etc/nixos-config-name` の双方を検証し，`torii-chan-sbc-hdd` と `torii-chan-sbc-sd` などの取り違えを防ぐ．
 
 公開 A レコードが両ゲートウェイへ分裂して DNAT が分散するのを防ぐため，エッジ・外部公開・DNS 層のフェイルオーバー機構が公開先を 1 台に保つ．
 
@@ -108,7 +108,7 @@ Nebula ファイアウォールはノードのグループで通信を分離す�
 | `099102.xyz` | 死活監視 WebSocket と管理 API (Worker Custom Domain) | 静的 ([workers/gcp-failover/cloudflare.config.ts](../../workers/gcp-failover/cloudflare.config.ts)) |
 | `<hostname>.099102.xyz` | 非常用 Cloudflare Tunnel SSH (サーバー 5 台，ホストごとに専用 Tunnel，帯域外管理層) | 各サーバーの `cloudflared` |
 
-本公開トラフィック (`t3u.uk`) と管理プレーン (`099102.xyz`) を別ドメインへ分離する．監視 Worker のエンドポイントと非常用 SSH の名前空間を本番ドメインから独立させることで，Worker まわりの設定変更・障害が本公開系の名前解決へ波及しない．`torii-chan-sbc.t3u.uk` はフェイルオーバー中も SBC の WAN IPv4 を追跡し続け，切り戻し時の DNS 復元値の参照元となる．`torii-chan-sbc.t3u.uk` と `torii-chan-gcp.t3u.uk` は各ゲートウェイの Nebula Lighthouse/Relay endpoint (`:4242`) でもあり，`static_map` が 30 秒間隔で A レコード (Cloudflare TTL 60 秒) を再解決する．Worker と [scripts/gcp/failover.ysh](../../scripts/gcp/failover.ysh) は GCP VM の起動・フェイルオーバー時に `torii-chan-gcp.t3u.uk` の A レコードを GCE 外部 IPv4 へ更新し，切り戻し・VM 停止時は再利用されたエフェメラル IP への不要な Nebula プローブを防ぐため同レコードを削除する．
+本公開トラフィック (`t3u.uk`) と管理プレーン (`099102.xyz`) を別ドメインへ分離する．監視 Worker のエンドポイントと非常用 SSH の名前空間を本番ドメインから独立させることで，Worker まわりの設定変更・障害が本公開系の名前解決へ波及しない．`torii-chan-sbc.t3u.uk` はフェイルオーバー中も SBC の WAN IPv4 を追跡し続け，切り戻し時の DNS 復元値の参照元となる．`torii-chan-sbc.t3u.uk` と `torii-chan-gcp.t3u.uk` は各ゲートウェイの Nebula Lighthouse/Relay endpoint (`:4242`) でもあり，`static_map` が 30 秒間隔で A レコード (Cloudflare TTL 60 秒) を再解決する．Worker と [scripts/gcp/failover.ysh](../../scripts/gcp/failover.ysh) は GCP VM の起動・フェイルオーバー時に `torii-chan-gcp.t3u.uk` の A レコードを GCE 外部 IPv4 へ更新し，切り戻し・VM 停止時は `192.0.2.1` (RFC 5737 `TEST-NET-1`, TTL 60 秒) へパークし，Cloudflare の 1800 秒 SOA NXDOMAIN ネガティブキャッシュを避けつつ再利用されたエフェメラル IP への不要な Nebula プローブを防ぐ．
 
 外部へ開く受信ポートは次の 2 つのみである．
 
@@ -124,7 +124,7 @@ Nebula ファイアウォールはノードのグループで通信を分離す�
 1. 物理 SBC の `torii-chan-agent.service` ([nixos/services/gateway/heartbeat.nix](../../nixos/services/gateway/heartbeat.nix)) が `wss://099102.xyz/torii-chan/ws?role=sbc` へ常駐 WebSocket 接続を維持し，30 秒間隔の ping/pong による死活監視と `CF-Connecting-IP` による DDNS 更新を兼ねる．
 2. Cloudflare Worker (`torii-chan-failover`) が SBC の受信ヘッダ `CF-Connecting-IP` の IPv4 変化を検知して `torii-chan-sbc.t3u.uk` を更新し，GCP エージェント接続時とフェイルオーバー時に `torii-chan-gcp.t3u.uk` を更新する (`ddclient` は使わない)．
 3. WebSocket 切断や無応答が続くと，Cron を使わず Durable Object Alarm のイベント駆動で Worker が `torii-chan-gcp` を起動し，本番 A レコードと `torii-chan-gcp.t3u.uk` を GCP 側へ切り替える．
-4. SBC の復旧が安定すると，Worker が先に GCP VM を `TERMINATED` まで停止し，停止を確認してから本番 A レコードを SBC の IPv4 へ復元し，`torii-chan-gcp.t3u.uk` の A レコードを削除する (通常停止中は A レコード不在のため Nebula が 30 秒ごとに解決失敗ログを出すが，解放済みエフェメラル IP への誤送信を防ぐ設計とする)．
+4. SBC の復旧が安定すると，Worker が先に GCP VM を `TERMINATED` まで停止し，停止を確認してから本番 A レコードを SBC の IPv4 へ復元し，`torii-chan-gcp.t3u.uk` の A レコードを `192.0.2.1` (RFC 5737 `TEST-NET-1`, TTL 60 秒) へパークする (レコード削除で発生する Cloudflare の 1800 秒 SOA NXDOMAIN ネガティブキャッシュを避けつつ，解放済みエフェメラル IP への誤送信を防ぐ)．
 
 GCP 待機 VM は稼働中に `torii-chan-agent.service` が `wss://099102.xyz/torii-chan/ws?role=gcp` へ接続し，オンデマンドのシステムメトリクス応答と `torii-chan-gcp.t3u.uk` の DDNS 更新を行う．`role=gcp` を死活判定から分離することで，VM 側の切断や応答失敗がフェイルオーバー状態を誤動作させない．
 

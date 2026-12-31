@@ -38,7 +38,7 @@ CLOUDFLARE_API_TOKEN="<token>" just gcp up
 
 ## 切り戻し
 
-拠点T の SBC が復旧したら切り戻す．課金停止とスプリットブレイン防止のため，先に GCE VM を停止してから本番 DNS を `torii-chan-sbc.t3u.uk` の解決先 IP へ復元し，`torii-chan-gcp.t3u.uk` の A レコードを削除する．
+拠点T の SBC が復旧したら切り戻す．課金停止とスプリットブレイン防止のため，先に GCE VM を停止してから本番 DNS を `torii-chan-sbc.t3u.uk` の解決先 IP へ復元し，`torii-chan-gcp.t3u.uk` の A レコードを `192.0.2.1` (RFC 5737 `TEST-NET-1`, TTL 60 秒) へパークする．レコード削除で発生する Cloudflare の 1800 秒 SOA NXDOMAIN ネガティブキャッシュによるフェイルオーバー時の名前解決遅延を避けつつ，解放済みエフェメラル IP への Nebula プローブを防ぐ．
 
 ```bash
 just gcp down
@@ -97,7 +97,7 @@ just gcp auto on
 | エージェント常駐接続 | `30s` ping/pong | `torii-chan-agent.service` が Worker へ常駐 WSS 接続を維持 (`my.services.gateway.heartbeat.interval` / `metrics.interval`)．SBC (`role=sbc`) は死活・DDNS・メトリクス応答，GCP (`role=gcp`) は稼働中のみメトリクス応答と `torii-chan-gcp.t3u.uk` の DDNS 更新 (接続時・ping 再試行時) を行い死活判定には関与しない |
 | Worker 監視方式 | イベント駆動 (DO Alarm Watchdog，Cron なし) | WebSocket 切断検知・閾値到達時に Durable Object Alarm で評価し，遷移中は 15 秒間隔で再試行 |
 | 障害判定 | `FAILOVER_AFTER_SEC = 90` (90 秒) | SBC の WebSocket 切断・無応答が 90 秒継続すると `FAILOVER` へ移行し，GCE VM を起動して本番 A レコードと `torii-chan-gcp.t3u.uk` を切替 |
-| 復帰判定 | `FAILBACK_STABLE_SEC = 300` (5 分) | `FAILOVER` 中に SBC 接続が 5 分間継続すると GCE VM を停止し，本番 A レコードを SBC IP へ復元して `torii-chan-gcp.t3u.uk` の A レコードを削除し，`NORMAL` へ復帰 |
+| 復帰判定 | `FAILBACK_STABLE_SEC = 300` (5 分) | `FAILOVER` 中に SBC 接続が 5 分間継続すると GCE VM を停止し，本番 A レコードを SBC IP へ復元して `torii-chan-gcp.t3u.uk` を `192.0.2.1` (RFC 5737 `TEST-NET-1`, TTL 60 秒) へパークし，`NORMAL` へ復帰 |
 | 自動実行スイッチ | `autoFailover` (既定 `true`) | `false` 中は Alarm による閾値判定を停止し，`just gcp auto on\|off` や `/torii auto <enabled>` で即時切替 (`autoResumeSec` 指定時は期限後に Alarm で自動復帰) |
 
 ## 運用上の注意

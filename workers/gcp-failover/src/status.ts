@@ -1,4 +1,4 @@
-import { gcpDnsHost, prodDomains, readDnsARecords } from "./clients/cloudflare.ts";
+import { GCP_PARKED_IP, gcpDnsHost, prodDomains, readDnsARecords } from "./clients/cloudflare.ts";
 import { getGceInstance, getGcpAccessToken } from "./clients/gcp.ts";
 import { loadConfig } from "./config.ts";
 import { getFailoverStub } from "./state.ts";
@@ -341,7 +341,9 @@ function buildDnsStatus(
   const gcpHost = gcpDnsHost(env);
   const expectedProdIp = state.mode === "FAILOVER" ? (gceIp ?? state.gceIp) : sbcIp;
   const expectedGcpIp =
-    gceStatus === "TERMINATED" ? null : (gceIp ?? (state.mode === "FAILOVER" ? state.gceIp : null));
+    gceStatus === "TERMINATED"
+      ? GCP_PARKED_IP
+      : (gceIp ?? (state.mode === "FAILOVER" ? (state.gceIp ?? GCP_PARKED_IP) : GCP_PARKED_IP));
 
   if (dnsResult.status === "rejected") {
     return {
@@ -369,7 +371,7 @@ function buildDnsStatus(
       name: gcpHost,
       ip,
       expectedIp: expectedGcpIp,
-      synced: expectedGcpIp === null ? ip === null : ip === expectedGcpIp,
+      synced: ip === expectedGcpIp,
     });
   }
 
