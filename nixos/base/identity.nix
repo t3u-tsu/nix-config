@@ -42,12 +42,6 @@ in
   config = {
     environment.etc."nixos-config-name".text = "${cfg.configName}\n";
 
-    users.motd = ''
-      Host:    ${config.networking.hostName}
-      Config:  ${cfg.configName}
-      Profile: ${cfg.profile}
-    '';
-
     programs.ssh.knownHosts = serverKnownHosts;
   };
 }

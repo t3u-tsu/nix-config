@@ -1,4 +1,9 @@
-{ config, ... }:
+{
+  config,
+  lib,
+  osConfig,
+  ...
+}:
 
 {
   programs.zsh = {
@@ -46,6 +51,13 @@
     };
 
     initContent = ''
+      if [[ -o interactive && -n ''${SSH_CONNECTION:-} ]]; then
+        printf 'Host:    %s\nConfig:  %s\nProfile: %s\n' \
+          ${lib.escapeShellArg osConfig.networking.hostName} \
+          ${lib.escapeShellArg osConfig.my.identity.configName} \
+          ${lib.escapeShellArg osConfig.my.identity.profile}
+      fi
+
       # Delete entries from both atuin and zsh history
       hdel() {
         local histfile="${config.xdg.dataHome}/zsh/zsh_history"
