@@ -63,6 +63,8 @@ Nix Flakes でデスクトップ，サーバー群，ネットワークゲート
 | `torii-chan-sbc-sd-installer` | SD カードインストーライメージ ([hosts/torii-chan-sbc/build-sd-image.ysh](hosts/torii-chan-sbc/build-sd-image.ysh)) |
 | `torii-chan-gcp` | GCP 大阪オンデマンドフェイルオーバー VM |
 
+ホスト構成とは別に，x86_64-linux 向けのレスキュー・プロビジョニング ISO を [nixos/images/rescue-iso.nix](nixos/images/rescue-iso.nix) で定義しており，`just hardware build-rescue-iso` または `nix build .#rescue-iso` でビルドする．
+
 ローカルマシンへの設定適用:
 ```bash
 sudo nixos-rebuild switch --flake .#BrokenPC

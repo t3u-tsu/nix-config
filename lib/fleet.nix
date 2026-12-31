@@ -2,6 +2,11 @@ let
   defaultUser = "t3u";
   nebulaPrefix = "10.115";
 
+  adminAuthorizedKeys = [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB3QNRSxPauISsWs7nob0tXfxjTsMpBEIYIjasRD9bpT t3u@BrokenPC"
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDcgVKvJVkA7KBmdO7ogwb5v9f1qUGOCiKu1CHpOLjYU t3u@x1c7"
+  ];
+
   hosts = {
     shosoin-tan = {
       system = "x86_64-linux";
@@ -297,7 +302,12 @@ assert
   nebulaLighthousesValid
   || throw "lib/fleet.nix: every Nebula lighthouse must exist in nebulaNodes with an endpoint";
 {
-  inherit defaultUser hosts nebula;
+  inherit
+    adminAuthorizedKeys
+    defaultUser
+    hosts
+    nebula
+    ;
   hostNames = hostOrder;
   deploy = {
     order = deployOrder;
