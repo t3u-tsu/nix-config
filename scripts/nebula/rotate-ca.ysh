@@ -3,11 +3,14 @@
 # Rotate the whole Nebula CA. Node IPs live inside the signed certs and are
 # bounded by the CA's -networks, so a subnet change or CA expiry means issuing a
 # new CA and re-signing every node; for a single new host, sign one cert
-# against the existing CA instead. Re-running issues a NEW CA; the passphrase
-# is read from NEBULA_CA_PASSPHRASE or stdin and never written to disk.
+# against the existing CA instead. Re-running issues a NEW CA. Interactive runs
+# generate a passphrase and store it in Bitwarden (nix-config/nebula-ca-passphrase);
+# set NEBULA_CA_PASSPHRASE, pipe the passphrase on stdin, or pass --no-bitwarden
+# for manual input without touching Bitwarden. --bitwarden forces Bitwarden
+# storage when stdin is not a TTY.
 #
 # Usage:
-#   ysh scripts/nebula/rotate-ca.ysh [CA_DIR]
+#   ysh scripts/nebula/rotate-ca.ysh [--bitwarden | --no-bitwarden] [CA_DIR]
 #
 #   CA_DIR defaults to ~/.nebula-ca. The node list and subnet are loaded from
 #   lib/fleet.nix by scripts/nebula/lib/fleet.ysh.
@@ -17,18 +20,24 @@
 #   just secret rekey
 
 source $_this_dir/../lib/common.ysh
+source $_this_dir/../lib/bitwarden.ysh
 source $_this_dir/lib/fleet.ysh
 source $LIB_YSH/args.ysh
 
 const CA_NAME = 't3u-home-ca'
 const DURATION = '87600h'
 const CA_PASSPHRASE_ENV = 'NEBULA_CA_PASSPHRASE'
+const BW_FOLDER_NAME = 'nix-config'
+const BW_ITEM_NAME_DEFAULT = 'nebula-ca-passphrase'
+const BW_ITEM_NAME_ENV = 'BW_NEBULA_CA_ITEM'
 
 proc usage(; ; to_stderr=false) {
   var text = '''
-    usage: ysh scripts/nebula/rotate-ca.ysh [CA_DIR]
+    usage: ysh scripts/nebula/rotate-ca.ysh [--bitwarden | --no-bitwarden] [CA_DIR]
 
-      CA_DIR   output directory (default: ~/.nebula-ca)
+      --bitwarden      force Bitwarden passphrase storage even when stdin is not a TTY
+      --no-bitwarden   read the passphrase from env/stdin/prompt instead of Bitwarden
+      CA_DIR           output directory (default: ~/.nebula-ca)
     '''
   if (to_stderr) {
     write --end '' -- $text >&2
@@ -37,9 +46,212 @@ proc usage(; ; to_stderr=false) {
   }
 }
 
-func stdin_is_tty() {
-  try { test -t 0 }
+func ca_passphrase_env_value() {
+  var value = get(ENV, CA_PASSPHRASE_ENV, '') or ''
+  return (value.trim())
+}
+
+func bitwarden_mode_enabled(no_bitwarden, force_bitwarden) {
+  if (no_bitwarden) {
+    return (false)
+  }
+  if (ca_passphrase_env_value() !== '') {
+    return (false)
+  }
+  if (force_bitwarden) {
+    return (true)
+  }
+  return (ui_stdin_is_tty())
+}
+
+func _bitwarden_stdout(args, action) {
+  var out = ''
+  shopt --unset verbose_errexit {
+    try { setvar out = $(bw @[args] </dev/null 2>/dev/null) }
+  }
+  if failed {
+    error "Bitwarden ${action} failed" (code=_error.code)
+  }
+  return (out)
+}
+
+proc sync_bitwarden_vault() {
+  shopt --unset verbose_errexit {
+    try { bw sync </dev/null >/dev/null 2>&1 }
+  }
+  if failed {
+    log_warn 'bw sync failed; continuing with cached vault data'
+  }
+}
+
+func bitwarden_folder_id() {
+  var raw = _bitwarden_stdout(['list', 'folders', '--raw'], 'list folders')
+  for folder in (json_list(raw)) {
+    var folder_name = get(folder, 'name', '') or ''
+    if (folder_name === BW_FOLDER_NAME) {
+      return (get(folder, 'id', '') or '')
+    }
+  }
+  return ('')
+}
+
+func ensure_bitwarden_folder() {
+  var folder_id = bitwarden_folder_id()
+  if (folder_id !== '') {
+    return (folder_id)
+  }
+  var created_raw = ''
+  shopt --unset verbose_errexit {
+    try {
+      setvar created_raw = $(json write ({ name: BW_FOLDER_NAME }) | base64 -w0 | bw create folder --raw)
+    }
+  }
+  if failed {
+    error "cannot create the Bitwarden folder ${BW_FOLDER_NAME}" (code=_error.code)
+  }
+  var created = json_dict(created_raw)
+  if (created === null) {
+    setvar created_raw = ''
+    error "cannot create the Bitwarden folder ${BW_FOLDER_NAME}" (code=1)
+  }
+  setvar folder_id = get(created, 'id', '') or ''
+  setvar created_raw = ''
+  if (folder_id === '') {
+    error "Bitwarden returned no id for the folder ${BW_FOLDER_NAME}" (code=1)
+  }
+  log_info "created Bitwarden folder ${BW_FOLDER_NAME}"
+  return (folder_id)
+}
+
+func bitwarden_passphrase_item_ids(folder_id, item_name) {
+  var old_ids = []
+  var raw = _bitwarden_stdout(['list', 'items', '--folderid', folder_id, '--search', item_name, '--raw'], 'list items')
+  for candidate in (json_list(raw)) {
+    var name = get(candidate, 'name', '') or ''
+    if (name !== item_name) {
+      continue
+    }
+    var candidate_folder_id = get(candidate, 'folderId', '') or ''
+    if (candidate_folder_id !== folder_id) {
+      continue
+    }
+    if (get(candidate, 'deletedDate', null) !== null) {
+      continue
+    }
+    var item_id = get(candidate, 'id', '') or ''
+    if (item_id !== '') {
+      call old_ids->append(item_id)
+    }
+  }
+  return (old_ids)
+}
+
+func generate_ca_passphrase() {
+  var passphrase = ''
+  shopt --unset verbose_errexit {
+    try { setvar passphrase = $(openssl rand -base64 32) }
+  }
+  if failed {
+    error 'failed to generate the CA passphrase with openssl' (code=_error.code)
+  }
+  setvar passphrase = passphrase.trim()
+  if (passphrase === '') {
+    error 'openssl returned an empty CA passphrase' (code=1)
+  }
+  return (passphrase)
+}
+
+func create_bitwarden_passphrase_item(folder_id, item_name, passphrase) {
+  var payload = {
+    type: 2,
+    secureNote: { type: 0 },
+    name: item_name,
+    folderId: folder_id,
+    notes: passphrase,
+    favorite: false,
+    reprompt: 0,
+  }
+  var created_raw = ''
+  shopt --unset verbose_errexit {
+    try {
+      setvar created_raw = $(json write (payload) | base64 -w0 | bw create item --raw)
+    }
+  }
+  if failed {
+    error "failed to store the CA passphrase in Bitwarden (${BW_FOLDER_NAME}/${item_name})" (code=_error.code)
+  }
+  setvar payload = null
+  var created = json_dict(created_raw)
+  if (created === null) {
+    setvar created_raw = ''
+    error "Bitwarden returned unexpected output creating ${BW_FOLDER_NAME}/${item_name}" (code=1)
+  }
+  var new_item_id = get(created, 'id', '') or ''
+  setvar created_raw = ''
+  if (new_item_id === '') {
+    error "Bitwarden returned no id for ${BW_FOLDER_NAME}/${item_name}" (code=1)
+  }
+  return (new_item_id)
+}
+
+func bitwarden_trash_item(item_id) {
+  if (item_id === '') {
+    return (false)
+  }
+  shopt --unset verbose_errexit {
+    try { bw delete item $item_id </dev/null >/dev/null 2>&1 }
+  }
   return (_error.code === 0)
+}
+
+proc remove_legacy_passphrase_file() {
+  if (file_exists('passphrase')) {
+    echo 'WARN: removing legacy plaintext passphrase file.' >&2
+    if (command_exists('shred')) {
+      try { shred -u -- passphrase }
+    }
+    if (file_exists('passphrase')) {
+      try { rm -f -- passphrase }
+    }
+    if (file_exists('passphrase')) {
+      error 'failed to remove legacy plaintext passphrase file' (code=1)
+    }
+  }
+}
+
+var CA_STAGING_DIR = ''
+
+proc cleanup_ca_staging() {
+  if (CA_STAGING_DIR === '') {
+    return
+  }
+  var staging_dir = CA_STAGING_DIR
+  setglobal CA_STAGING_DIR = ''
+  var key_files = []
+  try { setvar key_files = io.glob("${staging_dir}/*.key") }
+  for key_path in (key_files) {
+    if (command_exists('shred')) {
+      try { shred -u -- $key_path }
+    }
+    if (path_exists(key_path)) {
+      try { rm -f -- $key_path }
+    }
+  }
+  if (dir_exists(staging_dir)) {
+    try { rm -rf -- $staging_dir }
+  }
+}
+
+proc install_ca_staging_cleanup() {
+  trap --add EXIT { cleanup_ca_staging }
+  trap --add INT { cleanup_ca_staging; exit 130 }
+  trap --add TERM { cleanup_ca_staging; exit 143 }
+}
+
+proc remove_ca_staging_cleanup() {
+  trap --remove EXIT
+  trap --remove INT
+  trap --remove TERM
 }
 
 proc restore_terminal_echo() {
@@ -54,12 +266,12 @@ proc clear_echo_guards() {
 }
 
 func read_ca_passphrase() {
-  var env_passphrase = get(ENV, CA_PASSPHRASE_ENV, '')
+  var env_passphrase = ca_passphrase_env_value()
   if (env_passphrase !== '') {
-    return (env_passphrase.trim())
+    return (env_passphrase)
   }
   var passphrase = ''
-  if (stdin_is_tty()) {
+  if (ui_stdin_is_tty()) {
     write --end '' -- 'Enter CA passphrase: ' >&2
     var echo_off = false
     try { stty -echo }
@@ -137,6 +349,8 @@ func subnet_prefix_length(subnet) {
 proc main(; argv) {
   var spec = {}
   parser (&spec) {
+    flag '' --no-bitwarden (Bool, help='read the passphrase from env/stdin/prompt')
+    flag '' --bitwarden (Bool, help='force Bitwarden passphrase storage')
     flag -h --help (Bool, help='show this help')
     rest args
   }
@@ -154,6 +368,19 @@ proc main(; argv) {
     usage
     exit 0
   }
+  var no_bitwarden = parsed['no-bitwarden']
+  var force_bitwarden = parsed.bitwarden
+  if (no_bitwarden and force_bitwarden) {
+    echo 'ERROR: --bitwarden and --no-bitwarden are mutually exclusive' >&2
+    usage (to_stderr=true)
+    exit 2
+  }
+  if (force_bitwarden and ca_passphrase_env_value() !== '') {
+    echo "ERROR: --bitwarden cannot be used when ${CA_PASSPHRASE_ENV} is set" >&2
+    usage (to_stderr=true)
+    exit 2
+  }
+  var use_bitwarden = bitwarden_mode_enabled(no_bitwarden, force_bitwarden)
 
   var ca_dir = ''
   if (len(parsed.args) > 1) {
@@ -172,6 +399,10 @@ proc main(; argv) {
     exit 2
   }
 
+  if (use_bitwarden) {
+    age_swap_guard "${_this_dir}/rotate-ca.ysh" @[argv]
+  }
+
   if (not load_fleet_from_nix()) {
     die 'failed to load the Nebula fleet from lib/fleet.nix'
   }
@@ -182,28 +413,25 @@ proc main(; argv) {
     die "FLEET_SUBNET must be CIDR, got '${subnet}'."
   }
 
-  for tool in (['nebula-cert', 'script', 'sort']) {
+  for tool in (['nebula-cert', 'script']) {
     if (not command_exists(tool)) {
       die "required tool '${tool}' not found. Run within nix develop, or add it to PATH."
     }
   }
 
-  var group_set = {}
-  for node in (FLEET) {
-    for group in (node.groups) {
-      setvar group_set[group] = true
+  if (use_bitwarden) {
+    for tool in (['bw', 'openssl', 'base64']) {
+      if (not command_exists(tool)) {
+        die "required tool '${tool}' not found. Run within nix develop, or add it to PATH."
+      }
     }
-  }
-  var group_names = @(write -- @[keys(group_set)] | LC_ALL=C sort)
-  var ca_groups = join(group_names, ',')
-  if (ca_groups === '') {
-    die 'no groups defined in FLEET.'
+    bw_session_init
+    sync_bitwarden_vault
   }
 
   echo '== Nebula CA rotation =='
   echo "  CA dir : ${ca_dir}"
   echo "  subnet : ${subnet}"
-  echo "  CA gps : ${ca_groups}"
   if (file_exists("${ca_dir}/ca.crt")) {
     echo 'WARN: replacing the existing CA in this directory.' >&2
   }
@@ -213,47 +441,149 @@ proc main(; argv) {
   chmod 0700 $ca_dir
 
   cd $ca_dir {
-    var passphrase = read_ca_passphrase()
-    if (passphrase === '') {
-      die "CA passphrase is required; set ${CA_PASSPHRASE_ENV} or provide it on stdin."
-    }
-
-    echo '== creating CA =='
-    ... run_nebula $passphrase nebula-cert ca
-      -name $CA_NAME
-      -networks $subnet
-      -groups $ca_groups
-      -duration $DURATION
-      -encrypt
-      -out-crt ca.crt
-      -out-key ca.key;
-
-    if (file_exists('passphrase')) {
-      echo 'WARN: removing legacy plaintext passphrase file.' >&2
-      if (command_exists('shred')) {
-        try { shred -u -- passphrase }
+    setvar ca_dir = PWD
+    var passphrase = ''
+    var item_name = BW_ITEM_NAME_DEFAULT
+    var old_item_ids = []
+    var new_item_id = ''
+    var folder_id = ''
+    if (use_bitwarden) {
+      var configured_name = (get(ENV, BW_ITEM_NAME_ENV, '') or '').trim()
+      if (configured_name !== '') {
+        setvar item_name = configured_name
       }
-      if (file_exists('passphrase')) {
-        try { rm -f -- passphrase }
-      }
-      if (file_exists('passphrase')) {
-        error 'failed to remove legacy plaintext passphrase file' (code=1)
+      setvar folder_id = ensure_bitwarden_folder()
+      setvar old_item_ids = bitwarden_passphrase_item_ids(folder_id, item_name)
+      setvar passphrase = generate_ca_passphrase()
+    } else {
+      setvar passphrase = read_ca_passphrase()
+      if (passphrase === '') {
+        die "CA passphrase is required; set ${CA_PASSPHRASE_ENV} or provide it on stdin."
       }
     }
 
+    # Build the new CA and node certs in a private staging directory; move them
+    # into place only after every nebula-cert command succeeds and Bitwarden holds the passphrase.
+    var staging_dir = ''
+    shopt --unset verbose_errexit {
+      try { setvar staging_dir = $(mktemp -d "${ca_dir}/.rotate-ca.XXXXXX") }
+    }
+    if failed {
+      var staging_err = _error
+      setvar passphrase = ''
+      error 'failed to create the CA staging directory' (code=staging_err.code)
+    }
+    setvar staging_dir = staging_dir.trim()
+    setglobal CA_STAGING_DIR = staging_dir
+    install_ca_staging_cleanup
+
+    try {
+      chmod 0700 $staging_dir
+    }
+    if failed {
+      var chmod_err = _error
+      setvar passphrase = ''
+      cleanup_ca_staging
+      remove_ca_staging_cleanup
+      error 'failed to restrict CA staging directory permissions' (code=chmod_err.code)
+    }
+
+    if (use_bitwarden) {
+      try {
+        setvar new_item_id = create_bitwarden_passphrase_item(folder_id, item_name, passphrase)
+      }
+      if failed {
+        var create_err = _error
+        setvar passphrase = ''
+        cleanup_ca_staging
+        remove_ca_staging_cleanup
+        error $[get(create_err, 'message', 'failed to store the CA passphrase in Bitwarden')] (code=create_err.code)
+      }
+    }
+
+    var staged_names = ['ca.crt', 'ca.key']
     for node in (FLEET) {
-      var name = node.name
-      var ip = node.ip
-      var groups = join(node.groups, ',')
-      echo "== sign ${name} (${ip}/${prefix_len}, ${groups}) =="
-      ... run_nebula $passphrase nebula-cert sign
-        -name $name
-        -networks "${ip}/${prefix_len}"
-        -groups $groups
-        -ca-crt ca.crt
-        -ca-key ca.key
-        -out-crt "${name}.crt"
-        -out-key "${name}.key";
+      call staged_names->append(node.name ++ '.crt')
+      call staged_names->append(node.name ++ '.key')
+    }
+
+    try {
+      cd $staging_dir {
+        echo '== creating CA =='
+        ... run_nebula $passphrase nebula-cert ca
+          -name $CA_NAME
+          -networks $subnet
+          -duration $DURATION
+          -encrypt
+          -out-crt ca.crt
+          -out-key ca.key;
+
+        for node in (FLEET) {
+          var name = node.name
+          var ip = node.ip
+          var node_groups = node.groups
+          var groups = join(node_groups, ',')
+          var group_label = groups
+          if (group_label === '') { setvar group_label = '(none)' }
+          echo "== sign ${name} (${ip}/${prefix_len}, ${group_label}) =="
+          var sign_args = [
+            'nebula-cert', 'sign',
+            '-name', name,
+            '-networks', "${ip}/${prefix_len}",
+          ]
+          if (len(node_groups) > 0) {
+            call sign_args->extend(['-groups', groups])
+          }
+          call sign_args->extend([
+            '-ca-crt', 'ca.crt',
+            '-ca-key', 'ca.key',
+            '-out-crt', "${name}.crt",
+            '-out-key', "${name}.key",
+          ])
+          ... run_nebula $passphrase @sign_args;
+        }
+      }
+
+      for staged_name in (staged_names) {
+        if (not file_exists("${staging_dir}/${staged_name}")) {
+          error "missing staged certificate file: ${staged_name}" (code=1)
+        }
+      }
+      var move_args = []
+      for staged_name in (staged_names) {
+        call move_args->append("${staging_dir}/${staged_name}")
+      }
+      call move_args->append(ca_dir ++ '/')
+      mv -f -- @move_args
+    }
+    if failed {
+      var rotate_err = _error
+      setvar passphrase = ''
+      cleanup_ca_staging
+      remove_ca_staging_cleanup
+      if (use_bitwarden and new_item_id !== '') {
+        if (bitwarden_trash_item(new_item_id)) {
+          log_warn "rolled back the new Bitwarden item (${new_item_id}) after rotation failure"
+        } else {
+          log_warn "could not roll back the new Bitwarden item (${new_item_id}); delete it manually"
+        }
+      }
+      error $[get(rotate_err, 'message', 'rotation failed')] (code=rotate_err.code)
+    }
+
+    setvar passphrase = ''
+    cleanup_ca_staging
+    remove_ca_staging_cleanup
+    remove_legacy_passphrase_file
+    if (use_bitwarden) {
+      for old_item_id in (old_item_ids) {
+        if (bitwarden_trash_item(old_item_id)) {
+          log_info "moved previous Bitwarden item (${old_item_id}) to the Trash"
+        } else {
+          log_warn "could not move previous Bitwarden item (${old_item_id}) to the Trash; delete it manually"
+        }
+      }
+      log_ok "CA passphrase saved to Bitwarden (${BW_FOLDER_NAME}/${item_name})"
     }
   }
 
