@@ -75,11 +75,11 @@ let
   nsRecords = lib.concatMapStringsSep "\n" (lh: "@ IN NS ${lh}.${fleet.domain}.") fleet.lighthouses;
   aRecords = lib.concatMapStringsSep "\n" (node: "${node.name} IN A ${node.ip}") fleet.fleet;
 
-  # Each gateway advertises the shared alias as its own Nebula IP (TTL 10s)
+  # Each gateway advertises the shared alias as its own Nebula IP (TTL 5s)
   # so clients follow whichever Lighthouse/CoreDNS is active.
   gatewayAliasRecord = lib.optionalString (
     nebulaCfg.isLighthouse && nebulaCfg.ip != ""
-  ) "${fleet.gatewayAlias} 10 IN A ${nebulaCfg.ip}";
+  ) "${fleet.gatewayAlias} 5 IN A ${nebulaCfg.ip}";
 
   zoneFile = pkgs.writeText "internal.zone" (
     ''
