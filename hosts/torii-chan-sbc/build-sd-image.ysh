@@ -5,13 +5,13 @@
 # build; plaintext in result-sd-temp-password.txt, mode 0600).
 # Reproducible build without a password (SSH key only), and always check the
 # target device before dd:
-#   nix build .#nixosConfigurations.torii-chan-sd-installer.config.system.build.sdImage
+#   nix build .#nixosConfigurations.torii-chan-sbc-sd-installer.config.system.build.sdImage
 
 source $_this_dir/../../scripts/lib/common.ysh
 
 proc usage(; ; to_stderr=false) {
   var lines = [
-    'usage: ysh hosts/torii-chan/build-sd-image.ysh',
+    'usage: ysh hosts/torii-chan-sbc/build-sd-image.ysh',
     '',
     'Builds the Orange Pi Zero3 installer SD image with an auto-issued temporary password.',
   ]
@@ -42,7 +42,7 @@ proc main(; argv) {
 
     echo '==> Building SD image (--impure) ...'
     ... TORII_INSTALLER_TEMP_PASSWORD_HASH=$password_hash
-      nix build --impure .#nixosConfigurations.torii-chan-sd-installer.config.system.build.sdImage
+      nix build --impure .#nixosConfigurations.torii-chan-sbc-sd-installer.config.system.build.sdImage
       -o result-sd-image;
 
     var password_file = 'result-sd-temp-password.txt'

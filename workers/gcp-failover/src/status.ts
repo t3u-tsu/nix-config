@@ -1,4 +1,4 @@
-import { prodDomains, readDnsARecords } from "./clients/cloudflare.ts";
+import { GCP_PARKED_IP, gcpDnsHost, prodDomains, readDnsARecords } from "./clients/cloudflare.ts";
 import { getGceInstance, getGcpAccessToken } from "./clients/gcp.ts";
 import { loadConfig } from "./config.ts";
 import { getFailoverStub } from "./state.ts";
@@ -332,18 +332,25 @@ function buildDnsStatus(
   env: WorkerEnv,
   state: FailoverSnapshot,
   sbcIp: string | null,
+  gceStatus: string,
   gceIp: string | null,
   dnsResult: PromiseSettledResult<Record<string, string | null>>,
 ): LiveDnsStatus {
   const prod = prodDomains(env);
   const sbcHost = env.SBC_DNS_HOST?.trim() || null;
+  const gcpHost = gcpDnsHost(env);
   const expectedProdIp = state.mode === "FAILOVER" ? (gceIp ?? state.gceIp) : sbcIp;
+  const expectedGcpIp =
+    gceStatus === "TERMINATED"
+      ? GCP_PARKED_IP
+      : (gceIp ?? (state.mode === "FAILOVER" ? (state.gceIp ?? GCP_PARKED_IP) : GCP_PARKED_IP));
 
   if (dnsResult.status === "rejected") {
     return {
       records: [],
       prodSynced: false,
       sbcSynced: false,
+      gcpSynced: false,
       error: errorMessage(dnsResult.reason),
     };
   }
@@ -358,13 +365,24 @@ function buildDnsStatus(
     const ip = liveMap[sbcHost] ?? null;
     records.push({ name: sbcHost, ip, expectedIp: sbcIp, synced: sbcIp !== null && ip === sbcIp });
   }
+  if (!prod.includes(gcpHost) && gcpHost !== sbcHost) {
+    const ip = liveMap[gcpHost] ?? null;
+    records.push({
+      name: gcpHost,
+      ip,
+      expectedIp: expectedGcpIp,
+      synced: ip === expectedGcpIp,
+    });
+  }
 
   const prodRecords = records.filter((r) => prod.includes(r.name));
   const prodSynced = prodRecords.length > 0 && prodRecords.every((r) => r.synced);
   const sbcRecord = sbcHost !== null ? records.find((r) => r.name === sbcHost) : undefined;
   const sbcSynced = sbcHost === null ? true : Boolean(sbcRecord?.synced);
+  const gcpRecord = records.find((r) => r.name === gcpHost);
+  const gcpSynced = Boolean(gcpRecord?.synced);
 
-  return { records, prodSynced, sbcSynced, error: null };
+  return { records, prodSynced, sbcSynced, gcpSynced, error: null };
 }
 
 export async function collectLiveStatus(
@@ -372,7 +390,11 @@ export async function collectLiveStatus(
 ): Promise<{ report: LiveStatusReport; state: FailoverSnapshot; health: ServiceHealthState }> {
   const stub = getFailoverStub(env);
   const config = loadConfig(env);
-  const dnsHostnames = [...prodDomains(env), ...(env.SBC_DNS_HOST ? [env.SBC_DNS_HOST] : [])];
+  const dnsHostnames = [
+    ...prodDomains(env),
+    ...(env.SBC_DNS_HOST ? [env.SBC_DNS_HOST] : []),
+    gcpDnsHost(env),
+  ];
 
   const [state, sbcRes, gcpRes, gceRes, dnsRes] = await Promise.all([
     stub.getState(),
@@ -436,6 +458,7 @@ export async function collectLiveStatus(
     env,
     state,
     sbcIp,
+    gce.status,
     gce.externalIp,
     dnsRes ?? { status: "rejected", reason: new Error("DNS query did not run") },
   );

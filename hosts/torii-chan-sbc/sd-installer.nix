@@ -1,5 +1,5 @@
 # Installer SD card image for the Orange Pi Zero3: provisions the production SD
-# (torii-chan-sd) or HDD (torii-chan-hdd) config, so no production services run.
+# (torii-chan-sbc-sd) or HDD (torii-chan-sbc-hdd) config, so no production services run.
 # Uses installer-common.nix; the temporary password is only valid in the live
 # environment (build via ./build-sd-image.ysh).
 {

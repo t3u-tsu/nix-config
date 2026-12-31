@@ -15,6 +15,9 @@ source $_this_dir/lib/worker.ysh
 const REPO_ROOT = _this_dir ++ '/../..'
 # Keep in sync with workers/gcp-failover/cloudflare.config.ts.
 const PROD_DOMAINS = ['torii-chan.t3u.uk', 'mc.t3u.uk', '*.mc.t3u.uk']
+# RFC 5737 TEST-NET-1 parks stopped GCP DNS without triggering Cloudflare's
+# 1800s SOA NXDOMAIN negative caching. Keep in sync with workers/gcp-failover/src/clients/cloudflare.ts.
+const GCP_PARKED_IP = '192.0.2.1'
 
 func probe_domain(domain) {
   if (domain.startsWith('*.')) { return ('probe.' ++ domain[2:]) }
@@ -89,7 +92,7 @@ func resolve_ipv4(host) {
   return ('')
 }
 
-proc cf_verify_zone(zone_name) {
+func cf_verify_zone(zone_name) {
   require_cmd 'cf'
   var raw = ''
   shopt --unset verbose_errexit {
@@ -107,10 +110,19 @@ proc cf_verify_zone(zone_name) {
     die "unexpected JSON from 'cf zones list' for ${zone_name}"
   }
   if (len(zones) === 0) { die "Cloudflare zone not found: ${zone_name}" }
+  var zone_id = ''
+  if (type(zones[0]) === 'Dict') {
+    var raw_id = get(zones[0], 'id', '')
+    if (type(raw_id) === 'Str') { setvar zone_id = raw_id.trim() }
+  }
+  if (zone_id === '') {
+    die "missing zone id in Cloudflare response for ${zone_name}"
+  }
+  return (zone_id)
 }
 
-proc cf_update_dns(; zone_name, ip) {
-  for domain in (PROD_DOMAINS) {
+proc cf_update_dns(; zone_name, ip, domains) {
+  for domain in (domains) {
     var raw = ''
     shopt --unset verbose_errexit {
       try { setvar raw = $(cf dns records list -q -z $zone_name --name $domain --type A) }
@@ -147,8 +159,10 @@ proc cf_update_dns(; zone_name, ip) {
   }
 }
 
-proc print_public_dns(; sbc_host) {
-  for domain in (PROD_DOMAINS ++ [sbc_host]) {
+proc print_public_dns(; sbc_host, gcp_dns_host) {
+  var domains = PROD_DOMAINS ++ [sbc_host]
+  if (gcp_dns_host !== '') { call domains->append(gcp_dns_host) }
+  for domain in (domains) {
     var host = probe_domain(domain)
     var label = host
     if (host !== domain) { setvar label = "${host} (${domain})" }
@@ -158,7 +172,7 @@ proc print_public_dns(; sbc_host) {
   }
 }
 
-proc cmd_status(; instance, zone, sbc_host) {
+proc cmd_status(; instance, zone, sbc_host, gcp_dns_host) {
   var token = worker_try_token(REPO_ROOT, allow_unlock=false)
   if (token !== '') {
     var st = worker_get_status(token)
@@ -183,7 +197,7 @@ proc cmd_status(; instance, zone, sbc_host) {
   echo "GCE Instance : ${instance} (${zone})"
   echo "GCE Status   : ${status}"
   echo "GCE Nat IP   : ${nat_ip}"
-  print_public_dns (sbc_host)
+  print_public_dns (sbc_host, gcp_dns_host)
 }
 
 proc sync_worker_mode(; mode; gce_ip='') {
@@ -229,24 +243,29 @@ proc cmd_auto(; action) {
   }
 }
 
-proc cmd_up(; instance, zone, cf_zone, skip_dns) {
+proc cmd_up(; instance, zone, cf_zone, gcp_dns_host, skip_dns) {
   require_cmd 'gcloud'
-  if (not skip_dns) { cf_verify_zone $cf_zone }
+  if (not skip_dns) {
+    var zone_id = cf_verify_zone(cf_zone)
+    if (zone_id === '') { die "missing zone id in Cloudflare response for ${cf_zone}" }
+  }
   gcloud compute instances start $instance --zone=$zone
   var ip = $(gcloud compute instances describe $instance --zone=$zone --format='value(networkInterfaces[0].accessConfigs[0].natIP)').trim()
   if (ip === '') { die "GCE instance ${instance} has no external IP after start" }
   echo "GCE instance ${instance} is running at ${ip}"
   if (not skip_dns) {
-    cf_update_dns (cf_zone, ip)
+    var domains = PROD_DOMAINS
+    if (gcp_dns_host !== '') { setvar domains = PROD_DOMAINS ++ [gcp_dns_host] }
+    cf_update_dns (cf_zone, ip, domains)
     sync_worker_mode ('FAILOVER', gce_ip=ip)
   }
 }
 
-proc cmd_down(; instance, zone, cf_zone, sbc_host, skip_dns, target_ip) {
+proc cmd_down(; instance, zone, cf_zone, sbc_host, gcp_dns_host, skip_dns, target_ip) {
   require_cmd 'gcloud'
   var ip = target_ip
   if (not skip_dns) {
-    cf_verify_zone $cf_zone
+    call cf_verify_zone(cf_zone)
     if (ip !== '') {
       if (not is_ipv4(ip)) { die "invalid IPv4 address for --ip: ${ip}" }
     } else {
@@ -259,7 +278,10 @@ proc cmd_down(; instance, zone, cf_zone, sbc_host, skip_dns, target_ip) {
   gcloud compute instances stop $instance --zone=$zone
   echo "GCE instance ${instance} stopped"
   if (skip_dns) { return }
-  cf_update_dns (cf_zone, ip)
+  cf_update_dns (cf_zone, ip, PROD_DOMAINS)
+  if (gcp_dns_host !== '') {
+    cf_update_dns (cf_zone, GCP_PARKED_IP, [gcp_dns_host])
+  }
   sync_worker_mode ('NORMAL')
 }
 
@@ -270,6 +292,7 @@ proc main(; argv) {
   var zone = resolve_gcp_config('GCP_ZONE', 'instance_zone', 'asia-northeast2-a')
   var cf_zone = get(ENV, 'CF_ZONE', 't3u.uk')
   var sbc_host = get(ENV, 'SBC_DNS_HOST', 'torii-chan-sbc.t3u.uk')
+  var gcp_dns_host = get(ENV, 'GCP_DNS_HOST', 'torii-chan-gcp.t3u.uk').trim()
   var subcmd = argv[0]
   var rest = argv[1:]
   if (subcmd === 'auto') {
@@ -304,13 +327,13 @@ proc main(; argv) {
   case (subcmd) {
     ('status') {
       if (skip_dns or target_ip !== '') { die 'status takes no options' }
-      cmd_status (instance, zone, sbc_host)
+      cmd_status (instance, zone, sbc_host, gcp_dns_host)
     }
     ('up') {
       if (target_ip !== '') { die '--ip is only valid for down' }
-      cmd_up (instance, zone, cf_zone, skip_dns)
+      cmd_up (instance, zone, cf_zone, gcp_dns_host, skip_dns)
     }
-    ('down') { cmd_down (instance, zone, cf_zone, sbc_host, skip_dns, target_ip) }
+    ('down') { cmd_down (instance, zone, cf_zone, sbc_host, gcp_dns_host, skip_dns, target_ip) }
     (else) { usage (to_stderr=true); exit 2 }
   }
 }

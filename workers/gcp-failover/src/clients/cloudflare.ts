@@ -3,11 +3,18 @@ import { isRecord } from "../types.ts";
 import type { WorkerEnv } from "../types.ts";
 
 const zoneIdCache = new Map<string, string>();
+const DEFAULT_GCP_DNS_HOST = "torii-chan-gcp.t3u.uk";
+// RFC 5737 TEST-NET-1 avoids Cloudflare's 1800s SOA NXDOMAIN negative caching. Keep in sync with scripts/gcp/failover.ysh.
+export const GCP_PARKED_IP = "192.0.2.1";
 
 interface CfApiInit {
   method?: string;
   body?: string;
   headers?: Record<string, string>;
+}
+
+export function gcpDnsHost(env: WorkerEnv): string {
+  return env.GCP_DNS_HOST?.trim() || DEFAULT_GCP_DNS_HOST;
 }
 
 export function prodDomains(env: WorkerEnv): string[] {

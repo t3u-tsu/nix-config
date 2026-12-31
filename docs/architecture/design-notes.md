@@ -16,16 +16,16 @@ NixOS は単一値 (真偽値・文字列・数値など) のオプションへ�
 ```nix
 # nixos/profiles/tower-server/default.nix
 my.services.emergencySsh.enable = lib.mkDefault true;
-# hosts/torii-chan/installer-common.nix
+# hosts/torii-chan-sbc/installer-common.nix
 my.services.emergencySsh.enable = lib.mkForce false;
 ```
 
 ## `variants` による起動媒体・プラットフォームの切替
 
-- [lib/fleet.nix](../../lib/fleet.nix) の `hosts` に `variants` を定義すると (`torii-chan` の `sd-installer`, `hdd`, `sd`)，[flake/hosts.nix](../../flake/hosts.nix) の `mkHostConfigs` が `<hostname>-<variant>` の `nixosConfiguration` を生成する．
+- [lib/fleet.nix](../../lib/fleet.nix) の `hosts` に `variants` を定義すると (`torii-chan-sbc` の `sd-installer`, `hdd`, `sd`)，[flake/hosts.nix](../../flake/hosts.nix) の `mkHostConfigs` が `<hostname>-<variant>` の `nixosConfiguration` を生成する．
 - `system` 等の単一属性は媒体・プラットフォームごとに 1 つに決まるため variant 側で上書きし，`extraModules` は `(host.extraModules or []) ++ (variant.extraModules or [])` で追記する．
-- `torii-chan` の variants は SBC 起動媒体 (`sd-installer`, `hdd`, `sd`) のみを扱うため，[hosts/torii-chan/sbc.nix](../../hosts/torii-chan/sbc.nix) はホスト直下には置かず，各 variant の `extraModules` にファイルシステム差分 ([fs-hdd.nix](../../hosts/torii-chan/fs-hdd.nix), [fs-sd.nix](../../hosts/torii-chan/fs-sd.nix)) と合わせて渡す．非 SBC の `torii-chan-gcp` は [hosts/torii-chan-gcp/default.nix](../../hosts/torii-chan-gcp/default.nix) の独立ホストとして管理する．
-- [nixos/profiles/sbc/default.nix](../../nixos/profiles/sbc/default.nix) は `fleet` の `profile` には指定せず，[hosts/torii-chan/sbc.nix](../../hosts/torii-chan/sbc.nix) から制約モジュールとして import する．ハードウェア制約をロール (`gateway` 等) と分離し，プロファイルの組み合わせ増加を防ぐためである．
+- `torii-chan-sbc` の variants は SBC 起動媒体 (`sd-installer`, `hdd`, `sd`) のみを扱うため，[hosts/torii-chan-sbc/sbc.nix](../../hosts/torii-chan-sbc/sbc.nix) はホスト直下には置かず，各 variant の `extraModules` にファイルシステム差分 ([fs-hdd.nix](../../hosts/torii-chan-sbc/fs-hdd.nix), [fs-sd.nix](../../hosts/torii-chan-sbc/fs-sd.nix)) と合わせて渡す．非 SBC の `torii-chan-gcp` は [hosts/torii-chan-gcp/default.nix](../../hosts/torii-chan-gcp/default.nix) の独立ホストとして管理する．
+- [nixos/profiles/sbc/default.nix](../../nixos/profiles/sbc/default.nix) は `fleet` の `profile` には指定せず，[hosts/torii-chan-sbc/sbc.nix](../../hosts/torii-chan-sbc/sbc.nix) から制約モジュールとして import する．ハードウェア制約をロール (`gateway` 等) と分離し，プロファイルの組み合わせ増加を防ぐためである．
 
 ## 外部オーバーレイの局所適用と `pkgs/by-name`
 
@@ -53,6 +53,8 @@ my.services.emergencySsh.enable = lib.mkForce false;
 | `hosts` | [flake/hosts.nix](../../flake/hosts.nix) | ビルド対象 (`nixosConfigurations`) と `variants` の定義 |
 | `nebula` | [nixos/networking/nebula.nix](../../nixos/networking/nebula.nix), [nixos/services/gateway/firewall.nix](../../nixos/services/gateway/firewall.nix), [scripts/nebula/lib/fleet.ysh](../../scripts/nebula/lib/fleet.ysh) | Nebula サブネットおよび参加ノード台帳 (`nodes` / `fleet`) |
 | `deploy` | [scripts/deploy/deploy.ysh](../../scripts/deploy/deploy.ysh) | デプロイ対象と実行順 (`order` / `targets`) |
+
+`nebula` は参加ノードの `block`・`octet` から IP を導出し，第 3 オクテットの役割ブロック (64..127)，IP 重複，`allowedNebulaGroups` 外のグループ，Lighthouse の `endpoint` 欠落を評価時に検査する．CA 証明書は `-groups` を付けずに発行するため，新しいグループは `allowedNebulaGroups` に追加し，対象ノードの証明書だけを既存 CA で再署名すれば CA 全体の再発行なしに導入できる．
 
 ## 関連ドキュメント
 

@@ -18,7 +18,7 @@ const SYSTEM_ARCH = {
 }
 
 proc usage() {
-  echo 'Usage: ysh scripts/deploy/deploy.ysh <list | switch | test | boot | dry-activate | build> [host] [--flake <path>] [--] [nixos-rebuild args...]'
+  echo 'Usage: ysh scripts/deploy/deploy.ysh <list | switch | test | boot | dry-activate | build> [host] [--cf] [--flake <path>] [--] [nixos-rebuild args...]'
   echo 'Environment: FLAKE=<path> (default: repo root), DEPLOY_SKIP_ARCH_CHECK=1 (skip remote uname -m check), DEPLOY_SKIP_CONFIG_CHECK=1 (skip /etc/nixos-config-name check)'
 }
 
@@ -52,11 +52,16 @@ proc list_hosts(; deploy) {
   echo 'Allowlisted remote deploy hosts:'
   for name in (order) {
     var entry = get(targets, name, {})
-    echo "  ${name} -> $[get(entry, 'target')]"
+    var cf_target = get(entry, 'cfTarget', '')
+    if (cf_target === '') {
+      echo "  ${name} -> $[get(entry, 'target')]"
+    } else {
+      echo "  ${name} -> $[get(entry, 'target')] (cf: ${cf_target})"
+    }
   }
 }
 
-proc verify_remote_target(; host, target, system, skip_arch, skip_config) {
+proc verify_remote_target(; host, target, system, skip_arch, skip_config, connect_timeout=10) {
   var expected = ''
   if (not skip_arch) {
     setvar expected = get(SYSTEM_ARCH, system, '')
@@ -68,7 +73,7 @@ proc verify_remote_target(; host, target, system, skip_arch, skip_config) {
   var probe = ''
   shopt --unset verbose_errexit {
     try {
-      setvar probe = $(ssh -o BatchMode=yes -o ConnectTimeout=10 $target $remote_probe)
+      setvar probe = $(ssh -o BatchMode=yes -o ConnectTimeout=${connect_timeout} $target $remote_probe)
     }
   }
   if failed {
@@ -109,6 +114,7 @@ proc verify_remote_target(; host, target, system, skip_arch, skip_config) {
 
 proc main(; argv) {
   var flake = get(ENV, 'FLAKE', '')
+  var use_cf = false
   var positionals = []
   var i = 0
   var argc = len(argv)
@@ -117,6 +123,8 @@ proc main(; argv) {
     if (arg === '--') {
       call positionals->extend(argv[i + 1:])
       break
+    } elif (arg === '--cf') {
+      setvar use_cf = true
     } elif (arg === '--flake') {
       if (i + 1 >= argc) {
         die '--flake requires a path'
@@ -177,6 +185,12 @@ proc main(; argv) {
 
   var passthrough = positionals[2:]
   var target = get(entry, 'target')
+  if (use_cf) {
+    setvar target = get(entry, 'cfTarget', '')
+    if (target === '') {
+      die "host '${host}' has no cfTarget configured for --cf deployment"
+    }
+  }
   var extra = get(entry, 'extra', [])
   var cmd = []
   if (action === 'build') {
@@ -185,7 +199,11 @@ proc main(; argv) {
     var skip_arch = get(ENV, 'DEPLOY_SKIP_ARCH_CHECK', '') === '1'
     var skip_config = get(ENV, 'DEPLOY_SKIP_CONFIG_CHECK', '') === '1'
     if (not (skip_arch and skip_config)) {
-      verify_remote_target (host, target, get(entry, 'system', ''), skip_arch, skip_config)
+      var connect_timeout = 10
+      if (use_cf) {
+        setvar connect_timeout = 30
+      }
+      verify_remote_target (host, target, get(entry, 'system', ''), skip_arch, skip_config, connect_timeout)
     }
     setvar cmd = [
       'nixos-rebuild', action,

@@ -1,6 +1,5 @@
-# nebula0: subnet 10.0.0.0/24, UDP 4242 on the Lighthouse/Relay (torii-chan).
-# The Lighthouse is advertised as torii-chan.t3u.uk:4242; DDNS failover between the
-# SBC and the GCP failover instance lets peers reconnect without reconfiguration.
+# nebula0: subnet 10.115.64.0/18, UDP 4242 on redundant Lighthouses/Relays
+# (torii-chan-sbc, torii-chan-gcp).
 
 { config, lib, ... }:
 
@@ -15,7 +14,6 @@ let
   inboundRules = [
     {
       proto = "icmp";
-      port = "any";
       host = "any";
     }
   ]
@@ -42,15 +40,8 @@ in
     ip = lib.mkOption {
       type = lib.types.str;
       default = if nodeInfo != null then nodeInfo.ip else "";
-      example = "10.0.0.1";
-      description = "Nebula IP of this node (must be within the CA network).";
-    };
-
-    groups = lib.mkOption {
-      type = lib.types.listOf lib.types.str;
-      default = if nodeInfo != null then nodeInfo.groups else [ ];
-      example = [ "mgmt" ];
-      description = "Nebula groups this node belongs to (zone separation).";
+      example = "10.115.64.1";
+      description = "Nebula IP of this node (must match the signed certificate).";
     };
 
     mtu = lib.mkOption {
@@ -67,29 +58,37 @@ in
     isLighthouse = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Whether this node is a Lighthouse (torii-chan).";
+      description = "Whether this node is a Lighthouse.";
     };
 
     isRelay = lib.mkOption {
       type = lib.types.bool;
       default = false;
-      description = "Whether this node is a Relay (torii-chan).";
+      description = "Whether this node is a Relay.";
     };
 
-    lighthouse = lib.mkOption {
-      type = lib.types.str;
-      default = fleet.nodes.torii-chan.ip;
-      description = "Nebula IP of the Lighthouse (torii-chan).";
+    lighthouses = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = fleet.lighthouseIps;
+      description = "Nebula IPs of the Lighthouses.";
+    };
+
+    relays = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = fleet.lighthouseIps;
+      description = "Nebula IPs of the Relays.";
+    };
+
+    staticHostMap = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.listOf lib.types.str);
+      default = fleet.lighthouseEndpoints;
+      description = "Mapping of Lighthouse Nebula IPs to their public host:port endpoints.";
     };
 
     advertiseAddrs = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [ "torii-chan.t3u.uk:4242" ];
-      description = ''
-        Addresses the Lighthouse advertises to clients (used to establish P2P).
-        SBC/GCP failover is seamless: DDNS points the hostname at the active
-        public IP, so peers reconnect without reconfiguration.
-      '';
+      default = lib.optional (nodeInfo != null && nodeInfo ? endpoint) nodeInfo.endpoint;
+      description = "Addresses this Lighthouse advertises to peers.";
     };
 
     blocklist = lib.mkOption {
@@ -125,7 +124,7 @@ in
             host = lib.mkOption {
               type = lib.types.nullOr lib.types.str;
               default = null;
-              description = "Allow only from this Nebula IP.";
+              description = "Allow only from this Nebula certificate node name (use cidr for IP ranges).";
             };
             cidr = lib.mkOption {
               type = lib.types.nullOr lib.types.str;
@@ -148,13 +147,12 @@ in
       cert = ../../hosts/${cfg.nodeName}/nebula.crt;
       key = config.age.secrets.nebula_key.path;
 
-      lighthouses = lib.optional (!cfg.isLighthouse) cfg.lighthouse;
+      lighthouses = if cfg.isLighthouse then [ ] else cfg.lighthouses;
 
-      relays = lib.optional (!cfg.isRelay) cfg.lighthouse;
+      relays = if cfg.isLighthouse then [ ] else lib.optionals (!cfg.isRelay) cfg.relays;
 
-      staticHostMap = lib.optionalAttrs (!cfg.isLighthouse) {
-        "${cfg.lighthouse}" = cfg.advertiseAddrs;
-      };
+      staticHostMap =
+        if cfg.isLighthouse then lib.removeAttrs cfg.staticHostMap [ cfg.ip ] else cfg.staticHostMap;
 
       tun.device = networkName;
 
@@ -175,15 +173,21 @@ in
       };
 
       settings = {
-        inherit (cfg) ip groups;
         tun.mtu = cfg.mtu;
         pki.blocklist = cfg.blocklist;
+        static_map = {
+          cadence = "30s";
+          lookup_timeout = "5s";
+          network = "ip4";
+        };
         punchy = {
           punch = true;
           respond = true;
         };
       }
-      // lib.optionalAttrs cfg.isLighthouse { advertise_addrs = cfg.advertiseAddrs; };
+      // lib.optionalAttrs cfg.isLighthouse {
+        lighthouse.advertise_addrs = cfg.advertiseAddrs;
+      };
     };
 
     networking.firewall.trustedInterfaces = [ networkName ];

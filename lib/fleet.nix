@@ -1,6 +1,6 @@
 let
   defaultUser = "t3u";
-  nebulaPrefix = "10.0.0";
+  nebulaPrefix = "10.115";
 
   hosts = {
     shosoin-tan = {
@@ -8,10 +8,11 @@ let
       profile = "tower-server";
       sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC2/G7hPzedL0Tzr35StyOaZZjwBZMFuhIeAbwFxf5HF";
       nebula = {
-        octet = 4;
+        block = 70;
+        octet = 3;
         groups = [
-          "mgmt"
-          "app"
+          "backup-client"
+          "minecraft"
         ];
       };
     };
@@ -20,8 +21,9 @@ let
       profile = "tower-server";
       sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJVL9zWhWDBJNs7J14zAD+FHK5sHOcaFSP8p8EFaY1CI";
       nebula = {
-        octet = 3;
-        groups = [ "mgmt" ];
+        block = 70;
+        octet = 2;
+        groups = [ "backup-target" ];
       };
     };
     sando-kun = {
@@ -29,8 +31,9 @@ let
       profile = "tower-server";
       sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAMe7717AIRVTyKqmOBy3Vl7Hv+t1W8mDCPgsz48HVcj";
       nebula = {
-        octet = 2;
-        groups = [ "mgmt" ];
+        block = 70;
+        octet = 1;
+        groups = [ ];
       };
     };
     BrokenPC = {
@@ -38,11 +41,9 @@ let
       profile = "desktop";
       sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEI2kHd047FDJgmNaLSiCM0m2ZrXFnGsTa21n9i0q9lE";
       nebula = {
-        octet = 100;
-        groups = [
-          "mgmt"
-          "app"
-        ];
+        block = 100;
+        octet = 1;
+        groups = [ "admin" ];
       };
     };
     x1c7 = {
@@ -50,46 +51,45 @@ let
       profile = "desktop";
       sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDEWwvK68f2ofCLbl6W1v5O7dL5Xe9YGhK7HS5aX+2rZ";
       nebula = {
-        octet = 101;
-        groups = [
-          "mgmt"
-          "app"
-        ];
+        block = 100;
+        octet = 2;
+        groups = [ "admin" ];
       };
     };
 
-    torii-chan = {
+    torii-chan-sbc = {
       profile = "gateway";
       sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIODzxyWE9uLqb2HNTmzvVUgo0s4GCMewp/XjloXXU469";
-      emergencySshHost = "torii-chan-sbc.099102.xyz";
       nebula = {
+        block = 64;
         octet = 1;
-        groups = [ "mgmt" ];
+        groups = [ "gateway" ];
+        endpoint = "torii-chan-sbc.t3u.uk:4242";
       };
       variants = {
         sd-installer = {
           system = "aarch64-linux";
           deployMode = "installer";
           extraModules = [
-            ../hosts/torii-chan/sd-installer.nix
-            ../hosts/torii-chan/sbc.nix
-            ../hosts/torii-chan/fs-sd.nix
+            ../hosts/torii-chan-sbc/sd-installer.nix
+            ../hosts/torii-chan-sbc/sbc.nix
+            ../hosts/torii-chan-sbc/fs-sd.nix
           ];
         };
         hdd = {
           system = "aarch64-linux";
           deployMode = "ssh";
           extraModules = [
-            ../hosts/torii-chan/sbc.nix
-            ../hosts/torii-chan/fs-hdd.nix
+            ../hosts/torii-chan-sbc/sbc.nix
+            ../hosts/torii-chan-sbc/fs-hdd.nix
           ];
         };
         sd = {
           system = "aarch64-linux";
           deployMode = "ssh";
           extraModules = [
-            ../hosts/torii-chan/sbc.nix
-            ../hosts/torii-chan/fs-sd.nix
+            ../hosts/torii-chan-sbc/sbc.nix
+            ../hosts/torii-chan-sbc/fs-sd.nix
           ];
         };
       };
@@ -100,8 +100,22 @@ let
       profile = "gateway";
       deployMode = "gcp-image";
       sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHYebLgNpLSzK7TDGnm0d86wOMFTAynw6biTXMPe4Kt6";
+      nebula = {
+        block = 64;
+        octet = 2;
+        groups = [ "gateway" ];
+        endpoint = "torii-chan-gcp.t3u.uk:4242";
+      };
     };
   };
+
+  allowedNebulaGroups = [
+    "admin"
+    "gateway"
+    "backup-target"
+    "backup-client"
+    "minecraft"
+  ];
 
   nebulaHostNames = builtins.filter (name: hosts.${name} ? nebula) (builtins.attrNames hosts);
 
@@ -109,20 +123,69 @@ let
     map (name: {
       inherit name;
       value = hosts.${name}.nebula // {
-        ip = "${nebulaPrefix}.${toString hosts.${name}.nebula.octet}";
+        ip = "${nebulaPrefix}.${toString hosts.${name}.nebula.block}.${
+          toString hosts.${name}.nebula.octet
+        }";
       };
     }) nebulaHostNames
   );
 
+  nebulaNodeList = builtins.attrValues nebulaNodes;
+
+  nebulaAddressingValid = builtins.all (
+    node:
+    builtins.isInt node.block
+    && node.block >= 64
+    && node.block <= 127
+    && builtins.isInt node.octet
+    && node.octet >= 1
+    && node.octet <= 254
+  ) nebulaNodeList;
+
+  nebulaIps = map (node: node.ip) nebulaNodeList;
+
+  nebulaIpsUnique =
+    builtins.length nebulaIps == builtins.length (
+      builtins.attrNames (
+        builtins.listToAttrs (
+          map (ip: {
+            name = ip;
+            value = true;
+          }) nebulaIps
+        )
+      )
+    );
+
+  nebulaGroupsValid = builtins.all (
+    node: builtins.all (group: builtins.elem group allowedNebulaGroups) node.groups
+  ) nebulaNodeList;
+
   nebulaDomain = "internal";
-  nebulaLighthouses = [ "torii-chan" ];
+  nebulaLighthouses = [
+    "torii-chan-sbc"
+    "torii-chan-gcp"
+  ];
+
+  nebulaLighthousesValid = builtins.all (
+    name:
+    nebulaNodes ? ${name}
+    && nebulaNodes.${name} ? endpoint
+    && builtins.isString nebulaNodes.${name}.endpoint
+    && nebulaNodes.${name}.endpoint != ""
+  ) nebulaLighthouses;
 
   nebula = {
     prefix = nebulaPrefix;
-    subnet = "${nebulaPrefix}.0/24";
+    subnet = "${nebulaPrefix}.64.0/18";
     domain = nebulaDomain;
     lighthouses = nebulaLighthouses;
     lighthouseIps = map (name: nebulaNodes.${name}.ip) nebulaLighthouses;
+    lighthouseEndpoints = builtins.listToAttrs (
+      map (name: {
+        name = nebulaNodes.${name}.ip;
+        value = [ nebulaNodes.${name}.endpoint ];
+      }) nebulaLighthouses
+    );
     nodes = nebulaNodes;
     fleet = builtins.attrValues (builtins.mapAttrs (name: info: info // { inherit name; }) nebulaNodes);
   };
@@ -133,7 +196,7 @@ let
     "sando-kun"
     "BrokenPC"
     "x1c7"
-    "torii-chan"
+    "torii-chan-sbc"
     "torii-chan-gcp"
   ];
 
@@ -192,6 +255,7 @@ let
         mode = "ssh";
         inherit (entry) system;
         target = "${entry.username}@${entry.hostName}.${nebula.domain}";
+        cfTarget = "${entry.hostName}-cf";
         extra = [ ];
       }
     else if entry.deployMode == "gcp-image" then
@@ -224,6 +288,14 @@ let
   );
 in
 assert hostOrderValid || throw "lib/fleet.nix: hostOrder must match hosts with no duplicates";
+assert
+  nebulaAddressingValid || throw "lib/fleet.nix: Nebula block must be in 64..127 and octet in 1..254";
+assert nebulaIpsUnique || throw "lib/fleet.nix: Nebula node IPs must be unique";
+assert
+  nebulaGroupsValid || throw "lib/fleet.nix: Nebula node groups must be in allowedNebulaGroups";
+assert
+  nebulaLighthousesValid
+  || throw "lib/fleet.nix: every Nebula lighthouse must exist in nebulaNodes with an endpoint";
 {
   inherit defaultUser hosts nebula;
   hostNames = hostOrder;

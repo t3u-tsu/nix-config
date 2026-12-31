@@ -351,29 +351,35 @@ proc main() {
       var fleet = null
       assert [nix_eval_json_file('lib/fleet.nix', &fleet, attr='nebula')]
       assert [type(fleet) === 'Dict']
-      assert [fleet.subnet === '10.0.0.0/24']
+      assert [fleet.subnet === '10.115.64.0/18']
       assert [fleet.domain === 'internal']
-      assert [fleet.lighthouseIps[0] === '10.0.0.1']
+      assert [fleet.lighthouseIps[0] === '10.115.64.1']
+      var fleet_ips = []
+      for node in (get(fleet, 'fleet', [])) {
+        call fleet_ips->append(node.ip)
+      }
+      assert [fleet_ips.indexOf('10.115.64.2') >= 0]
       assert [len(get(fleet, 'fleet', [])) > 0]
 
       var deploy = null
       assert [nix_eval_json_file('lib/fleet.nix', &deploy, attr='deploy')]
       assert [type(deploy) === 'Dict']
-      assert [join(deploy.order, ',') === 'shosoin-tan,kagutsuchi-sama,sando-kun,torii-chan-hdd,torii-chan-sd']
+      assert [join(deploy.order, ',') === 'shosoin-tan,kagutsuchi-sama,sando-kun,torii-chan-sbc-hdd,torii-chan-sbc-sd']
       assert [len(deploy.targets) === 9]
       assert [deploy.targets['shosoin-tan'].target === 't3u@shosoin-tan.internal']
-      assert [deploy.targets['torii-chan-hdd'].mode === 'ssh']
-      assert [len(deploy.targets['torii-chan-hdd'].extra) === 0]
+      assert [deploy.targets['torii-chan-sbc-hdd'].mode === 'ssh']
+      assert [len(deploy.targets['torii-chan-sbc-hdd'].extra) === 0]
       assert [deploy.targets['BrokenPC'].mode === 'local']
       assert [deploy.targets['torii-chan-gcp'].mode === 'gcp-image']
-      assert [deploy.targets['torii-chan-sd-installer'].mode === 'installer']
+      assert [deploy.targets['torii-chan-sbc-sd-installer'].mode === 'installer']
     }
 
     run_case 'deploy.ysh: SSOT list, errors, flake validation, and mocked commands' {
+      source scripts/lib/common.ysh
       var list_res = io.captureAll(^(ysh scripts/deploy/deploy.ysh list))
       assert [list_res.status === 0]
       assert [list_res.stdout.contains('shosoin-tan -> t3u@shosoin-tan.internal')]
-      assert [list_res.stdout.contains('torii-chan-hdd -> t3u@torii-chan.internal')]
+      assert [list_res.stdout.contains('torii-chan-sbc-hdd -> t3u@torii-chan-sbc.internal (cf: torii-chan-sbc-cf)')]
       assert [not list_res.stdout.contains('BrokenPC')]
 
       var help_res = io.captureAll(^(ysh scripts/deploy/deploy.ysh --help))
@@ -384,7 +390,7 @@ proc main() {
       assert [gcp_res.status === 1]
       assert [gcp_res.stderr.contains("torii-chan-gcp is deployed via 'just gcp deploy-image'")]
 
-      var installer_res = io.captureAll(^(ysh scripts/deploy/deploy.ysh switch torii-chan-sd-installer))
+      var installer_res = io.captureAll(^(ysh scripts/deploy/deploy.ysh switch torii-chan-sbc-sd-installer))
       assert [installer_res.status === 1]
       assert [installer_res.stderr.contains('installer image')]
 
@@ -396,7 +402,7 @@ proc main() {
       assert [unknown_res.status === 1]
       assert [unknown_res.stderr.contains("host 'nonexistent-host' is not allowlisted for remote deployment")]
       assert [unknown_res.stderr.contains('shosoin-tan')]
-      assert [unknown_res.stderr.contains('torii-chan-sd')]
+      assert [unknown_res.stderr.contains('torii-chan-sbc-sd')]
 
       var missing_flake = io.captureAll(^(ysh scripts/deploy/deploy.ysh switch shosoin-tan --flake))
       assert [missing_flake.status === 1]
@@ -435,6 +441,9 @@ proc main() {
 
       var mock_ssh = r'''
         #!/bin/sh
+        if [ -n "${MOCK_SSH_ARGS_LOG:-}" ]; then
+          printf '%s\n' "$*" >> "${MOCK_SSH_ARGS_LOG}"
+        fi
         if [ -n "${MOCK_SSH_FAIL:-}" ]; then
           exit "${MOCK_SSH_FAIL}"
         fi
@@ -458,13 +467,31 @@ proc main() {
       assert [switch_res.stdout.contains('t3u@shosoin-tan.internal')]
       assert [switch_res.stdout.contains('--flag-after-dash')]
 
-      var sbc_res = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=aarch64 ysh scripts/deploy/deploy.ysh switch torii-chan-hdd))
+      var sbc_ssh_log = "${_tmp_dir}/sbc-ssh.log"
+      var sbc_res = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=aarch64 "MOCK_SSH_ARGS_LOG=${sbc_ssh_log}" ysh scripts/deploy/deploy.ysh switch torii-chan-sbc-hdd))
       assert [sbc_res.status === 0]
+      assert [sbc_res.stdout.contains('--target-host')]
+      assert [sbc_res.stdout.contains('t3u@torii-chan-sbc.internal')]
       assert [not sbc_res.stdout.contains('--option')]
       assert [not sbc_res.stdout.contains(u'\nsandbox\n')]
       assert [not sbc_res.stdout.contains('filter-syscalls')]
+      var sbc_ssh_text = read_file(sbc_ssh_log)
+      assert [sbc_ssh_text !== null]
+      assert [sbc_ssh_text.contains('-o ConnectTimeout=10')]
+      assert [sbc_ssh_text.contains(' t3u@torii-chan-sbc.internal ')]
 
-      var arch_mismatch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 ysh scripts/deploy/deploy.ysh switch torii-chan-hdd))
+      var cf_ssh_log = "${_tmp_dir}/cf-ssh.log"
+      var cf_res = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=aarch64 "MOCK_SSH_ARGS_LOG=${cf_ssh_log}" ysh scripts/deploy/deploy.ysh switch torii-chan-sbc-hdd --cf))
+      assert [cf_res.status === 0]
+      assert [cf_res.stdout.contains('--target-host')]
+      assert [cf_res.stdout.contains('torii-chan-sbc-cf')]
+      assert [not cf_res.stdout.contains('t3u@torii-chan-sbc.internal')]
+      var cf_ssh_text = read_file(cf_ssh_log)
+      assert [cf_ssh_text !== null]
+      assert [cf_ssh_text.contains('-o ConnectTimeout=30')]
+      assert [cf_ssh_text.contains(' torii-chan-sbc-cf ')]
+
+      var arch_mismatch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 ysh scripts/deploy/deploy.ysh switch torii-chan-sbc-hdd))
       assert [arch_mismatch.status === 1]
       assert [arch_mismatch.stderr.contains('architecture mismatch')]
 
@@ -472,29 +499,29 @@ proc main() {
       assert [config_match.status === 0]
       assert [not config_match.stderr.contains('WARNING')]
 
-      var config_mismatch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 MOCK_SSH_CONFIG_NAME=torii-chan-hdd ysh scripts/deploy/deploy.ysh switch shosoin-tan))
+      var config_mismatch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 MOCK_SSH_CONFIG_NAME=torii-chan-sbc-hdd ysh scripts/deploy/deploy.ysh switch shosoin-tan))
       assert [config_mismatch.status === 1]
       assert [config_mismatch.stderr.contains('config name mismatch')]
       assert [config_mismatch.stderr.contains("expected 'shosoin-tan'")]
-      assert [config_mismatch.stderr.contains("got 'torii-chan-hdd'")]
+      assert [config_mismatch.stderr.contains("got 'torii-chan-sbc-hdd'")]
 
       var config_missing = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 MOCK_SSH_CONFIG_MISSING=1 ysh scripts/deploy/deploy.ysh switch shosoin-tan))
       assert [config_missing.status === 0]
       assert [config_missing.stderr.contains('WARNING')]
       assert [config_missing.stderr.contains('/etc/nixos-config-name')]
 
-      var config_skip = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 MOCK_SSH_CONFIG_NAME=torii-chan-hdd DEPLOY_SKIP_CONFIG_CHECK=1 ysh scripts/deploy/deploy.ysh switch shosoin-tan))
+      var config_skip = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 MOCK_SSH_CONFIG_NAME=torii-chan-sbc-hdd DEPLOY_SKIP_CONFIG_CHECK=1 ysh scripts/deploy/deploy.ysh switch shosoin-tan))
       assert [config_skip.status === 0]
 
-      var config_skip_arch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=aarch64 MOCK_SSH_CONFIG_NAME=torii-chan-hdd DEPLOY_SKIP_CONFIG_CHECK=1 ysh scripts/deploy/deploy.ysh switch shosoin-tan))
+      var config_skip_arch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=aarch64 MOCK_SSH_CONFIG_NAME=torii-chan-sbc-hdd DEPLOY_SKIP_CONFIG_CHECK=1 ysh scripts/deploy/deploy.ysh switch shosoin-tan))
       assert [config_skip_arch.status === 1]
       assert [config_skip_arch.stderr.contains('architecture mismatch')]
 
-      var skip_arch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 DEPLOY_SKIP_ARCH_CHECK=1 ysh scripts/deploy/deploy.ysh switch torii-chan-hdd))
+      var skip_arch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=x86_64 DEPLOY_SKIP_ARCH_CHECK=1 ysh scripts/deploy/deploy.ysh switch torii-chan-sbc-hdd))
       assert [skip_arch.status === 0]
-      assert [skip_arch.stdout.contains('t3u@torii-chan.internal')]
+      assert [skip_arch.stdout.contains('t3u@torii-chan-sbc.internal')]
 
-      var skip_arch_config_mismatch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=aarch64 MOCK_SSH_CONFIG_NAME=torii-chan-hdd DEPLOY_SKIP_ARCH_CHECK=1 ysh scripts/deploy/deploy.ysh switch shosoin-tan))
+      var skip_arch_config_mismatch = io.captureAll(^(env "PATH=${test_path}" MOCK_SSH_ARCH=aarch64 MOCK_SSH_CONFIG_NAME=torii-chan-sbc-hdd DEPLOY_SKIP_ARCH_CHECK=1 ysh scripts/deploy/deploy.ysh switch shosoin-tan))
       assert [skip_arch_config_mismatch.status === 1]
       assert [skip_arch_config_mismatch.stderr.contains('config name mismatch')]
 
@@ -560,6 +587,84 @@ proc main() {
       assert [not legacy_out.stdout.contains('Status         :')]
       assert [not legacy_out.stdout.contains('Mode Duration  :')]
       assert [legacy_out.stdout.contains('Mode           : NORMAL')]
+    }
+
+    run_case 'failover.ysh: GCP_DNS_HOST guarding, failover update, and failback parking' {
+      source scripts/lib/common.ysh
+      var failover_bin = "${_tmp_dir}/failover-bin"
+      var failover_log_dir = "${_tmp_dir}/failover-logs"
+      mkdir -p $failover_bin $failover_log_dir
+
+      var fake_gcloud = r'''
+        #!/bin/sh
+        printf '%s\n' "$*" >> "$MOCK_GCLOUD_LOG"
+        case "$1 $2 $3" in
+          "compute instances start") exit 0 ;;
+          "compute instances stop") exit 0 ;;
+          "compute instances describe") printf '203.0.113.10\n'; exit 0 ;;
+        esac
+        exit 0
+        '''
+      write --end '' -- $fake_gcloud > "${failover_bin}/gcloud"
+      chmod +x "${failover_bin}/gcloud"
+
+      var fake_cf = r'''
+        #!/bin/sh
+        printf '%s\n' "$*" >> "$MOCK_CF_LOG"
+        case "$1 $2" in
+          "zones list") printf '[{"id":"zone-test-1","name":"t3u.uk"}]\n' ;;
+          "dns records")
+            case "$3" in
+              list) printf '[{"id":"rec-existing"}]\n' ;;
+            esac
+            ;;
+        esac
+        exit 0
+        '''
+      write --end '' -- $fake_cf > "${failover_bin}/cf"
+      chmod +x "${failover_bin}/cf"
+
+      var fake_bw = r'''
+        #!/bin/sh
+        exit 1
+        '''
+      write --end '' -- $fake_bw > "${failover_bin}/bw"
+      chmod +x "${failover_bin}/bw"
+
+      var failover_path = "${failover_bin}:$[ENV.PATH]"
+
+      var empty_gcp_cf_log = "${failover_log_dir}/cf-empty-gcp.log"
+      var up_empty = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "PATH=${failover_path}" GCP_INSTANCE=torii-chan-gcp GCP_ZONE=zone-a "GCP_DNS_HOST=" "MOCK_GCLOUD_LOG=${failover_log_dir}/gcloud-empty-gcp.log" "MOCK_CF_LOG=${empty_gcp_cf_log}" ysh scripts/gcp/failover.ysh up))
+      assert [up_empty.status === 0]
+      var empty_gcp_cf_text = read_file(empty_gcp_cf_log)
+      assert [empty_gcp_cf_text.contains('--name torii-chan.t3u.uk --type A')]
+      assert [not empty_gcp_cf_text.contains('torii-chan-gcp.t3u.uk')]
+      assert [not empty_gcp_cf_text.contains('--name  --type')]
+
+      var up_cf_log = "${failover_log_dir}/cf-up.log"
+      var up = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "PATH=${failover_path}" GCP_INSTANCE=torii-chan-gcp GCP_ZONE=zone-a "MOCK_GCLOUD_LOG=${failover_log_dir}/gcloud-up.log" "MOCK_CF_LOG=${up_cf_log}" ysh scripts/gcp/failover.ysh up))
+      assert [up.status === 0]
+      var up_cf_text = read_file(up_cf_log)
+      assert [up_cf_text.contains('--name torii-chan-gcp.t3u.uk --type A')]
+      assert [up_cf_text.contains('"name":"torii-chan-gcp.t3u.uk","content":"203.0.113.10"')]
+
+      var down_cf_log = "${failover_log_dir}/cf-down.log"
+      var down = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "PATH=${failover_path}" GCP_INSTANCE=torii-chan-gcp GCP_ZONE=zone-a "MOCK_GCLOUD_LOG=${failover_log_dir}/gcloud-down.log" "MOCK_CF_LOG=${down_cf_log}" ysh scripts/gcp/failover.ysh down --ip 198.51.100.20))
+      assert [down.status === 0]
+      var down_cf_text = read_file(down_cf_log)
+      assert [down_cf_text.contains('--name torii-chan.t3u.uk --type A')]
+      assert [down_cf_text.contains('"name":"torii-chan.t3u.uk","content":"198.51.100.20"')]
+      assert [down_cf_text.contains('--name torii-chan-gcp.t3u.uk --type A')]
+      assert [down_cf_text.contains('"name":"torii-chan-gcp.t3u.uk","content":"192.0.2.1","ttl":60,"proxied":false')]
+      assert [down.stdout.contains('DNS updated: torii-chan-gcp.t3u.uk -> 192.0.2.1')]
+
+      var down_empty_cf_log = "${failover_log_dir}/cf-down-empty-gcp.log"
+      var down_empty = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "PATH=${failover_path}" GCP_INSTANCE=torii-chan-gcp GCP_ZONE=zone-a "GCP_DNS_HOST=" "MOCK_GCLOUD_LOG=${failover_log_dir}/gcloud-down-empty-gcp.log" "MOCK_CF_LOG=${down_empty_cf_log}" ysh scripts/gcp/failover.ysh down --ip 198.51.100.20))
+      assert [down_empty.status === 0]
+      var down_empty_cf_text = read_file(down_empty_cf_log)
+      assert [down_empty_cf_text.contains('--name torii-chan.t3u.uk --type A')]
+      assert [not down_empty_cf_text.contains('torii-chan-gcp.t3u.uk')]
+      assert [not down_empty_cf_text.contains('192.0.2.1')]
     }
 
     run_case 'restart-touchpad.ysh: uses common parent_dir' {
@@ -633,6 +738,9 @@ proc main() {
       chmod +x "${nebula_fake_bin}/script"
       var fake_nebula = r'''
         #!/bin/sh
+        if [ -n "$MOCK_NEBULA_LOG" ]; then
+          printf '%s\n' "$*" >> "$MOCK_NEBULA_LOG"
+        fi
         crt=""
         key=""
         while [ $# -gt 0 ]; do
@@ -660,18 +768,328 @@ proc main() {
       var nebula_fail_res = io.captureAll(^(write --end '' -- '' | env -u NEBULA_CA_PASSPHRASE "PATH=${nebula_fake_path}" ysh scripts/nebula/rotate-ca.ysh $nebula_fail_dir))
       assert [nebula_fail_res.status === 1]
       assert [file_exists("${nebula_fail_dir}/passphrase")]
-      var rotate_res = io.captureAll(^(env "NEBULA_CA_PASSPHRASE=test-passphrase" "PATH=${nebula_fake_path}" ysh scripts/nebula/rotate-ca.ysh $ca_dir))
+      var nebula_log = "${_tmp_dir}/nebula-calls.log"
+      var rotate_res = io.captureAll(^(env "NEBULA_CA_PASSPHRASE=test-passphrase" "PATH=${nebula_fake_path}" "MOCK_NEBULA_LOG=${nebula_log}" ysh scripts/nebula/rotate-ca.ysh $ca_dir))
       assert [rotate_res.status === 0]
       assert [$(stat -c '%a' $ca_dir).trim() === '700']
       assert [not path_exists("${ca_dir}/passphrase")]
       assert [file_exists("${ca_dir}/ca.crt")]
       assert [file_exists("${ca_dir}/ca.key")]
 
+      var ca_line = ''
+      var sando_line = ''
+      var signs_with_groups = 0
+      var signs_without_groups = 0
+      for line in (read_file(nebula_log).lines()) {
+        if (line.startsWith('ca ')) {
+          setvar ca_line = line
+        } elif (line.startsWith('sign ')) {
+          if (line.contains(' -groups ')) {
+            setvar signs_with_groups += 1
+          } else {
+            setvar signs_without_groups += 1
+          }
+          if (line.contains(' -name sando-kun ')) {
+            setvar sando_line = line
+          }
+        }
+      }
+      assert [ca_line !== '']
+      assert [ca_line.contains(' -networks 10.115.64.0/18')]
+      assert [not ca_line.contains(' -groups ')]
+      assert [sando_line !== '']
+      assert [sando_line.contains(' -networks ')]
+      assert [sando_line.contains('/18')]
+      assert [not sando_line.contains(' -groups ')]
+      assert [signs_without_groups >= 1]
+      assert [signs_with_groups >= 1]
+
       var nebula_key_file = "${_tmp_dir}/node.key"
       write -- 'plaintext-node-key' > $nebula_key_file
       var wipe_res = io.captureAll(^(ysh -c 'source scripts/nebula/import-secrets.ysh; var p = ARGV[0]; wipe_plaintext_file $p' -- $nebula_key_file))
       assert [wipe_res.status === 0]
       assert [not path_exists(nebula_key_file)]
+    }
+
+    run_case 'nebula rotate-ca.ysh: Bitwarden passphrase storage, rollback, and --no-bitwarden' {
+      source scripts/lib/common.ysh
+      var nbw_test_dir = "${_tmp_dir}/nebula-bw"
+      var nbw_mock_bin = "${nbw_test_dir}/bin"
+      mkdir -p $nbw_mock_bin
+
+      var nbw_mock = r'''
+        #!/bin/sh
+        if [ -n "$MOCK_BW_ARGV_LOG" ]; then
+          printf '%s\n' "$*" >> "$MOCK_BW_ARGV_LOG"
+        fi
+        if [ "$1" = "sync" ]; then
+          exit 0
+        fi
+        case "$1 $2" in
+          "status --raw")
+            printf '{"status":"unlocked"}\n'
+            ;;
+          "list folders")
+            if [ "${MOCK_BW_FAIL_LIST_FOLDERS:-0}" = 1 ]; then
+              exit 1
+            fi
+            if [ "${MOCK_BW_HAS_FOLDER:-0}" = 1 ]; then
+              printf '[{"id":"folder-1","name":"nix-config"}]\n'
+            else
+              printf '[]\n'
+            fi
+            ;;
+          "create folder")
+            raw=$(cat)
+            printf '%s' "$raw" > "$MOCK_BW_FOLDER_B64"
+            printf '%s' "$raw" | base64 -d > "$MOCK_BW_FOLDER_JSON"
+            if [ -n "$MOCK_BW_EVENT_LOG" ]; then printf 'bw create folder\n' >> "$MOCK_BW_EVENT_LOG"; fi
+            printf '{"id":"folder-1","name":"nix-config"}\n'
+            ;;
+          "list items")
+            if [ -n "$MOCK_BW_ITEMS_FILE" ] && [ -f "$MOCK_BW_ITEMS_FILE" ]; then
+              cat "$MOCK_BW_ITEMS_FILE"
+            else
+              printf '[]\n'
+            fi
+            ;;
+          "create item")
+            raw=$(cat)
+            printf '%s' "$raw" > "$MOCK_BW_ITEM_B64"
+            printf '%s' "$raw" | base64 -d > "$MOCK_BW_ITEM_JSON"
+            if [ -n "$MOCK_BW_EVENT_LOG" ]; then printf 'bw create item %s\n' "${MOCK_BW_NEW_ID:-new-item-1}" >> "$MOCK_BW_EVENT_LOG"; fi
+            printf '{"id":"%s","name":"nebula-ca-passphrase","folderId":"folder-1"}\n' "${MOCK_BW_NEW_ID:-new-item-1}"
+            ;;
+          "delete item")
+            if [ -n "$MOCK_BW_EVENT_LOG" ]; then printf 'bw delete item %s\n' "$3" >> "$MOCK_BW_EVENT_LOG"; fi
+            ;;
+          *)
+            exit 1
+            ;;
+        esac
+        '''
+      write --end '' -- $nbw_mock > "${nbw_mock_bin}/bw"
+      chmod +x "${nbw_mock_bin}/bw"
+
+      var nbw_fake_script = r'''
+        #!/bin/sh
+        while [ $# -gt 0 ]; do
+          if [ "$1" = "-c" ]; then
+            shift
+            cmd="$1"
+            shift
+          else
+            shift
+          fi
+        done
+        sh -c "$cmd"
+        '''
+      write --end '' -- $nbw_fake_script > "${nbw_mock_bin}/script"
+      chmod +x "${nbw_mock_bin}/script"
+
+      var nbw_fake_nebula = r'''
+        #!/bin/sh
+        if [ -n "$MOCK_NEBULA_LOG" ]; then
+          printf '%s\n' "$*" >> "$MOCK_NEBULA_LOG"
+        fi
+        if [ -n "$MOCK_BW_EVENT_LOG" ]; then
+          printf 'nebula %s\n' "$*" >> "$MOCK_BW_EVENT_LOG"
+        fi
+        case "$1" in
+          ca)
+            if [ "$MOCK_NEBULA_FAIL" = "ca" ]; then exit 1; fi
+            ;;
+          sign)
+            if [ "$MOCK_NEBULA_FAIL" = "sign" ]; then exit 1; fi
+            ;;
+        esac
+        crt=""
+        key=""
+        while [ $# -gt 0 ]; do
+          case "$1" in
+            -out-crt) shift; crt="$1" ;;
+            -out-key) shift; key="$1" ;;
+          esac
+          shift
+        done
+        [ -n "$crt" ] && : > "$crt"
+        [ -n "$key" ] && : > "$key"
+        exit 0
+        '''
+      write --end '' -- $nbw_fake_nebula > "${nbw_mock_bin}/nebula-cert"
+      chmod +x "${nbw_mock_bin}/nebula-cert"
+
+      var nbw_fake_path = "${nbw_mock_bin}:$[ENV.PATH]"
+
+      var nbw_conflict_ca_dir = "${nbw_test_dir}/conflict-ca"
+      var nbw_conflict_res = io.captureAll(^(ysh scripts/nebula/rotate-ca.ysh --bitwarden --no-bitwarden $nbw_conflict_ca_dir))
+      assert [nbw_conflict_res.status === 2]
+      assert [nbw_conflict_res.stderr.contains('mutually exclusive')]
+      var nbw_env_conflict_res = io.captureAll(^(env "NEBULA_CA_PASSPHRASE=existing-passphrase" ysh scripts/nebula/rotate-ca.ysh --bitwarden $nbw_conflict_ca_dir))
+      assert [nbw_env_conflict_res.status === 2]
+      assert [nbw_env_conflict_res.stderr.contains('NEBULA_CA_PASSPHRASE')]
+
+      var nbw_list_fail_ca_dir = "${nbw_test_dir}/list-fail-ca"
+      var nbw_list_fail_event = "${nbw_test_dir}/list-fail-events.log"
+      var nbw_list_fail_res = io.captureAll(^(env -u NEBULA_CA_PASSPHRASE "AGENIX_SWAP_GUARD=1" "BW_SESSION=test-session" "AGENIX_BW_AGENT_SOCK=${nbw_test_dir}/unused-listfail.sock" "PATH=${nbw_fake_path}" "MOCK_BW_FAIL_LIST_FOLDERS=1" "MOCK_BW_EVENT_LOG=${nbw_list_fail_event}" "MOCK_BW_ARGV_LOG=${nbw_test_dir}/list-fail-argv.log" "MOCK_BW_ITEM_JSON=${nbw_test_dir}/list-fail-item.json" "MOCK_BW_NEW_ID=new-item-listfail" "MOCK_NEBULA_LOG=${nbw_test_dir}/list-fail-nebula.log" ysh scripts/nebula/rotate-ca.ysh --bitwarden $nbw_list_fail_ca_dir))
+      assert [nbw_list_fail_res.status !== 0]
+      var nbw_list_fail_events = read_file(nbw_list_fail_event)
+      assert [nbw_list_fail_events === null or not nbw_list_fail_events.contains('bw create folder')]
+      assert [not path_exists("${nbw_test_dir}/list-fail-item.json")]
+      assert [not dir_exists(nbw_list_fail_ca_dir) or len(io.glob("${nbw_list_fail_ca_dir}/.rotate-ca.*")) === 0]
+
+      var nbw_items_file = "${nbw_test_dir}/items.json"
+      write --end '' -- '[{"id":"old-item-1","name":"nebula-ca-passphrase","folderId":"folder-1"},{"id":"deleted-item","name":"nebula-ca-passphrase","folderId":"folder-1","deletedDate":"2024-01-01T00:00:00Z"},{"id":"other-item","name":"other","folderId":"folder-1"}]' > $nbw_items_file
+
+      var nbw_ok_ca_dir = "${nbw_test_dir}/ok-ca"
+      mkdir -p $nbw_ok_ca_dir
+      write -- 'legacy-passphrase' > "${nbw_ok_ca_dir}/passphrase"
+      var nbw_ok_event_log = "${nbw_test_dir}/ok-events.log"
+      var nbw_ok_item_json = "${nbw_test_dir}/ok-item.json"
+      var nbw_ok_item_b64 = "${nbw_test_dir}/ok-item.b64"
+      var nbw_ok_folder_json = "${nbw_test_dir}/ok-folder.json"
+      var nbw_ok_folder_b64 = "${nbw_test_dir}/ok-folder.b64"
+      var nbw_ok_bw_argv = "${nbw_test_dir}/ok-bw-argv.log"
+      var nbw_ok_nebula_log = "${nbw_test_dir}/ok-nebula.log"
+      var nbw_ok_res = io.captureAll(^(env -u NEBULA_CA_PASSPHRASE "AGENIX_SWAP_GUARD=1" "BW_SESSION=test-session" "AGENIX_BW_AGENT_SOCK=${nbw_test_dir}/unused-ok.sock" "PATH=${nbw_fake_path}" "MOCK_BW_ITEMS_FILE=${nbw_items_file}" "MOCK_BW_EVENT_LOG=${nbw_ok_event_log}" "MOCK_BW_ITEM_JSON=${nbw_ok_item_json}" "MOCK_BW_ITEM_B64=${nbw_ok_item_b64}" "MOCK_BW_FOLDER_JSON=${nbw_ok_folder_json}" "MOCK_BW_FOLDER_B64=${nbw_ok_folder_b64}" "MOCK_BW_ARGV_LOG=${nbw_ok_bw_argv}" "MOCK_BW_NEW_ID=new-item-1" "MOCK_NEBULA_LOG=${nbw_ok_nebula_log}" ysh scripts/nebula/rotate-ca.ysh --bitwarden $nbw_ok_ca_dir))
+      assert [nbw_ok_res.status === 0]
+      assert [nbw_ok_res.stdout.contains('nix-config/nebula-ca-passphrase')]
+      assert [not path_exists("${nbw_ok_ca_dir}/passphrase")]
+      assert [file_exists("${nbw_ok_ca_dir}/ca.crt")]
+      assert [file_exists("${nbw_ok_ca_dir}/ca.key")]
+      assert [len(io.glob("${nbw_ok_ca_dir}/.rotate-ca.*")) === 0]
+
+      var nbw_ok_item = json_dict(read_file(nbw_ok_item_json))
+      assert [nbw_ok_item !== null]
+      assert [nbw_ok_item.type === 2]
+      assert [nbw_ok_item.secureNote.type === 0]
+      assert [nbw_ok_item.name === 'nebula-ca-passphrase']
+      assert [nbw_ok_item.folderId === 'folder-1']
+      var nbw_generated_passphrase = nbw_ok_item.notes
+      assert [len(nbw_generated_passphrase) === 44]
+      assert [nbw_generated_passphrase.endsWith('=')]
+      assert [not nbw_ok_res.stdout.contains(nbw_generated_passphrase)]
+      assert [not nbw_ok_res.stderr.contains(nbw_generated_passphrase)]
+      var nbw_ok_argv_text = read_file(nbw_ok_bw_argv)
+      assert [nbw_ok_argv_text !== null and not nbw_ok_argv_text.contains(nbw_generated_passphrase)]
+      assert [nbw_ok_argv_text.contains('sync')]
+      var nbw_ok_item_b64_text = read_file(nbw_ok_item_b64)
+      assert [nbw_ok_item_b64_text !== null and len(nbw_ok_item_b64_text) > 0]
+      assert [not nbw_ok_argv_text.contains(nbw_ok_item_b64_text)]
+      var nbw_ok_folder = json_dict(read_file(nbw_ok_folder_json))
+      assert [nbw_ok_folder !== null and nbw_ok_folder.name === 'nix-config']
+      var nbw_ok_nebula_text = read_file(nbw_ok_nebula_log)
+      assert [nbw_ok_nebula_text !== null and nbw_ok_nebula_text.contains('ca ')]
+      assert [nbw_ok_nebula_text.contains('sign -name ')]
+
+      var nbw_ok_events = read_file(nbw_ok_event_log).lines()
+      var nbw_create_item_index = -1
+      var nbw_first_nebula_index = -1
+      var nbw_last_nebula_index = -1
+      var nbw_trash_old_index = -1
+      var nbw_unexpected_trash_index = -1
+      var nbw_event_index = 0
+      for nbw_event in (nbw_ok_events) {
+        if (nbw_event === 'bw create item new-item-1') { setvar nbw_create_item_index = nbw_event_index }
+        if (nbw_event.startsWith('nebula ')) {
+          if (nbw_first_nebula_index === -1) { setvar nbw_first_nebula_index = nbw_event_index }
+          setvar nbw_last_nebula_index = nbw_event_index
+        }
+        if (nbw_event === 'bw delete item old-item-1') { setvar nbw_trash_old_index = nbw_event_index }
+        if (nbw_event === 'bw delete item deleted-item' or nbw_event === 'bw delete item other-item' or nbw_event === 'bw delete item new-item-1') {
+          setvar nbw_unexpected_trash_index = nbw_event_index
+        }
+        setvar nbw_event_index += 1
+      }
+      assert [nbw_create_item_index >= 0 and nbw_first_nebula_index > nbw_create_item_index]
+      assert [nbw_trash_old_index > nbw_last_nebula_index]
+      assert [nbw_unexpected_trash_index === -1]
+      assert [nbw_ok_events.indexOf('bw create folder') >= 0]
+
+      var nbw_fail_items_file = "${nbw_test_dir}/fail-items.json"
+      write --end '' -- '[{"id":"old-custom-item","name":"custom-ca-passphrase","folderId":"folder-1"}]' > $nbw_fail_items_file
+      var nbw_fail_ca_dir = "${nbw_test_dir}/fail-ca"
+      mkdir -p $nbw_fail_ca_dir
+      write -- 'legacy-passphrase' > "${nbw_fail_ca_dir}/passphrase"
+      write -- 'sentinel-ca-crt' > "${nbw_fail_ca_dir}/ca.crt"
+      write -- 'sentinel-ca-key' > "${nbw_fail_ca_dir}/ca.key"
+      var nbw_fail_event_log = "${nbw_test_dir}/fail-events.log"
+      var nbw_fail_item_json = "${nbw_test_dir}/fail-item.json"
+      var nbw_fail_res = io.captureAll(^(env -u NEBULA_CA_PASSPHRASE "AGENIX_SWAP_GUARD=1" "BW_SESSION=test-session" "AGENIX_BW_AGENT_SOCK=${nbw_test_dir}/unused-fail.sock" "PATH=${nbw_fake_path}" "MOCK_BW_HAS_FOLDER=1" "MOCK_BW_ITEMS_FILE=${nbw_fail_items_file}" "MOCK_BW_EVENT_LOG=${nbw_fail_event_log}" "MOCK_BW_ITEM_JSON=${nbw_fail_item_json}" "MOCK_BW_ITEM_B64=${nbw_test_dir}/fail-item.b64" "MOCK_BW_ARGV_LOG=${nbw_test_dir}/fail-bw-argv.log" "MOCK_BW_NEW_ID=new-item-fail" "MOCK_NEBULA_FAIL=sign" "BW_NEBULA_CA_ITEM=custom-ca-passphrase" "MOCK_NEBULA_LOG=${nbw_test_dir}/fail-nebula.log" ysh scripts/nebula/rotate-ca.ysh --bitwarden $nbw_fail_ca_dir))
+      assert [nbw_fail_res.status !== 0]
+      assert [path_exists("${nbw_fail_ca_dir}/passphrase")]
+      assert [read_file("${nbw_fail_ca_dir}/ca.crt") === u'sentinel-ca-crt\n']
+      assert [read_file("${nbw_fail_ca_dir}/ca.key") === u'sentinel-ca-key\n']
+      assert [len(io.glob("${nbw_fail_ca_dir}/.rotate-ca.*")) === 0]
+      var nbw_fail_item = json_dict(read_file(nbw_fail_item_json))
+      assert [nbw_fail_item !== null and nbw_fail_item.name === 'custom-ca-passphrase']
+      assert [not nbw_fail_res.stdout.contains(nbw_fail_item.notes)]
+      assert [not nbw_fail_res.stderr.contains(nbw_fail_item.notes)]
+      var nbw_fail_events_text = read_file(nbw_fail_event_log)
+      assert [nbw_fail_events_text !== null]
+      assert [nbw_fail_events_text.contains('bw create item new-item-fail')]
+      assert [nbw_fail_events_text.contains('bw delete item new-item-fail')]
+      assert [not nbw_fail_events_text.contains('bw delete item old-custom-item')]
+      assert [not nbw_fail_events_text.contains('bw create folder')]
+      var nbw_fail_create_index = -1
+      var nbw_fail_nebula_index = -1
+      var nbw_fail_rollback_index = -1
+      var nbw_fail_event_index = 0
+      for nbw_event in (nbw_fail_events_text.lines()) {
+        if (nbw_event === 'bw create item new-item-fail') { setvar nbw_fail_create_index = nbw_fail_event_index }
+        if (nbw_event.startsWith('nebula ')) { setvar nbw_fail_nebula_index = nbw_fail_event_index }
+        if (nbw_event === 'bw delete item new-item-fail') { setvar nbw_fail_rollback_index = nbw_fail_event_index }
+        setvar nbw_fail_event_index += 1
+      }
+      assert [nbw_fail_create_index >= 0]
+      assert [nbw_fail_nebula_index > nbw_fail_create_index]
+      assert [nbw_fail_rollback_index > nbw_fail_nebula_index]
+
+      var nbw_no_bw_ca_dir = "${nbw_test_dir}/no-bw-ca"
+      mkdir -p $nbw_no_bw_ca_dir
+      write -- 'legacy-passphrase' > "${nbw_no_bw_ca_dir}/passphrase"
+      var nbw_no_bw_argv_log = "${nbw_test_dir}/no-bw-argv.log"
+      var nbw_no_bw_res = io.captureAll(^(write -- 'manual-passphrase' | env -u NEBULA_CA_PASSPHRASE "AGENIX_SWAP_GUARD=1" "PATH=${nbw_fake_path}" "MOCK_BW_ARGV_LOG=${nbw_no_bw_argv_log}" "MOCK_BW_EVENT_LOG=${nbw_test_dir}/no-bw-bw-events.log" "MOCK_NEBULA_LOG=${nbw_test_dir}/no-bw-nebula.log" ysh scripts/nebula/rotate-ca.ysh --no-bitwarden $nbw_no_bw_ca_dir))
+      assert [nbw_no_bw_res.status === 0]
+      assert [not path_exists(nbw_no_bw_argv_log)]
+      assert [not path_exists("${nbw_no_bw_ca_dir}/passphrase")]
+      assert [file_exists("${nbw_no_bw_ca_dir}/ca.crt")]
+
+      var nbw_manual_fail_ca_dir = "${nbw_test_dir}/manual-fail-ca"
+      mkdir -p $nbw_manual_fail_ca_dir
+      write -- 'legacy-passphrase' > "${nbw_manual_fail_ca_dir}/passphrase"
+      write -- 'sentinel-ca-crt' > "${nbw_manual_fail_ca_dir}/ca.crt"
+      write -- 'sentinel-ca-key' > "${nbw_manual_fail_ca_dir}/ca.key"
+      var nbw_manual_fail_res = io.captureAll(^(env "NEBULA_CA_PASSPHRASE=manual-passphrase" "AGENIX_SWAP_GUARD=1" "PATH=${nbw_fake_path}" "MOCK_NEBULA_FAIL=sign" "MOCK_NEBULA_LOG=${nbw_test_dir}/manual-fail-nebula.log" ysh scripts/nebula/rotate-ca.ysh $nbw_manual_fail_ca_dir))
+      assert [nbw_manual_fail_res.status !== 0]
+      assert [read_file("${nbw_manual_fail_ca_dir}/passphrase") === u'legacy-passphrase\n']
+      assert [read_file("${nbw_manual_fail_ca_dir}/ca.crt") === u'sentinel-ca-crt\n']
+      assert [read_file("${nbw_manual_fail_ca_dir}/ca.key") === u'sentinel-ca-key\n']
+      assert [len(io.glob("${nbw_manual_fail_ca_dir}/.rotate-ca.*")) === 0]
+
+      var nbw_relative_root = "${nbw_test_dir}/relative-root"
+      mkdir -p $nbw_relative_root
+      var nbw_relative_res = null
+      cd $nbw_relative_root {
+        setvar nbw_relative_res = io.captureAll(^(env "NEBULA_CA_PASSPHRASE=relative-passphrase" "AGENIX_SWAP_GUARD=1" "PATH=${nbw_fake_path}" "MOCK_NEBULA_LOG=${nbw_test_dir}/relative-nebula.log" ysh ${repo_root}/scripts/nebula/rotate-ca.ysh relative-ca))
+      }
+      assert [nbw_relative_res.status === 0]
+      var nbw_relative_ca_dir = "${nbw_relative_root}/relative-ca"
+      assert [file_exists("${nbw_relative_ca_dir}/ca.crt")]
+      assert [file_exists("${nbw_relative_ca_dir}/ca.key")]
+      assert [len(io.glob("${nbw_relative_ca_dir}/*.crt")) > 1]
+      assert [len(io.glob("${nbw_relative_ca_dir}/*.key")) > 1]
+      assert [len(io.glob("${nbw_relative_ca_dir}/.rotate-ca.*")) === 0]
+
+      var nbw_empty_env_ca_dir = "${nbw_test_dir}/empty-env-ca"
+      var nbw_empty_env_item_json = "${nbw_test_dir}/empty-env-item.json"
+      var nbw_empty_env_res = io.captureAll(^(env "NEBULA_CA_PASSPHRASE=" "AGENIX_SWAP_GUARD=1" "BW_SESSION=test-session" "AGENIX_BW_AGENT_SOCK=${nbw_test_dir}/unused-emptyenv.sock" "PATH=${nbw_fake_path}" "MOCK_BW_HAS_FOLDER=1" "MOCK_BW_ITEM_JSON=${nbw_empty_env_item_json}" "MOCK_BW_ITEM_B64=${nbw_test_dir}/empty-env-item.b64" "MOCK_BW_ARGV_LOG=${nbw_test_dir}/empty-env-bw-argv.log" "MOCK_BW_NEW_ID=new-item-emptyenv" "MOCK_NEBULA_LOG=${nbw_test_dir}/empty-env-nebula.log" ysh scripts/nebula/rotate-ca.ysh --bitwarden $nbw_empty_env_ca_dir))
+      assert [nbw_empty_env_res.status === 0]
+      assert [nbw_empty_env_res.stdout.contains('nix-config/nebula-ca-passphrase')]
+      var nbw_empty_env_item = json_dict(read_file(nbw_empty_env_item_json))
+      assert [nbw_empty_env_item !== null and nbw_empty_env_item.name === 'nebula-ca-passphrase']
+      assert [file_exists("${nbw_empty_env_ca_dir}/ca.crt")]
+      assert [len(io.glob("${nbw_empty_env_ca_dir}/.rotate-ca.*")) === 0]
     }
 
     run_case 'secrets unlock.ysh: hides token on non-TTY stdout unless --raw or --env' {
@@ -845,9 +1263,9 @@ proc main() {
       var r2_bad = io.captureAll(^(ysh scripts/secrets/unlock.ysh --bogus))
       assert [r2_bad.status === 2]
 
-      var r3 = io.captureAll(^(ysh hosts/torii-chan/build-sd-image.ysh --help))
+      var r3 = io.captureAll(^(ysh hosts/torii-chan-sbc/build-sd-image.ysh --help))
       assert [r3.status === 0]
-      var r3_bad = io.captureAll(^(ysh hosts/torii-chan/build-sd-image.ysh --bogus))
+      var r3_bad = io.captureAll(^(ysh hosts/torii-chan-sbc/build-sd-image.ysh --bogus))
       assert [r3_bad.status === 2]
 
       var r4 = io.captureAll(^(ysh scripts/gcp/deploy-image.ysh --help))

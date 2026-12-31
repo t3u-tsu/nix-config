@@ -51,7 +51,7 @@ sudo iptables -I INPUT -p tcp --dport 22 -j ACCEPT
 sudo nixos-rebuild switch --rollback
 ```
 
-- Nebula 再起動後は `ping 10.0.0.X` でメッシュ内疎通を確認し，`resolvectl query <hostname>.internal` と通常の `ssh <hostname>` (Nebula 経由) で名前解決と SSH が戻ることを確かめる．
+- Nebula 再起動後は `ping 10.115.X.Y` でメッシュ内疎通を確認し，`resolvectl query <hostname>.internal` と通常の `ssh <hostname>` (Nebula 経由) で名前解決と SSH が戻ることを確かめる．
 - ファイアウォールへ挿入した ACCEPT 規則は，復旧後に忘れずに削除する．
 
 ## 起動不能・レスキュー復旧
@@ -87,7 +87,7 @@ zpool import -f -R /mnt tank-1tb
 # レガシー BIOS (sando-kun: ZFS 非搭載)
 mount /dev/disk/by-id/ata-ST9250320AS_5SW1VK4F-part3 /mnt
 mount /dev/disk/by-id/ata-ST9250320AS_5SW1VK4F-part2 /mnt/boot
-# SBC (torii-chan-hdd)
+# SBC (torii-chan-sbc-hdd)
 mount /dev/disk/by-label/NIXOS_HDD /mnt
 mount /dev/disk/by-label/NIXOS_SD /mnt/boot
 nixos-enter --root /mnt
@@ -124,7 +124,7 @@ reboot
 
 ## Tunnel 経路自体が繋がらない場合の切り分け
 
-- LAN 内の別ホストや `ping 10.0.0.X` で対象機の電源と LAN 到達性を確認する．
+- LAN 内の別ホストや `ping 10.115.X.Y` で対象機の電源と LAN 到達性を確認する．
 - 別ホストの `ssh <hostname>-cf` が通る場合は接続元の問題，全滅の場合はエッジ側または対象機の `cloudflared` (トークン失効等) を疑い，対象機のコンソールまたは他経路で状態を確認する．
 - エッジ側の Tunnel 状態とコネクタは管理端末から `cf tunnels list` で確認し，トークン失効時は `cf tunnels token get <UUID>` で再取得する．
 
@@ -135,16 +135,16 @@ journalctl -u cloudflared-emergency-ssh.service -n 50
 
 ## GCP フェイルオーバー時の注意
 
-フェイルオーバー中も `torii-chan-sbc-cf` は物理 SBC (`torii-chan`) へ，`torii-chan-gcp-cf` は待機 VM (`torii-chan-gcp`) へ接続する．両ホストは専用 Tunnel を持ち，`programs.ssh.knownHosts` がそれぞれの SSH 公開鍵を Nix で固定するため，`ssh-keygen -R` による `known_hosts` の更新は不要である．切替手順は [GCP フェイルオーバー運用](gcp-failover.md) を参照する．段階 1 では `my.networking.nebula.nodeName = "torii-chan"` により Nebula IP (`10.0.0.1`)，証明書，ノード鍵を両者が共有するため，GCP VM への帯域外 SSH には `torii-chan-gcp-cf` を使う．
+フェイルオーバー中も `torii-chan-sbc-cf` は物理 SBC (`torii-chan-sbc`) へ，`torii-chan-gcp-cf` は待機 VM (`torii-chan-gcp`) へ接続する．両ホストは専用 Tunnel と独立した Nebula IP (`10.115.64.1`, `10.115.64.2`)・証明書・ノード鍵を持ち，`programs.ssh.knownHosts` がそれぞれの SSH 公開鍵を Nix で固定するため，`ssh-keygen -R` による `known_hosts` の更新は不要である．切替手順は [GCP フェイルオーバー運用](gcp-failover.md) を参照する．
 
 ## 仕組みと認証の 3 層
 
 | 項目 | 内容・定義元 |
 | :--- | :--- |
-| 対象ホストと FQDN | 全サーバー (5 台: `torii-chan`, `torii-chan-gcp`, `sando-kun`, `kagutsuchi-sama`, `shosoin-tan`)，Public Hostname `<hostname>.099102.xyz`，ホストごとに専用 Tunnel |
+| 対象ホストと FQDN | 全サーバー (5 台: `torii-chan-sbc`, `torii-chan-gcp`, `sando-kun`, `kagutsuchi-sama`, `shosoin-tan`)，Public Hostname `<hostname>.099102.xyz`，ホストごとに専用 Tunnel |
 | クライアント設定 | 短縮エイリアス (`*-cf`) と ProxyCommand は [home/programs/ssh.nix](../../home/programs/ssh.nix) で定義 |
-| SSH ホスト鍵固定 | `programs.ssh.knownHosts` で Nebula ノードであるサーバーの Nebula IP と `<hostname>.internal`，各サーバーの非常用 SSH FQDN の公開鍵を Nix に固定 (`10.0.0.1`，`torii-chan.internal`，`torii-chan-sbc.099102.xyz` は SBC の鍵のみ，`torii-chan-gcp` は `torii-chan-gcp.099102.xyz` のみに GCP VM の鍵を登録) |
-| サーバー設定 | [nixos/services/emergency-ssh/default.nix](../../nixos/services/emergency-ssh/default.nix) (`my.services.emergencySsh`，[tower-server](../../nixos/profiles/tower-server/default.nix) で既定有効．`torii-chan` と `torii-chan-gcp` は各ホスト定義で有効化) がトンネルと CA を登録し，`secrets/master/hosts/<hostname>/emergency_ssh_token.age` を参照 |
+| SSH ホスト鍵固定 | `programs.ssh.knownHosts` で Nebula ノードであるサーバーの Nebula IP と `<hostname>.internal`，各サーバーの非常用 SSH FQDN の公開鍵を Nix に固定 (`10.115.64.1`, `torii-chan-sbc.internal`, `torii-chan-sbc.099102.xyz` は SBC の鍵のみ，`10.115.64.2`, `torii-chan-gcp.internal`, `torii-chan-gcp.099102.xyz` は GCP VM の鍵のみを登録) |
+| サーバー設定 | [nixos/services/emergency-ssh/default.nix](../../nixos/services/emergency-ssh/default.nix) (`my.services.emergencySsh`，[tower-server](../../nixos/profiles/tower-server/default.nix) で既定有効．`torii-chan-sbc` と `torii-chan-gcp` は各ホスト定義で有効化) がトンネルと CA を登録し，`secrets/master/hosts/<hostname>/emergency_ssh_token.age` を参照 |
 
 認証の 3 層:
 

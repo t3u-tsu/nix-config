@@ -56,7 +56,8 @@ let
         role = "gcp";
         wsUrl = if cfg.metrics.wsUrl != null then cfg.metrics.wsUrl else deriveWsUrl "gcp" cfg.metrics.url;
         interval = cfg.metrics.interval;
-        ipv4Only = false;
+        # Force IPv4 so Cloudflare sees the IPv4 external address in CF-Connecting-IP for DDNS.
+        ipv4Only = true;
       }
       // metricsToken;
 in

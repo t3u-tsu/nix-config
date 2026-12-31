@@ -313,6 +313,7 @@ async function handleMode(request: Request, env: WorkerEnv): Promise<Response> {
   };
   if (body.mode === "NORMAL") {
     patch.gceIp = null;
+    patch.gcpSyncedIp = null;
   }
   if (body.mode === "FAILOVER" && body.gceIp !== undefined) {
     patch.gceIp = body.gceIp;

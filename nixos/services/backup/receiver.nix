@@ -44,6 +44,16 @@ in
       openssh.authorizedKeys.keys = cfg.authorizedKeys;
     };
 
-    services.openssh.settings.AllowUsers = [ cfg.user ];
+    services.openssh = {
+      settings.AllowUsers = [ cfg.user ];
+      extraConfig = lib.mkAfter ''
+        Match User ${cfg.user}
+          ForceCommand internal-sftp
+          AllowTcpForwarding no
+          X11Forwarding no
+          PermitTunnel no
+          AllowAgentForwarding no
+      '';
+    };
   };
 }

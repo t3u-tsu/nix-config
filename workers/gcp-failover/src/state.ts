@@ -5,7 +5,7 @@ import {
   loadConfig,
   PENDING_ALARM_RETRY_MS,
 } from "./config.ts";
-import { evaluateFailover, syncSbcDdns } from "./failover.ts";
+import { evaluateFailover, syncGcpDdns, syncSbcDdns } from "./failover.ts";
 import { jsonResponse } from "./lib/auth.ts";
 import { isIpv4 } from "./lib/format.ts";
 import type {
@@ -45,6 +45,7 @@ const DEFAULT_SNAPSHOT: FailoverSnapshot = {
   recoveredSinceMs: null,
   sbcIp: null,
   sbcSyncedIp: null,
+  gcpSyncedIp: null,
   prodSyncedIp: null,
   gceIp: null,
   lastDnsErrorNotifyMs: null,
@@ -101,6 +102,7 @@ function readSnapshot(stored: unknown): FailoverSnapshot {
     recoveredSinceMs: optNumber(stored["recoveredSinceMs"]),
     sbcIp: optString(stored["sbcIp"]),
     sbcSyncedIp: optString(stored["sbcSyncedIp"]),
+    gcpSyncedIp: optString(stored["gcpSyncedIp"]),
     prodSyncedIp: optString(stored["prodSyncedIp"]),
     gceIp: optString(stored["gceIp"]),
     lastDnsErrorNotifyMs: optNumber(stored["lastDnsErrorNotifyMs"]),
@@ -214,6 +216,7 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
   private readonly pendingMetrics = new Map<string, PendingMetricsRequest>();
   private readonly inFlightDiscordClaims = new Set<string>();
   private discordClaimQueue: Promise<void> = Promise.resolve();
+  private gcpDdnsInFlight = false;
 
   private enqueueDiscordClaim<T>(task: () => Promise<T>): Promise<T> {
     const result = this.discordClaimQueue.then(task, task);
@@ -247,6 +250,21 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
       this.pendingMetrics.delete(id);
       pending.resolve({ metrics: null, timedOut: false });
     }
+  }
+
+  private scheduleGcpDdnsSync(ip: string | null, prev: FailoverSnapshot, now: number): void {
+    const syncAllowed = prev.mode === "FAILOVER" || prev.transition === "failing_over";
+    if (!syncAllowed || ip === null || ip === prev.gcpSyncedIp || this.gcpDdnsInFlight) return;
+    this.gcpDdnsInFlight = true;
+    const sync = syncGcpDdns(this.env, this, {
+      connectingIp: ip,
+      now,
+      lastDnsErrorNotifyMs: prev.lastDnsErrorNotifyMs,
+      schedule: (promise) => this.ctx.waitUntil(promise),
+    }).finally(() => {
+      this.gcpDdnsInFlight = false;
+    });
+    this.ctx.waitUntil(sync);
   }
 
   private async handleSocketClosed(ws: WebSocket): Promise<void> {
@@ -342,8 +360,10 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
         );
       }
     } else {
+      const prev = await this.getState();
       await this.patchState({ gcpLastSeenMs: now });
       await this.syncAlarm();
+      this.scheduleGcpDdnsSync(ip, prev, now);
     }
 
     return new Response(null, { status: 101, webSocket: client });
@@ -391,8 +411,10 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
             );
           }
         } else {
+          const prev = await this.getState();
           await this.patchState({ gcpLastSeenMs: now });
           await this.syncAlarm();
+          this.scheduleGcpDdnsSync(attachment.ip, prev, now);
         }
       }
       return;

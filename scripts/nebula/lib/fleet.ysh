@@ -9,7 +9,7 @@ source $_this_dir/../../lib/nix.ysh
 if source-guard nebula-fleet.ysh {
   const FLEET_LIB_DIR = _this_dir
   var FLEET = []
-  var FLEET_SUBNET = '10.0.0.0/24'
+  var FLEET_SUBNET = '10.115.64.0/18'
 
   func default_ca_dir() {
     var home = get(ENV, 'HOME', '')
