@@ -63,6 +63,8 @@ Available host configurations (defined in [lib/fleet.nix](lib/fleet.nix)):
 | `torii-chan-sbc-sd-installer` | SD card installer image ([hosts/torii-chan-sbc/build-sd-image.ysh](hosts/torii-chan-sbc/build-sd-image.ysh)) |
 | `torii-chan-gcp` | On-demand GCP Osaka failover VM |
 
+Separately from the host configurations, the standalone x86_64-linux rescue/provisioning ISO is defined in [nixos/images/rescue-iso.nix](nixos/images/rescue-iso.nix) and built with `just hardware build-rescue-iso` or `nix build .#rescue-iso`.
+
 Apply configuration locally:
 ```bash
 sudo nixos-rebuild switch --flake .#BrokenPC

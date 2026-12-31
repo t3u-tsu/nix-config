@@ -6,6 +6,7 @@
 }:
 
 let
+  fleet = import ../../lib/fleet.nix;
   username = config.my.user.name;
 in
 {
@@ -22,10 +23,7 @@ in
     };
     authorizedKeys = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB3QNRSxPauISsWs7nob0tXfxjTsMpBEIYIjasRD9bpT t3u@BrokenPC"
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDcgVKvJVkA7KBmdO7ogwb5v9f1qUGOCiKu1CHpOLjYU t3u@x1c7"
-      ];
+      default = fleet.adminAuthorizedKeys;
       description = "SSH public keys for the primary user";
     };
     shell = lib.mkOption {

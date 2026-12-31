@@ -72,6 +72,26 @@ ls -l /nix/var/nix/profiles/system-*-link
 reboot -f
 ```
 
+### rescue-iso (レスキュー・プロビジョニング ISO)
+
+x86_64-linux 向けの専用レスキュー・プロビジョニング ISO を [nixos/images/rescue-iso.nix](../../nixos/images/rescue-iso.nix) で定義する．`installation-cd-minimal.nix` を基に，データバックアップ，ディスク検査，ハードウェア情報収集のツールと SSH サーバーを含める．Flake 出力は `legacyPackages.x86_64-linux.rescue-iso` で，`nix flake check` による評価の対象になる一方，ISO ビルドは既定のパッケージビルドに含めない．
+
+```bash
+# ISO をビルドする
+just hardware build-rescue-iso
+nix build .#rescue-iso
+```
+
+ビルドした ISO は USB メディアへ書き出すか Ventoy のデータ領域へ配置して起動する．UEFI と BIOS の両方でブートでき，ZFS, btrfs, ntfs, vfat を扱える．
+
+SSH の root ログインは公開鍵認証のみを受け付け，[lib/fleet.nix](../../lib/fleet.nix) の `adminAuthorizedKeys` に登録した公開鍵を許可する．ローカルコンソールは `installation-cd-minimal.nix` の自動ログインを維持し，物理アクセスの緊急手段として使う．秘密情報は ISO に含めない．起動後のホストは mDNS ホスト名 `nixos-rescue.local` で到達できる．
+
+```bash
+ssh root@nixos-rescue.local
+```
+
+データバックアップの取得，ハードウェア障害の調査，クリーンな NixOS の再構築に使用する．
+
 ### Live USB レスキューと nixos-enter
 
 ブートメニューから復旧できない場合は，インストーラ USB から起動してストレージ構成別にマウントし `nixos-enter` で修復する．
