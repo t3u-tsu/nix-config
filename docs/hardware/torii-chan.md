@@ -1,8 +1,8 @@
-# torii-chan (Orange Pi Zero3)
+# torii-chan-sbc (Orange Pi Zero3)
 
 ## USB HDD ルートの安定化
 
-USB 接続の 2.5 インチ SATA HDD をルートドライブとして使う ([hosts/torii-chan/fs-hdd.nix](../../hosts/torii-chan/fs-hdd.nix))．JMicron JMS583 USB-SATA ブリッジ (`152d:0583`) は UAS 動作時にタイムアウトや I/O エラーを起こすため，`usb-storage.quirks=152d:0583:u` で UAS を無効化し USB Mass Storage ドライバで駆動する．
+USB 接続の 2.5 インチ SATA HDD をルートドライブとして使う ([hosts/torii-chan-sbc/fs-hdd.nix](../../hosts/torii-chan-sbc/fs-hdd.nix))．JMicron JMS583 USB-SATA ブリッジ (`152d:0583`) は UAS 動作時にタイムアウトや I/O エラーを起こすため，`usb-storage.quirks=152d:0583:u` で UAS を無効化し USB Mass Storage ドライバで駆動する．
 
 USB デバイスはバスのリセットとスピンアップに時間を要するため，`rootdelay=10` で initrd 内のマウントタイムアウトを回避する．
 
@@ -10,7 +10,7 @@ USB デバイスはバスのリセットとスピンアップに時間を要す�
 
 SD カードをルートに使わない理由はフラッシュの書き込み耐性である．24 時間稼働のゲートウェイ用途でログと Nix store 更新を SD に書き込むと早期摩耗死する．
 
-本番構成 `torii-chan-hdd` は `/boot` のみ SD (`NIXOS_SD`)，ルートは HDD (`NIXOS_HDD`) へ分離する．SD 単体構成 `torii-chan-sd` は [fs-sd.nix](../../hosts/torii-chan/fs-sd.nix) を使う．
+本番構成 `torii-chan-sbc-hdd` は `/boot` のみ SD (`NIXOS_SD`)，ルートは HDD (`NIXOS_HDD`) へ分離する．SD 単体構成 `torii-chan-sbc-sd` は [fs-sd.nix](../../hosts/torii-chan-sbc/fs-sd.nix) を使う．インストーラ SD イメージは `torii-chan-sbc-sd-installer` で，[build-sd-image.ysh](../../hosts/torii-chan-sbc/build-sd-image.ysh) から生成する．
 
 ## HDD の APM と SMART 監視
 
@@ -29,12 +29,12 @@ Allwinner H618 向けカーネルは `user_namespaces` と `seccomp BPF` のサ�
 1 GB 物理 RAM では Nix 評価や並列タスクで OOM Killer が発動しやすいため，4 GB のスワップファイルを確保し `vm.swappiness = 10` でディスクスワップへの書き出しを遅延させる．大規模評価とビルドは作業マシンからのリモートビルドに寄せる．
 
 ```bash
-just deploy switch torii-chan-hdd
+just deploy switch torii-chan-sbc-hdd
 ```
 
 ## ハードウェアウォッチドッグ
 
-Orange Pi Zero 3 の `sunxi-wdt` (`/dev/watchdog0`，最大タイムアウト 16 秒) をハードウェアウォッチドッグとして使う．[sbc.nix](../../hosts/torii-chan/sbc.nix) で `systemd.settings.Manager.RuntimeWatchdogSec = "15s"` を設定し，ルートディスクの I/O がハングして systemd がウォッチドッグを更新できなくなった場合に自動でハードウェアリセットをかける．ルートディスクの I/O ハング時にカーネルが ICMP ping にだけ応答し続ける状態を避ける．
+Orange Pi Zero 3 の `sunxi-wdt` (`/dev/watchdog0`，最大タイムアウト 16 秒) をハードウェアウォッチドッグとして使う．[sbc.nix](../../hosts/torii-chan-sbc/sbc.nix) で `systemd.settings.Manager.RuntimeWatchdogSec = "15s"` を設定し，ルートディスクの I/O がハングして systemd がウォッチドッグを更新できなくなった場合に自動でハードウェアリセットをかける．ルートディスクの I/O ハング時にカーネルが ICMP ping にだけ応答し続ける状態を避ける．
 
 ## RTC なしによる時刻ズレ
 

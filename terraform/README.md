@@ -46,5 +46,5 @@ tofu apply
 
 - GCP failover runbook: [docs/operations/gcp-failover.md](../docs/operations/gcp-failover.md)
 - Network topology: [docs/architecture/network.md](../docs/architecture/network.md)
-- Gateway host configuration: [hosts/torii-chan/](../hosts/torii-chan/)
+- Gateway host configuration: [hosts/torii-chan-gcp/](../hosts/torii-chan-gcp/) and [hosts/torii-chan-sbc/](../hosts/torii-chan-sbc/)
 - Auto-failover Cloudflare Worker: [workers/gcp-failover/README.md](../workers/gcp-failover/README.md)

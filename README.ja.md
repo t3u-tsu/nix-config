@@ -59,8 +59,8 @@ Nix Flakes でデスクトップ，サーバー群，ネットワークゲート
 | `x1c7` | メインラップトップ (ThinkPad X1 Carbon Gen 7) |
 | `BrokenPC` | 可搬ゲーミングノートPC (HP Victus 16-e1065AX) |
 | `shosoin-tan`, `kagutsuchi-sama`, `sando-kun` | タワーサーバークラスタ |
-| `torii-chan-sd` / `torii-chan-hdd` | Orange Pi Zero 3 SBC 上のエッジ VPN ゲートウェイ (SD / HDD ブート) |
-| `torii-chan-sd-installer` | SD カードインストーライメージ ([hosts/torii-chan/build-sd-image.ysh](hosts/torii-chan/build-sd-image.ysh)) |
+| `torii-chan-sbc-sd` / `torii-chan-sbc-hdd` | Orange Pi Zero 3 SBC 上のエッジ VPN ゲートウェイ (SD / HDD ブート) |
+| `torii-chan-sbc-sd-installer` | SD カードインストーライメージ ([hosts/torii-chan-sbc/build-sd-image.ysh](hosts/torii-chan-sbc/build-sd-image.ysh)) |
 | `torii-chan-gcp` | GCP 大阪オンデマンドフェイルオーバー VM |
 
 ローカルマシンへの設定適用:
@@ -75,9 +75,9 @@ Nebula 経由でのリモートサーバーへのデプロイ:
 just deploy switch shosoin-tan
 ```
 
-SBC (`torii-chan`)へのリモートデプロイ:
+SBC (`torii-chan-sbc`)へのリモートデプロイ:
 ```bash
-just deploy switch torii-chan-hdd
+just deploy switch torii-chan-sbc-hdd
 ```
 
 `just deploy <action> <host>` は許可ホストを明示的に限定し，`nixos-rebuild` に `--target-host`・`--sudo`・`--ask-sudo-password` を付与して実行する．`just deploy list` でデプロイ可能なホストを確認でき，メインチェックアウトからワークツリーの Flake をデプロイする場合は `--flake .worktrees/<topic>/main` を渡す．

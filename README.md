@@ -59,8 +59,8 @@ Available host configurations (defined in [lib/fleet.nix](lib/fleet.nix)):
 | `x1c7` | Primary laptop (ThinkPad X1 Carbon Gen 7) |
 | `BrokenPC` | Portable gaming laptop (HP Victus 16-e1065AX) |
 | `shosoin-tan`, `kagutsuchi-sama`, `sando-kun` | Tower server cluster |
-| `torii-chan-sd` / `torii-chan-hdd` | Edge VPN gateway on Orange Pi Zero 3 SBC (SD / HDD boot) |
-| `torii-chan-sd-installer` | SD card installer image ([hosts/torii-chan/build-sd-image.ysh](hosts/torii-chan/build-sd-image.ysh)) |
+| `torii-chan-sbc-sd` / `torii-chan-sbc-hdd` | Edge VPN gateway on Orange Pi Zero 3 SBC (SD / HDD boot) |
+| `torii-chan-sbc-sd-installer` | SD card installer image ([hosts/torii-chan-sbc/build-sd-image.ysh](hosts/torii-chan-sbc/build-sd-image.ysh)) |
 | `torii-chan-gcp` | On-demand GCP Osaka failover VM |
 
 Apply configuration locally:
@@ -75,9 +75,9 @@ Deploy to a remote machine over Nebula:
 just deploy switch shosoin-tan
 ```
 
-Deploy to SBC (`torii-chan`):
+Deploy to SBC (`torii-chan-sbc`):
 ```bash
-just deploy switch torii-chan-hdd
+just deploy switch torii-chan-sbc-hdd
 ```
 
 `just deploy <action> <host>` wraps `nixos-rebuild` with `--target-host`, `--sudo`, and `--ask-sudo-password` for an explicit allowlist of remote hosts; `just deploy list` prints the allowed targets. To deploy a worktree's flake from the main checkout, pass `--flake .worktrees/<topic>/main`.

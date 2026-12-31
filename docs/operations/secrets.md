@@ -101,16 +101,19 @@ sudo chmod 600 /root/.ssh/nix-config-private_deploy_key
 
 ```bash
 CA_DIR="${CA_DIR:-$HOME/.nebula-ca}"
-nebula-cert sign -name "<hostname>" -networks "10.0.0.X/24" -groups "mgmt" \
+# グループが必要なノードのみ -groups "<group1>,<group2>" を付与する
+nebula-cert sign -name "<hostname>" -networks "10.115.<block>.<octet>/18" \
   -ca-crt "$CA_DIR/ca.crt" -ca-key "$CA_DIR/ca.key" \
   -out-crt "$CA_DIR/<hostname>.crt" -out-key "$CA_DIR/<hostname>.key"
 just nebula import-secrets "$CA_DIR"   # 証明書の配置とノード秘密鍵の暗号化
 just secret rekey
 ```
 
-CA の再作成は `just nebula rotate-ca` ([scripts/nebula/rotate-ca.ysh](../../scripts/nebula/rotate-ca.ysh)) で新 CA と全ノードの証明書・鍵を一括生成し，同様に `import-secrets` → `rekey` で反映する．ノードの失効は `pki.blocklist` へ証明書を登録して各ホストへ反映する．
+`block` と `octet` は [lib/fleet.nix](../../lib/fleet.nix) の割り当て値 (第 3・第 4 オクテット) を指定する．`-groups` は任意であり，グループを持たないノードでは省略し，複数グループを指定する場合は `allowedNebulaGroups` に含まれる値をカンマ区切りで渡す．
 
-`rotate-ca` は CA ディレクトリを `0700` で作成し，CA パスフレーズを環境変数 `NEBULA_CA_PASSPHRASE` または対話・標準入力から読み取ってディスクへ保存しない．`import-secrets` は各ノード鍵を暗号化した後，`CA_DIR` の平文ノード鍵を `shred -u` (未導入環境では `rm -f`) で削除する．
+CA の再作成は `just nebula rotate-ca` ([scripts/nebula/rotate-ca.ysh](../../scripts/nebula/rotate-ca.ysh)) で新 CA と全ノードの証明書・鍵を一括生成し，同様に `import-secrets` → `rekey` で反映する．`rotate-ca` は CA 証明書に `-groups` を指定せず，各ノードに `groups` が設定されている場合のみ `nebula-cert sign -groups` を付ける．許可するグループは [lib/fleet.nix](../../lib/fleet.nix) の `allowedNebulaGroups` で検証されるため，新しいグループは同リストへ追加し，対象ノードの証明書だけを既存 CA で再署名すれば CA 全体の再発行なしに追加できる．ノードの失効は `pki.blocklist` へ証明書を登録して各ホストへ反映する．
+
+`rotate-ca` は CA ディレクトリを `0700` で作成する．対話実行 (`just nebula rotate-ca`) では `openssl rand -base64 32` で CA パスフレーズを自動生成し，Bitwarden の `nix-config/nebula-ca-passphrase` へ保存する (`BW_NEBULA_CA_ITEM` で項目名を変更可能)．新しい項目を保存してから `nebula-cert ca` と全ノードの署名を実行し，失敗時は新項目をゴミ箱へ移してロールバックし，成功後に旧項目をゴミ箱へ移す．`--no-bitwarden` を指定した場合，`NEBULA_CA_PASSPHRASE` を設定した場合，または標準入力をパイプした場合は Bitwarden へ接続せず，環境変数・対話・標準入力からパスフレーズを読み取ってディスクへ保存しない．`--bitwarden` は標準入力が TTY でない場合も Bitwarden 保存を強制する (`--no-bitwarden` および `NEBULA_CA_PASSPHRASE` との併用は不可)．`import-secrets` は各ノード鍵を暗号化した後，`CA_DIR` の平文ノード鍵を `shred -u` (未導入環境では `rm -f`) で削除する．
 
 ### ホスト鍵ローテーション・GCP 鍵分離
 

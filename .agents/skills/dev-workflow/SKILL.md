@@ -79,14 +79,14 @@ description: このリポジトリで設定変更を適用するときの手順�
    **ビルドと適用の順序 (並行実行の禁止)**:
    事前ビルド (`nix build`) を行う場合は，`switch` と**並行実行しない** (リソース競合やストアロック防止)．事前ビルドは switch 時のビルド成否が不透明な場合に，ビルド失敗による特権認証のやり直しを防ぐための任意の手順である．ユーザーが手元ですぐに適用できる場合やビルド成否に確信がある場合は，事前ビルドを省略して直接 `switch` を実行して構わない．事前ビルドを実施した場合は，必ず完了を待ってから `switch` を実行する．
 
-   ヘッドレス環境 (torii-chan など)・SSH 経由・Polkit が利用できない場合のフォールバックでは，従来どおりユーザー自身が実行する:
+   ヘッドレス環境 (`torii-chan-sbc` など)・SSH 経由・Polkit が利用できない場合のフォールバックでは，従来どおりユーザー自身が実行する:
    ```bash
    sudo nixos-rebuild dry-activate --flake .#<hostname>
    sudo nixos-rebuild switch --flake .#<hostname>
    ```
-   torii-chan へのリモートデプロイ (ユーザー実行):
+   `torii-chan-sbc` へのリモートデプロイ (ユーザー実行):
    ```bash
-   just deploy switch torii-chan-hdd
+   just deploy switch torii-chan-sbc-hdd
    ```
 
    ワークツリーから `just gcp deploy-image` を実行する場合は，事前にメインツリーの OpenTofu 初期化済みファイル・設定を配置し，成否にかかわらず完了後に必ず削除する (`.terraform` はシンボリックリンクにすると Git の untracked 誤判定を招くためコピーし，`terraform.tfvars` は `deploy-image.ysh` による `boot_image` 書き戻しをメインツリーへ反映させるためシンボリックリンクとする):
