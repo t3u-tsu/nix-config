@@ -29,6 +29,7 @@ interface FetchControl {
   fixedStatus: string | null;
   natIp: string;
   stopStatus: number;
+  dnsDeleteStatus: number;
   dnsRecords: Record<string, string | null>;
 }
 
@@ -269,6 +270,7 @@ function flushAsyncWork(): Promise<void> {
       fixedStatus: null,
       natIp: "203.0.113.5",
       stopStatus: 200,
+      dnsDeleteStatus: 200,
       dnsRecords: {},
       ...controlOverrides,
     };
@@ -304,6 +306,12 @@ function flushAsyncWork(): Promise<void> {
           if (typeof ip === "string") {
             return jsonRes(200, { success: true, result: [{ id: `rec-${name}`, name, content: ip }] });
           }
+        }
+        if (method === "DELETE" && control.dnsDeleteStatus !== 200) {
+          return jsonRes(control.dnsDeleteStatus, {
+            success: false,
+            errors: [{ message: "delete failed" }],
+          });
         }
         return jsonRes(200, { success: true, result: [] });
       }
@@ -544,6 +552,38 @@ function flushAsyncWork(): Promise<void> {
     assert.equal(state.gcpSyncedIp, null);
     assert.equal(state.events[0]?.type, "abort_failover");
     assert.ok(calls.some((c) => c.method === "POST" && c.target.includes("/instances/torii-chan-gcp/stop")));
+    assert.ok(
+      calls.some(
+        (call) => call.method === "DELETE" && call.target.includes("/dns_records/rec-gcp.example.test"),
+      ),
+    );
+  });
+
+  test("performFailover abort_failover completes even when GCP DNS cleanup delete fails", async (t) => {
+    const { calls } = mockGcpCloudflareFetch(t, {
+      statusSequence: ["TERMINATED"],
+      dnsRecords: { "gcp.example.test": "203.0.113.5" },
+      dnsDeleteStatus: 500,
+    });
+    const now = Date.now();
+    const stub = await seededStub({
+      mode: "NORMAL",
+      lastPingMs: now - 5_000,
+      gcpSyncedIp: "203.0.113.5",
+    });
+
+    const result = await failoverMod.performFailover(asWorkerEnv(workerEnv({ stub })), stub, 200_000, {
+      dryRun: false,
+      failoverAfterMs: 180_000,
+    });
+
+    assert.deepEqual(result, { action: "abort_failover", dryRun: false });
+    const state = await stub.getState();
+    assert.equal(state.mode, "NORMAL");
+    assert.equal(state.transition, null);
+    assert.equal(state.transitionLockUntilMs, null);
+    assert.equal(state.gcpSyncedIp, null);
+    assert.ok(state.events.some((event) => event.type === "abort_failover"));
     assert.ok(
       calls.some(
         (call) => call.method === "DELETE" && call.target.includes("/dns_records/rec-gcp.example.test"),
@@ -2216,6 +2256,66 @@ function flushAsyncWork(): Promise<void> {
 
     const afterPing = await harness.stub.getState();
     assert.equal(afterPing.gcpSyncedIp, "198.51.100.80");
+  });
+
+  test("syncGcpDdns deletes resurrected GCP_DNS_HOST record when mode changes to NORMAL in flight", async (t) => {
+    let signalWriteStarted = () => {};
+    const writeStarted = new Promise<void>((resolve) => {
+      signalWriteStarted = resolve;
+    });
+    let releaseWrite = () => {};
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    const calls: MockCall[] = [];
+    t.mock.method(globalThis, "fetch", async (url: unknown, init: unknown = {}): Promise<Response> => {
+      const target = String(url);
+      const method = fetchMethod(init);
+      const body = isRecord(init) && typeof init["body"] === "string" ? init["body"] : undefined;
+      calls.push({ target, method, ...(body !== undefined ? { body } : {}) });
+      if (target.startsWith("https://api.cloudflare.com/client/v4/zones?")) {
+        return jsonRes(200, { success: true, result: [{ id: "zone-123" }] });
+      }
+      if (target.includes("/dns_records")) {
+        if (method === "GET") {
+          const name = new URL(target).searchParams.get("name");
+          if (name === "gcp.example.test") {
+            return jsonRes(200, {
+              success: true,
+              result: [{ id: "rec-gcp.example.test", name, content: "203.0.113.1" }],
+            });
+          }
+          return jsonRes(200, { success: true, result: [] });
+        }
+        if (method === "PUT") {
+          signalWriteStarted();
+          await writeGate;
+        }
+        return jsonRes(200, { success: true, result: [] });
+      }
+      return jsonRes(200, { success: true, result: null });
+    });
+
+    const stub = await seededStub({
+      mode: "NORMAL",
+      transition: "failing_over",
+      transitionStartedAtMs: Date.now() - 1_000,
+    });
+    const syncPromise = failoverMod.syncGcpDdns(asWorkerEnv(workerEnv({ stub })), stub, {
+      connectingIp: "198.51.100.130",
+      now: Date.now(),
+      lastDnsErrorNotifyMs: null,
+    });
+    await writeStarted;
+    await stub.patchState(asFailoverPatch({ mode: "NORMAL", transition: null }));
+    releaseWrite();
+    const result = await syncPromise;
+
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "mode_changed");
+    assert.equal((await stub.getState()).gcpSyncedIp, null);
+    assert.ok(calls.some((call) => call.method === "PUT" && call.target.includes("/dns_records/rec-gcp.example.test")));
+    assert.ok(calls.some((call) => call.method === "DELETE" && call.target.includes("/dns_records/rec-gcp.example.test")));
   });
 
   test("GCP DNS sync falls back to torii-chan-gcp.t3u.uk when GCP_DNS_HOST is unset", async (t) => {
