@@ -166,10 +166,13 @@ let
   ) nebulaNodeList;
 
   nebulaDomain = "internal";
+  nebulaGatewayAlias = "torii-chan";
   nebulaLighthouses = [
     "torii-chan-sbc"
     "torii-chan-gcp"
   ];
+
+  nebulaGatewayAliasValid = !(nebulaNodes ? ${nebulaGatewayAlias});
 
   nebulaLighthousesValid = builtins.all (
     name:
@@ -183,6 +186,7 @@ let
     prefix = nebulaPrefix;
     subnet = "${nebulaPrefix}.64.0/18";
     domain = nebulaDomain;
+    gatewayAlias = nebulaGatewayAlias;
     lighthouses = nebulaLighthouses;
     lighthouseIps = map (name: nebulaNodes.${name}.ip) nebulaLighthouses;
     lighthouseEndpoints = builtins.listToAttrs (
@@ -301,6 +305,9 @@ assert
 assert
   nebulaLighthousesValid
   || throw "lib/fleet.nix: every Nebula lighthouse must exist in nebulaNodes with an endpoint";
+assert
+  nebulaGatewayAliasValid
+  || throw "lib/fleet.nix: Nebula gatewayAlias must not collide with any node name in nebulaNodes";
 {
   inherit
     adminAuthorizedKeys
