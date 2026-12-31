@@ -82,7 +82,7 @@ Nebula サブネットは `10.115.64.0/18` で，第 3 オクテットの役割�
 
 [lib/fleet.nix](../../lib/fleet.nix) の `nebula.gatewayAlias` は `torii-chan` を定義し，Nebula ノード名との衝突を評価時に検査する．[nixos/networking/internal-dns.nix](../../nixos/networking/internal-dns.nix) は各 Lighthouse の CoreDNS ゾーンへ `torii-chan.internal` の A レコードを TTL 5s で追加し，Split-Horizon 応答として自身の Nebula IP を返す．`torii-chan-sbc` の CoreDNS は `10.115.64.1`，`torii-chan-gcp` の CoreDNS は `10.115.64.2` を応答する．クライアントの `systemd-resolved` がフェイルオーバーと STONITH で GCP VM を停止する切り戻しの際に CoreDNS の 1 番 (`torii-chan-sbc`) と 2 番 (`torii-chan-gcp`) を切り替えると，応答した CoreDNS 自身の Nebula IP が稼働中ゲートウェイの接続先となる．`torii-chan.internal` は Worker のポーリングやラウンドロビンを必要とせず稼働中ゲートウェイを追従する．
 
-SSH やホスト固有の操作は SSH ホスト鍵の不一致を避けるため，引き続き `torii-chan-sbc.internal` と `torii-chan-gcp.internal` を使う．`torii-chan.internal` はフェイルオーバーで SBC と GCP VM の間を切り替わるため，接続先ホストの SSH ホスト鍵を固定できない．
+[nixos/base/identity.nix](../../nixos/base/identity.nix) の `programs.ssh.knownHosts` は，`torii-chan-sbc` と `torii-chan-gcp` の双方のホスト鍵を `torii-chan.internal` へピン留めする．これにより [home/programs/ssh.nix](../../home/programs/ssh.nix) の `ssh torii-chan` はホスト鍵検証を緩めずに現在アクティブなゲートウェイへ接続でき，ログイン後の MOTD とプロンプト色で接続先を判別できる．個別ホストの厳密な 1 対 1 検証やリモートデプロイ (`just deploy`) は引き続き `torii-chan-sbc.internal` と `torii-chan-gcp.internal` を使う．
 
 生の Nebula IP を参照していた上位層の設定は `<hostname>.internal` へ移行済みである．[lib/fleet.nix](../../lib/fleet.nix) の `deploy.targets` は `just deploy` の SSH 先を `t3u@<hostname>.internal` とし，[home/programs/ssh.nix](../../home/programs/ssh.nix) は `HostName = <hostname>.internal` と `*.internal` を定義し，[hosts/shosoin-tan/services/backup.nix](../../hosts/shosoin-tan/services/backup.nix) は Restic のリモートリポジトリを `sftp:restic-shosoin@kagutsuchi-sama.internal:/mnt/data/backups/shosoin-tan` とする．[nixos/base/identity.nix](../../nixos/base/identity.nix) の `programs.ssh.knownHosts` は Nebula ノードであるサーバーの Nebula IP と `<hostname>.internal`，非常用 SSH FQDN の SSH ホスト鍵を固定する．
 
@@ -142,7 +142,7 @@ GCP 待機 VM は稼働中に `torii-chan-agent.service` が `wss://099102.xyz/t
 
 Nebula の証明書失効や Lighthouse 障害，Nebula ファイアウォールの設定ミスは Nebula 層の接続を失わせ，エッジ・外部公開・DNS 層を通じた通常の到達経路も使えなくなる．そこで全サーバー (5 台) に [nixos/services/emergency-ssh/default.nix](../../nixos/services/emergency-ssh/default.nix) の `cloudflared` を稼働させ，ホストごとに独立した Tunnel で `<hostname>.099102.xyz` への緊急 SSH を持つ．`torii-chan-sbc` は `torii-chan-sbc.099102.xyz` (`torii-chan-sbc-cf`)，`torii-chan-gcp` は `torii-chan-gcp.099102.xyz` (`torii-chan-gcp-cf`) を使い，フェイルオーバーで SSH 接続先や `known_hosts` が入れ替わらない．
 
-`programs.ssh.knownHosts` は SSH 公開鍵を Nix で固定し，各サーバーの Nebula IP，`<hostname>.internal`，非常用 SSH FQDN を登録する．`torii-chan-sbc` は `10.115.64.1`，`torii-chan-sbc.internal`，`torii-chan-sbc.099102.xyz` に SBC の鍵のみ，`torii-chan-gcp` は `10.115.64.2`，`torii-chan-gcp.internal`，`torii-chan-gcp.099102.xyz` に GCP VM の鍵のみを登録する．
+`programs.ssh.knownHosts` は SSH 公開鍵を Nix で固定し，各サーバーの Nebula IP，`<hostname>.internal`，非常用 SSH FQDN を登録する．`torii-chan-sbc` は `10.115.64.1`，`torii-chan-sbc.internal`，`torii-chan-sbc.099102.xyz` に SBC の鍵のみ，`torii-chan-gcp` は `10.115.64.2`，`torii-chan-gcp.internal`，`torii-chan-gcp.099102.xyz` に GCP VM の鍵のみを登録し，共有エイリアス `torii-chan.internal` には SBC と GCP VM の双方の鍵を登録する．
 
 この帯域外経路は Nebula にも `t3u.uk` にも依存せず，アウトバウンド HTTPS/QUIC 443 のみを使うため受信ポートを開かない．Nebula 層と公開系の双方が故障した状況でも，Cloudflare アカウントと Tunnel の名前解決が生きていればホストへ到達できる．接続コマンドは [非常用アクセスと緊急復旧](../operations/emergency-access.md) を参照する．
 

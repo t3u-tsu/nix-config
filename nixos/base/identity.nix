@@ -7,12 +7,17 @@ let
     _: host: host.profile != "desktop" && host ? sshHostPubkey
   ) fleet.hosts;
 
+  gatewayAliasHost = "${fleet.nebula.gatewayAlias}.${fleet.nebula.domain}";
+
   serverKnownHosts = lib.mapAttrs (name: host: {
     hostNames =
-      lib.optionals (fleet.nebula.nodes ? ${name}) [
-        fleet.nebula.nodes.${name}.ip
-        "${name}.${fleet.nebula.domain}"
-      ]
+      lib.optionals (fleet.nebula.nodes ? ${name}) (
+        [
+          fleet.nebula.nodes.${name}.ip
+          "${name}.${fleet.nebula.domain}"
+        ]
+        ++ lib.optional (lib.elem name fleet.nebula.lighthouses) gatewayAliasHost
+      )
       ++ [
         (host.emergencySshHost or "${name}.099102.xyz")
       ];

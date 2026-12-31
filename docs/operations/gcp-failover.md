@@ -122,7 +122,7 @@ Workload Identity Federation (WIF) は採用していない．Cloudflare Workers
 ## 運用上の注意
 
 - `torii-chan-gcp` は [hosts/torii-chan-gcp/default.nix](../../hosts/torii-chan-gcp/default.nix) の独立ホスト (`networking.hostName = "torii-chan-gcp"`) であり，Nebula IP `10.115.64.2`，固有の証明書・ノード鍵，`gateway` グループを持つ．`just gcp deploy-image` でイメージを差し替えてデプロイする．
-- `programs.ssh.knownHosts` は SSH 公開鍵を Nix で固定し，`10.115.64.1`，`torii-chan-sbc.internal`，`torii-chan-sbc.099102.xyz` に SBC の鍵のみ，`10.115.64.2`，`torii-chan-gcp.internal`，`torii-chan-gcp.099102.xyz` に GCP VM の鍵のみを登録する．専用 Tunnel の利用では `ssh-keygen -R` による `known_hosts` 更新は不要である．
+- `programs.ssh.knownHosts` は SSH 公開鍵を Nix で固定し，`10.115.64.1`，`torii-chan-sbc.internal`，`torii-chan-sbc.099102.xyz` に SBC の鍵のみ，`10.115.64.2`，`torii-chan-gcp.internal`，`torii-chan-gcp.099102.xyz` に GCP VM の鍵のみ，共有エイリアス `torii-chan.internal` に双方の鍵を登録する．専用 Tunnel の利用や `ssh torii-chan` の切替では `ssh-keygen -R` による `known_hosts` 更新は不要である．
 - SBC と GCP VM はそれぞれ独立した Nebula IP・`.internal` 名・専用 Tunnel を持つため，フェイルオーバー中も `torii-chan-sbc-cf` で SBC へ，`torii-chan-gcp-cf` で GCP VM へホスト鍵検証を通過して接続できる．帯域外アクセス経路の詳細は [非常用アクセスと緊急復旧](emergency-access.md) を参照する．
 - 全ホストが `/etc/nixos-config-name` を出力し，`scripts/deploy/deploy.ysh` はリモートデプロイ前に `uname -m` と `/etc/nixos-config-name` の双方を検証する．SBC の `torii-chan-sbc-hdd` と `torii-chan-sbc-sd` など同一物理機の複数構成を取り違えたデプロイを防ぐ．
 
