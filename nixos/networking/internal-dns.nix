@@ -75,13 +75,22 @@ let
   nsRecords = lib.concatMapStringsSep "\n" (lh: "@ IN NS ${lh}.${fleet.domain}.") fleet.lighthouses;
   aRecords = lib.concatMapStringsSep "\n" (node: "${node.name} IN A ${node.ip}") fleet.fleet;
 
-  zoneFile = pkgs.writeText "internal.zone" ''
-    $ORIGIN ${fleet.domain}.
-    $TTL 60
-    @ IN SOA ${builtins.head fleet.lighthouses}.${fleet.domain}. hostmaster.${fleet.domain}. ( 1 3600 600 86400 60 )
-    ${nsRecords}
-    ${aRecords}
-  '';
+  # Each gateway advertises the shared alias as its own Nebula IP (TTL 10s)
+  # so clients follow whichever Lighthouse/CoreDNS is active.
+  gatewayAliasRecord = lib.optionalString (
+    nebulaCfg.isLighthouse && nebulaCfg.ip != ""
+  ) "${fleet.gatewayAlias} 10 IN A ${nebulaCfg.ip}";
+
+  zoneFile = pkgs.writeText "internal.zone" (
+    ''
+      $ORIGIN ${fleet.domain}.
+      $TTL 60
+      @ IN SOA ${builtins.head fleet.lighthouses}.${fleet.domain}. hostmaster.${fleet.domain}. ( 1 3600 600 86400 60 )
+      ${nsRecords}
+      ${aRecords}
+    ''
+    + lib.optionalString (gatewayAliasRecord != "") "${gatewayAliasRecord}\n"
+  );
 
   # Bind only to the Nebula IP to avoid colliding with systemd-resolved on 127.0.0.53:53.
   corefile = ''
