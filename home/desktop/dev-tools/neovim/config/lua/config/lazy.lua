@@ -1,3 +1,5 @@
+vim.opt.rtp:prepend(vim.g.nix_lazy_plugins_dir .. "/lazy.nvim")
+
 require("lazy").setup({
   spec = {
     { import = "plugins" },
