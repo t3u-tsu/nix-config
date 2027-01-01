@@ -13,13 +13,9 @@ check:
 lint:
     pre-commit run --all-files
 
-# Format Nix files with nixfmt (formats all tracked Nix files when no argument is given).
+# Format Nix files with treefmt (formats all Nix files in the tree when no argument is given).
 fmt *files:
-    @if [ "$#" -eq 0 ]; then \
-        git ls-files '*.nix' | xargs nixfmt --; \
-    else \
-        nixfmt -- "$@"; \
-    fi
+    treefmt "$@"
 
 # Run YSH skill verification and script unit tests.
 ysh-test:

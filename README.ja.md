@@ -87,7 +87,7 @@ just deploy switch torii-chan-sbc-hdd
 
 | ワークフロー | トリガー・内容 |
 | :--- | :--- |
-| [Nix Flake Check](.github/workflows/nix-check.yml) | 全ホストの評価，pre-commit リンター (`nixfmt`, `statix`, `ysh-check`, `shellcheck`, `ja-punctuation`, `no-em-dash`, `docs-check`)，YSH テスト (`just qa ysh-test`)，Worker の型生成・型検査・テスト (`pnpm run types`, `typecheck`, `test`)，`convco` による Conventional Commits 検証を実行する |
+| [Nix Flake Check](.github/workflows/nix-check.yml) | 全ホストの評価，pre-commit リンター (`treefmt`, `statix`, `ysh-check`, `shellcheck`, `ja-punctuation`, `no-em-dash`, `docs-check`)，YSH テスト (`just qa ysh-test`)，Worker の型生成・型検査・テスト (`pnpm run types`, `typecheck`, `test`)，`convco` による Conventional Commits 検証を実行する |
 | [Scheduled Auto Update](.github/workflows/auto-update.yml) | 毎週日曜 12:00 JST に実行．nvfetcher による外部パッケージ追従，[flake.lock](flake.lock) と Worker 依存パッケージの更新，Worker の型生成・型検査・テスト，CI 検証を経て PR を作成・更新 |
 
 ## 参考文献

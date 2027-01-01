@@ -50,7 +50,7 @@ description: このリポジトリで設定変更を適用するときの手順�
    | ツール / 検証項目 | 検証内容・ルール |
    | :--- | :--- |
    | `git add -N` / `-A` | Flake 評価対象として未追跡ファイルを事前にステージング |
-   | `nixfmt` | ファイル単位でフォーマット検証・整形 (`nixfmt <file>`) |
+   | `treefmt` | ファイル単位でフォーマット検証・整形 (`treefmt <file>`) |
    | `statix` | 同一トップレベルキーの集約定義，空引数の `_:` 指定 |
    | `ysh-check` / `shellcheck` | `*.ysh` は `ysh -n`，`*.sh` は `shellcheck -x` で検証 |
    | `ja-punctuation` | Markdown (`.md`) の日本語句読点を `，．` に自動補正 |

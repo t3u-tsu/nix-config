@@ -81,12 +81,18 @@ in
       };
     in
     {
-      formatter = pkgs.nixfmt;
+      formatter = pkgs.nixfmt-tree;
 
       pre-commit.check.enable = system == "x86_64-linux";
 
       pre-commit.settings.hooks = {
-        nixfmt.enable = true;
+        treefmt = {
+          enable = true;
+          description = "Format Nix files with treefmt (nixfmt)";
+          package = pkgs.nixfmt-tree;
+          files = "\\.nix$";
+          entry = "${pkgs.nixfmt-tree}/bin/treefmt --fail-on-change --no-cache";
+        };
         statix.enable = true;
         convco.enable = true;
         # nvfetcher writes `_sources/generated.json` without a trailing newline.
@@ -235,6 +241,7 @@ in
             pkgs.nh
             pkgs.nil
             pkgs.nix-tree
+            pkgs.nixfmt-tree
             pkgs.nodejs
             pkgs.nvfetcher
             pkgsYsh.oils-for-unix

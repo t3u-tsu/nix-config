@@ -87,7 +87,7 @@ just deploy switch torii-chan-sbc-hdd
 
 | Workflow | Trigger & Details |
 | :--- | :--- |
-| [Nix Flake Check](.github/workflows/nix-check.yml) | Evaluates all hosts, runs pre-commit linters (`nixfmt`, `statix`, `ysh-check`, `shellcheck`, `ja-punctuation`, `no-em-dash`, `docs-check`), YSH tests (`just qa ysh-test`), Worker type generation, typecheck, and tests (`pnpm run types`, `typecheck`, `test`), and `convco` commit checks |
+| [Nix Flake Check](.github/workflows/nix-check.yml) | Evaluates all hosts, runs pre-commit linters (`treefmt`, `statix`, `ysh-check`, `shellcheck`, `ja-punctuation`, `no-em-dash`, `docs-check`), YSH tests (`just qa ysh-test`), Worker type generation, typecheck, and tests (`pnpm run types`, `typecheck`, `test`), and `convco` commit checks |
 | [Scheduled Auto Update](.github/workflows/auto-update.yml) | Runs weekly on Sunday at 12:00 JST: synchronizes upstream sources via nvfetcher, updates [flake.lock](flake.lock) and Worker dependencies, runs Worker type generation, typecheck, and tests, validates in CI, and opens or updates a pull request |
 
 ## References
