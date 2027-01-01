@@ -58,7 +58,7 @@ my.services.emergencySsh.enable = lib.mkForce false;
 
 ## ベースハードニングと監査ログ
 
-全ホストへ [nixos/base/default.nix](../../nixos/base/default.nix) 経由で [nixos/base/hardening.nix](../../nixos/base/hardening.nix) を適用し，sysctl によるカーネル制限と sudo 制限に加えて，`security.auditd.enable = true` と `security.audit.enable = true` で Linux カーネル監査を有効化する．監査ルールはアーキテクチャ非依存の watch ルールで，`/etc/ssh/ssh_host_ed25519_key` (`rwa`: 読み取り・書き込み・属性変更)，`services.openssh.enable = true` のホストの `/etc/ssh/sshd_config`，`/etc/sudoers`，`/etc/passwd`・`/etc/shadow`・`/etc/group` への変更を記録する．`/etc/sudoers.d` は対象外とする．
+全ホストへ [nixos/base/default.nix](../../nixos/base/default.nix) 経由で [nixos/base/hardening.nix](../../nixos/base/hardening.nix) を適用し，sysctl によるカーネル制限と sudo 制限に加えて，`security.auditd.enable = true` と `security.audit.enable = true` で Linux カーネル監査を有効化する．監査ルールはアーキテクチャ非依存の watch ルールである．全ホストで `/etc/ssh/ssh_host_ed25519_key` を，`services.openssh.enable = true` のホストではさらに `services.openssh.hostKeys` の全鍵を監視し，いずれも `rwa` (読み取り・書き込み・属性変更) を記録する．`services.openssh.enable = true` のホストの `/etc/ssh/sshd_config`，全ホストの `/etc/sudoers`，`/etc/passwd`・`/etc/shadow`・`/etc/group` への変更も記録し，`/etc/sudoers.d` は対象外とする．
 
 監査ログのローテーションは合計約 32 MiB で上限を設け，ディスクを圧迫しない範囲で証跡を保持する．調査は `ausearch -k <key>` でキーを指定して実行する．
 

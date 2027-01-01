@@ -70,7 +70,7 @@ Nix Flakes でデスクトップ，サーバー群，ネットワークゲート
 sudo nixos-rebuild switch --flake .#BrokenPC
 ```
 
-`nix develop` 内では [justfile](justfile) が同等の操作をラップする．`just diff` で変更のプレビュー，`just switch` / `just build` / `just boot` が `nh os` を実行し，`just secret <recipe>` が暗号化シークレットを管理する．
+`nix develop` 内では [justfile](justfile) が同等の操作をラップする．`just diff` で変更のプレビュー，`just switch` / `just build` / `just system boot` が `nh os` を実行し，`just secret <recipe>` が暗号化シークレットを管理する．
 
 Nebula 経由でのリモートサーバーへのデプロイ:
 ```bash
@@ -82,14 +82,14 @@ SBC (`torii-chan-sbc`)へのリモートデプロイ:
 just deploy switch torii-chan-sbc-hdd
 ```
 
-`just deploy <action> <host>` は許可ホストを明示的に限定し，`nixos-rebuild` に `--target-host`・`--sudo`・`--ask-sudo-password` を付与して実行する．`just deploy list` でデプロイ可能なホストを確認でき，メインチェックアウトからワークツリーの Flake をデプロイする場合は `--flake .worktrees/<topic>/main` を渡す．
+`just deploy <action> <host>` は許可ホストを明示的に限定し，`nixos-rebuild` に `--target-host`・`--sudo`・`--ask-sudo-password` を付与して実行する．`just deploy list` でデプロイ可能なホストを確認でき，メインチェックアウトからワークツリーの Flake をデプロイする場合は `--flake .worktrees/<topic>/main` を渡す．Nebula 経路が使えない場合は `--cf` を付けて Cloudflare Tunnel 経由でデプロイする (`just deploy <action> <host> --cf`)．
 
 ## CI/CD & 自動化
 
 | ワークフロー | トリガー・内容 |
 | :--- | :--- |
-| [Nix Flake Check](.github/workflows/nix-check.yml) | 全ホストの評価，pre-commit リンター (`nixfmt`, `statix`, `ysh-check`, `shellcheck`, `ja-punctuation`, `docs-check`) の実行，`convco` による Conventional Commits 検証 |
-| [Scheduled Auto Update](.github/workflows/auto-update.yml) | 毎週日曜 12:00 JST に実行．nvfetcher による外部パッケージ追従，[flake.lock](flake.lock) 更新，CI 検証を経て PR を作成・更新 |
+| [Nix Flake Check](.github/workflows/nix-check.yml) | 全ホストの評価，pre-commit リンター (`nixfmt`, `statix`, `ysh-check`, `shellcheck`, `ja-punctuation`, `no-em-dash`, `docs-check`)，YSH テスト (`just qa ysh-test`)，Worker の型生成・型検査・テスト (`pnpm run types`, `typecheck`, `test`)，`convco` による Conventional Commits 検証を実行する |
+| [Scheduled Auto Update](.github/workflows/auto-update.yml) | 毎週日曜 12:00 JST に実行．nvfetcher による外部パッケージ追従，[flake.lock](flake.lock) と Worker 依存パッケージの更新，Worker の型生成・型検査・テスト，CI 検証を経て PR を作成・更新 |
 
 ## 参考文献
 

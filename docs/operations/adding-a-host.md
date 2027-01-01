@@ -4,7 +4,7 @@
 
 ## 1. ディスクの準備とホスト鍵の生成 (対象機)
 
-NixOS 公式の minimal インストーラ USB で起動し，実機コンソールまたは `ssh root@<target-ip>` で作業する．agenix-rekey 用の SSH ホスト鍵を対象ディスクへ書き込むため，先にパーティショニングとマウントを済ませる．
+NixOS 公式の minimal インストーラ USB で起動し，実機コンソールまたは `ssh root@<target-ip>` で作業する．カスタムのレスキュー・プロビジョニング ISO ([nixos/images/rescue-iso.nix](../../nixos/images/rescue-iso.nix)) を使う場合は `just hardware build-rescue-iso` でビルドし，起動後に `ssh root@nixos-rescue.local` で接続する ([非常用アクセスと緊急復旧](emergency-access.md))．agenix-rekey 用の SSH ホスト鍵を対象ディスクへ書き込むため，先にパーティショニングとマウントを済ませる．
 
 UEFI の場合:
 

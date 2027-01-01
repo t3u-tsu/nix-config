@@ -116,14 +116,14 @@ Cloudflare Free プランの Rate Limiting と WAF カスタムルールを `htt
 
 Workload Identity Federation (WIF) は採用していない．Cloudflare Workers に標準の OIDC トークン発行機能がないためである．`torii-chan-watcher` サービスアカウントの権限を VM の電源操作権限 3 つ (`compute.instances.get`, `compute.instances.start`, `compute.instances.stop`) に限定しており，静的な `GCP_SA_KEY` を利用しても影響範囲を抑えられる．
 
-`GCP_SA_KEY` は年次および漏えいが疑われる場合に `just gcp rotate-watcher-key` (`scripts/gcp/rotate-watcher-key.ysh`) でローテーションする．アップロード後の Worker 検証に失敗した場合や，ロック解除されたトークンがなく検証を実行できない場合，スクリプトは旧キーを保持する．この場合に旧キーを削除するには，`--skip-verify` を明示して検証を省略するか，別途 `just gcp status` で新キーの認証を確認した後に手動で削除する．
+`GCP_SA_KEY` は年次および漏えいが疑われる場合に `just gcp rotate-watcher-key` ([scripts/gcp/rotate-watcher-key.ysh](../../scripts/gcp/rotate-watcher-key.ysh)) でローテーションする．アップロード後の Worker 検証に失敗した場合や，ロック解除されたトークンがなく検証を実行できない場合，スクリプトは旧キーを保持する．この場合に旧キーを削除するには，`--skip-verify` を明示して検証を省略するか，別途 `just gcp status` で新キーの認証を確認した後に手動で削除する．
 
 ## 運用上の注意
 
 - `torii-chan-gcp` は [hosts/torii-chan-gcp/default.nix](../../hosts/torii-chan-gcp/default.nix) の独立ホストであり，`networking.hostName` は [lib/default.nix](../../lib/default.nix) の `mkSystem` が `nixpkgs.lib.mkOverride 900 name` で設定する．Nebula IP `10.115.64.2`，固有の証明書・ノード鍵，`gateway` グループを持ち，`just gcp deploy-image` でイメージを差し替えてデプロイする．
 - `programs.ssh.knownHosts` は SSH 公開鍵を Nix で固定し，`10.115.64.1`，`torii-chan-sbc.internal`，`torii-chan-sbc.099102.xyz` に SBC の鍵のみ，`10.115.64.2`，`torii-chan-gcp.internal`，`torii-chan-gcp.099102.xyz` に GCP VM の鍵のみ，共有エイリアス `torii-chan.internal` に双方の鍵を登録する．専用 Tunnel の利用や `ssh torii-chan` の切替では `ssh-keygen -R` による `known_hosts` 更新は不要である．
 - SBC と GCP VM はそれぞれ独立した Nebula IP・`.internal` 名・専用 Tunnel を持つため，フェイルオーバー中も `torii-chan-sbc-cf` で SBC へ，`torii-chan-gcp-cf` で GCP VM へホスト鍵検証を通過して接続できる．帯域外アクセス経路の詳細は [非常用アクセスと緊急復旧](emergency-access.md) を参照する．
-- 全ホストが `/etc/nixos-config-name` を出力し，`scripts/deploy/deploy.ysh` はリモートデプロイ前に `uname -m` と `/etc/nixos-config-name` の双方を検証する．SBC の `torii-chan-sbc-hdd` と `torii-chan-sbc-sd` など同一物理機の複数構成を取り違えたデプロイを防ぐ．
+- 全ホストが `/etc/nixos-config-name` を出力し，[scripts/deploy/deploy.ysh](../../scripts/deploy/deploy.ysh) はリモートデプロイ前に `uname -m` と `/etc/nixos-config-name` の双方を検証する．SBC の `torii-chan-sbc-hdd` と `torii-chan-sbc-sd` など同一物理機の複数構成を取り違えたデプロイを防ぐ．
 
 ## 関連ドキュメント
 
