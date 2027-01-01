@@ -364,7 +364,7 @@ proc main() {
       var deploy = null
       assert [nix_eval_json_file('lib/fleet.nix', &deploy, attr='deploy')]
       assert [type(deploy) === 'Dict']
-      assert [join(deploy.order, ',') === 'shosoin-tan,kagutsuchi-sama,sando-kun,torii-chan-sbc-hdd,torii-chan-sbc-sd']
+      assert [join(deploy.order, ',') === 'shosoin-tan,kagutsuchi-sama,komainu-kun,torii-chan-sbc-hdd,torii-chan-sbc-sd']
       assert [len(deploy.targets) === 9]
       assert [deploy.targets['shosoin-tan'].target === 't3u@shosoin-tan.internal']
       assert [deploy.targets['torii-chan-sbc-hdd'].mode === 'ssh']
@@ -948,7 +948,7 @@ proc main() {
       assert [file_exists("${ca_dir}/ca.key")]
 
       var ca_line = ''
-      var sando_line = ''
+      var komainu_line = ''
       var signs_with_groups = 0
       var signs_without_groups = 0
       for line in (read_file(nebula_log).lines()) {
@@ -960,18 +960,18 @@ proc main() {
           } else {
             setvar signs_without_groups += 1
           }
-          if (line.contains(' -name sando-kun ')) {
-            setvar sando_line = line
+          if (line.contains(' -name komainu-kun ')) {
+            setvar komainu_line = line
           }
         }
       }
       assert [ca_line !== '']
       assert [ca_line.contains(' -networks 10.115.64.0/18')]
       assert [not ca_line.contains(' -groups ')]
-      assert [sando_line !== '']
-      assert [sando_line.contains(' -networks ')]
-      assert [sando_line.contains('/18')]
-      assert [not sando_line.contains(' -groups ')]
+      assert [komainu_line !== '']
+      assert [komainu_line.contains(' -networks ')]
+      assert [komainu_line.contains('/18')]
+      assert [not komainu_line.contains(' -groups ')]
       assert [signs_without_groups >= 1]
       assert [signs_with_groups >= 1]
 
