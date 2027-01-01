@@ -168,22 +168,10 @@ in
                   --replace-fail \
                     "import { chmodSync, copyFileSync, mkdirSync } from 'node:fs';" \
                     "import { chmodSync, copyFileSync, mkdirSync, rmSync } from 'node:fs';" \
-                  --replace-warn \
+                  --replace-fail \
                     "copyFileSync(require.resolve(specifier), resolve(outDir, fileName));" \
                     "rmSync(resolve(outDir, fileName), { force: true }); copyFileSync(require.resolve(specifier), resolve(outDir, fileName));"
               '';
-              npmDeps = oldWebui.npmDeps.overrideAttrs (oldNpmDeps: {
-                # importNpmLock links codeload tarballs verbatim instead of unpacking them.
-                postInstall = (oldNpmDeps.postInstall or "") + ''
-                  brand="$out/node_modules/llama-brand"
-                  if [ ! -d "$brand" ] && [ -e "$brand" ]; then
-                    tarball="$(readlink -f "$brand")"
-                    rm "$brand"
-                    mkdir -p "$brand"
-                    tar -xzf "$tarball" --strip-components=1 -C "$brand"
-                  fi
-                '';
-              });
             });
           }
         );
