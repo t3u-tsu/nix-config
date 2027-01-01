@@ -7,6 +7,7 @@
 
 let
   cfg = config.my.services.gateway;
+  toriiAgent = pkgs.callPackage ./torii-agent { };
 
   hasDedicatedMetricsToken = builtins.pathExists ../../../secrets/master/services/heartbeat/metrics_token.env.age;
 
@@ -94,7 +95,7 @@ in
             Type = "simple";
             EnvironmentFile = [ config.age.secrets.${agentSpec.tokenSecret}.path ];
             ExecStart = lib.escapeShellArgs [
-              (lib.getExe pkgs.torii-agent)
+              (lib.getExe toriiAgent)
               "-url"
               agentSpec.wsUrl
               "-role"

@@ -72,6 +72,11 @@ in
       run $HANDLR set application/vnd.ms-word writer.desktop
       run $HANDLR set application/vnd.openxmlformats-officedocument.presentationml.presentation impress.desktop
       run $HANDLR set application/vnd.ms-powerpoint impress.desktop
+
+      ${lib.optionalString config.my.home.desktop.dev-tools.unity.enable ''
+        run $HANDLR set x-scheme-handler/unityhub unityhub.desktop
+        run $HANDLR set x-scheme-handler/com.unity3d.kharma unityhub.desktop
+      ''}
     '';
   };
 }

@@ -16,7 +16,6 @@ in
     ./bootvine.nix
     ./pipewire.nix
     ./bluetooth.nix
-    ./unity.nix
     ./fonts.nix
     ./thunar.nix
     ./graphics.nix
@@ -31,7 +30,7 @@ in
     enable = lib.mkEnableOption "Desktop system services (lightweight core)";
 
     full = {
-      enable = lib.mkEnableOption "Full desktop system services (gaming, Unity/Distrobox)";
+      enable = lib.mkEnableOption "Full desktop system services (gaming)";
     };
   };
 
@@ -57,12 +56,7 @@ in
         tablet.enable = lib.mkDefault true;
 
         gaming.enable = lib.mkDefault cfg.full.enable;
-        unity.enable = lib.mkDefault cfg.full.enable;
       };
-
-      # Rootless podman + distrobox backing the Unity workflow (the external
-      # unity module only enables podman; subuid/subgid ranges live here).
-      virtualisation.distrobox.enable = lib.mkDefault cfg.full.enable;
 
       user.extraGroups = [
         "networkmanager"

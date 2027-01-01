@@ -19,12 +19,6 @@
     })
 
     (final: prev: {
-      cups-brother-dcp750cn = final.callPackage ../pkgs/by-name/cu/cups-brother-dcp750cn/package.nix { };
-      brscan2 = final.callPackage ../pkgs/by-name/br/brscan2/package.nix { };
-      intuos3-pad-remap = final.callPackage ../pkgs/by-name/in/intuos3-pad-remap/package.nix { };
-      niri-tablet-output = final.callPackage ../pkgs/by-name/ni/niri-tablet-output/package.nix { };
-      torii-agent = final.callPackage ../pkgs/by-name/to/torii-agent/package.nix { };
-
       unstable = import inputs.nixpkgs-unstable {
         inherit (prev.stdenv.hostPlatform) system;
         config = {
@@ -56,81 +50,7 @@
       };
     })
 
-    (
-      _final: prev:
-      let
-        ysh = prev.oils-for-unix.ysh;
-        interpreter = lib.getExe ysh;
-        check = "${interpreter} -n > /dev/null";
-        writeYsh =
-          name: argsOrScript:
-          if lib.isAttrs argsOrScript && !lib.isDerivation argsOrScript then
-            prev.writers.makeScriptWriter ({ inherit interpreter check; } // argsOrScript) name
-          else
-            prev.writers.makeScriptWriter { inherit interpreter check; } name argsOrScript;
-        writeYshBin = name: writeYsh "/bin/${name}";
-        toYshString =
-          s:
-          "u'${
-            lib.replaceStrings
-              [
-                "\\"
-                "'"
-                "\n"
-                "\r"
-                "\t"
-              ]
-              [
-                "\\\\"
-                "\\'"
-                "\\n"
-                "\\r"
-                "\\t"
-              ]
-              (toString s)
-          }'";
-      in
-      {
-        writers = prev.writers // {
-          inherit writeYsh writeYshBin;
-        };
-
-        inherit writeYsh writeYshBin toYshString;
-
-        writeYshApplication =
-          {
-            name,
-            text,
-            runtimeInputs ? [ ],
-            checkPhase ? null,
-            meta ? { },
-            passthru ? { },
-            derivationArgs ? { },
-          }:
-          prev.writeTextFile {
-            inherit
-              name
-              passthru
-              derivationArgs
-              ;
-            meta = {
-              mainProgram = name;
-            }
-            // meta;
-            executable = true;
-            destination = "/bin/${name}";
-            allowSubstitutes = true;
-            preferLocalBuild = false;
-            text = ''
-              #!${interpreter}
-            ''
-            + lib.optionalString (runtimeInputs != [ ]) ''
-              setglobal ENV.PATH = "${lib.makeBinPath runtimeInputs}" ++ (":" ++ get(ENV, 'PATH', "") if (get(ENV, 'PATH', "") !== "") else "")
-            ''
-            + text;
-            checkPhase = if checkPhase == null then "${interpreter} -n \"$target\" > /dev/null" else checkPhase;
-          };
-      }
-    )
+    inputs.nur-packages.overlays.default
+    inputs.nur-packages.overlays.ysh-writers
   ];
 }

@@ -34,7 +34,6 @@ Declarative NixOS configuration managing desktops, servers, and network gateways
 
 - [flake.nix](flake.nix): flake-parts entrypoint
 - [flake/](flake/): flake-parts modules
-- [pkgs/](pkgs/): Custom Nix packages
 - [lib/](lib/): Shared Nix library and fleet metadata
 - [nixos/](nixos/): Shared system-level NixOS modules
 - [home/](home/): Home Manager user-level configurations

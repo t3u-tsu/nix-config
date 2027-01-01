@@ -2,7 +2,7 @@
   config,
   lib,
   pkgs,
-  utils,
+  inputs,
   ...
 }:
 
@@ -10,6 +10,10 @@ let
   cfg = config.my.services.desktop.tablet;
 in
 {
+  imports = [
+    inputs.nur-packages.nixosModules.intuos3-pad-remap
+  ];
+
   options.my.services.desktop.tablet = {
     enable = lib.mkEnableOption "Pen tablet pad ExpressKeys and touch strips remapping";
 
@@ -21,24 +25,21 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    hardware.uinput.enable = true;
-
-    systemd.services.tablet-pad-remap = {
-      description = "Remap pen tablet pad ExpressKeys and touch strips";
-      wantedBy = [ "multi-user.target" ];
-      serviceConfig = {
-        ExecStart = utils.escapeSystemdExecArgs [
-          (lib.getExe pkgs.intuos3-pad-remap)
-          cfg.deviceName
-        ];
-        Restart = "on-failure";
-        RestartSec = 3;
-        NoNewPrivileges = true;
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        PrivateTmp = true;
-        PrivateNetwork = true;
+    services.intuos3-pad-remap = {
+      enable = true;
+      package = pkgs.intuos3-pad-remap;
+      inherit (cfg) deviceName;
+      buttons = {
+        btn0 = "ctrl+z";
+        btn1 = "ctrl+y";
+        btn2 = "hold:space";
+        btn3 = "hold:leftshift";
+        btn4 = "super+alt+t";
+        btn5 = "super+t";
+        btn7 = "ctrl+s";
       };
+      leftStrip = "ctrl+wheel";
+      rightStrip = "wheel";
     };
   };
 }
