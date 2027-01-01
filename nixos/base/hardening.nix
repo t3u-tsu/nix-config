@@ -11,6 +11,8 @@
     "net.ipv4.tcp_syncookies" = 1;
   };
 
+  services.journald.settings.Journal.SystemMaxUse = "500M";
+
   security = {
     sudo = {
       wheelNeedsPassword = true;
@@ -28,17 +30,23 @@
     };
 
     audit = {
-      enable = true;
       # Watch-only (-w) rules avoid arch-specific syscall filters across x86_64 and aarch64.
-      # Prepend -i so auditctl -R continues if a watched parent directory is absent on first boot.
+      # Prepend -i so auditctl -R continues if a watched path is absent on first boot.
       rules = [
         "-i"
       ]
       ++ lib.optionals config.services.openssh.enable [
         "-w /etc/ssh/sshd_config -p wa -k sshd_config"
       ]
+      ++ map (path: "-w ${path} -p rwa -k ssh_host_key") (
+        lib.unique (
+          [ "/etc/ssh/ssh_host_ed25519_key" ]
+          ++ lib.optionals config.services.openssh.enable (
+            map (key: key.path) config.services.openssh.hostKeys
+          )
+        )
+      )
       ++ [
-        "-w /etc/ssh/ssh_host_ed25519_key -p rwa -k ssh_host_key"
         "-w /etc/sudoers -p wa -k sudoers"
         "-w /etc/passwd -p wa -k identity"
         "-w /etc/shadow -p wa -k identity"

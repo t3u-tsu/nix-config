@@ -69,8 +69,8 @@ in
         "video"
         "render"
         "audio"
-        "gamemode"
-      ];
+      ]
+      ++ lib.optionals config.my.services.desktop.gaming.enable [ "gamemode" ];
     };
 
     # Replaces gcr-ssh-agent previously pulled in via gnome-keyring.

@@ -10,8 +10,9 @@ in
       "net.core.bpf_jit_harden" = 2;
       "net.ipv4.conf.all.accept_redirects" = 0;
       "net.ipv4.conf.all.send_redirects" = 0;
-      "net.ipv4.conf.all.rp_filter" = 1;
       "net.ipv6.conf.all.accept_redirects" = 0;
     };
+
+    networking.firewall.checkReversePath = "strict";
   };
 }

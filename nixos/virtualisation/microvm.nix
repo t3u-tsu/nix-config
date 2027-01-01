@@ -17,7 +17,7 @@ in
     enable = lib.mkEnableOption "MicroVM guest virtualization runner";
   };
 
-  config = lib.mkIf cfg.enable {
-    microvm.host.enable = true;
+  config = {
+    microvm.host.enable = cfg.enable;
   };
 }
