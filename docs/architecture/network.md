@@ -55,7 +55,7 @@ Nebula サブネットは `10.115.64.0/18` で，第 3 オクテットの役割�
 | 第 3 オクテット | 用途 | 割り当て |
 | :--- | :--- | :--- |
 | 64..69 | Gateways / Lighthouses | `10.115.64.1` (`torii-chan-sbc`), `10.115.64.2` (`torii-chan-gcp`) |
-| 70..79 | タワーサーバー群 | `10.115.70.1` (`sando-kun`), `10.115.70.2` (`kagutsuchi-sama`), `10.115.70.3` (`shosoin-tan`) |
+| 70..79 | タワーサーバー群 | `10.115.70.1` (`komainu-kun`), `10.115.70.2` (`kagutsuchi-sama`), `10.115.70.3` (`shosoin-tan`) |
 | 100..109 | 作業マシン | `10.115.100.1` (`BrokenPC`), `10.115.100.2` (`x1c7`) |
 | 110..119 | モバイル端末 (予約) | 未割り当て |
 | その他 (80..99, 120..127) | 未割り当て | - |
@@ -64,7 +64,7 @@ Nebula サブネットは `10.115.64.0/18` で，第 3 オクテットの役割�
 | :--- | :--- | :--- | :--- | :--- |
 | `torii-chan-sbc` | `10.115.64.1` | 拠点T (`192.168.0.128`) | `gateway` | Lighthouse & Relay，CoreDNS，エッジゲートウェイ (Orange Pi Zero 3) |
 | `torii-chan-gcp` | `10.115.64.2` | GCP 大阪 (`asia-northeast2-a`) | `gateway` | Lighthouse & Relay，CoreDNS，オンデマンド待機 VM (通常時 `TERMINATED`) |
-| `sando-kun` | `10.115.70.1` | 拠点A (`192.168.42.x`) | なし | 汎用タワーサーバー (レガシー BIOS) |
+| `komainu-kun` | `10.115.70.1` | 拠点A (`192.168.42.x`) | なし | 汎用タワーサーバー (レガシー BIOS) |
 | `kagutsuchi-sama` | `10.115.70.2` | 拠点A (`192.168.42.x`) | `backup-target` | 計算サーバー，Restic 保管庫 |
 | `shosoin-tan` | `10.115.70.3` | 拠点A (`192.168.42.x`) | `backup-client`, `minecraft` | Minecraft，Discord Bridge，ZFS ストレージ |
 | `BrokenPC` | `10.115.100.1` | 拠点A / モバイル | `admin` | サブ機 (可搬ノートPC)，ローカル LLM 推論 |
@@ -104,7 +104,7 @@ Nebula ファイアウォールはノードのグループで通信を分離す�
 
 ### SSH 接続設定と多重化
 
-[home/programs/ssh.nix](../../home/programs/ssh.nix) は全ホスト (`*`) に `AddKeysToAgent = "4h"` を設定し，復号した SSH 鍵を ssh-agent に 4 時間保持する．Nebula 内の対象ホスト (`torii-chan-sbc`, `torii-chan-gcp`, `sando-kun`, `kagutsuchi-sama`, `shosoin-tan`, `*.internal`, `10.115.*`) では `ControlMaster = "auto"`, `ControlPath = "~/.ssh/cm-%C"`, `ControlPersist = "10m"` を設定し，同一ホストへの接続を既存のマスター接続へ多重化する．Cloudflare Tunnel 経由の `*-cf` と `*.099102.xyz` は cloudflared の `ProxyCommand` プロセスがバックグラウンドに残留するのを防ぐため，`ControlMaster = "no"` と `ControlPersist = "no"` を明示する．
+[home/programs/ssh.nix](../../home/programs/ssh.nix) は全ホスト (`*`) に `AddKeysToAgent = "4h"` を設定し，復号した SSH 鍵を ssh-agent に 4 時間保持する．Nebula 内の対象ホスト (`torii-chan-sbc`, `torii-chan-gcp`, `komainu-kun`, `kagutsuchi-sama`, `shosoin-tan`, `*.internal`, `10.115.*`) では `ControlMaster = "auto"`, `ControlPath = "~/.ssh/cm-%C"`, `ControlPersist = "10m"` を設定し，同一ホストへの接続を既存のマスター接続へ多重化する．Cloudflare Tunnel 経由の `*-cf` と `*.099102.xyz` は cloudflared の `ProxyCommand` プロセスがバックグラウンドに残留するのを防ぐため，`ControlMaster = "no"` と `ControlPersist = "no"` を明示する．
 
 ## エッジ・外部公開・DNS 層
 

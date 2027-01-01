@@ -104,7 +104,7 @@ mount /dev/disk/by-id/<efi-partition> /mnt/boot
 mount /dev/disk/by-id/ata-CT480BX500SSD1_1946E3D7A95A-part3 /mnt
 mount /dev/disk/by-id/ata-CT480BX500SSD1_1946E3D7A95A-part2 /mnt/boot
 zpool import -f -R /mnt tank-1tb
-# レガシー BIOS (sando-kun: ZFS 非搭載)
+# レガシー BIOS (komainu-kun: ZFS 非搭載)
 mount /dev/disk/by-id/ata-ST9250320AS_5SW1VK4F-part3 /mnt
 mount /dev/disk/by-id/ata-ST9250320AS_5SW1VK4F-part2 /mnt/boot
 # SBC (torii-chan-sbc-hdd)
@@ -161,7 +161,7 @@ journalctl -u cloudflared-emergency-ssh.service -n 50
 
 | 項目 | 内容・定義元 |
 | :--- | :--- |
-| 対象ホストと FQDN | 全サーバー (5 台: `torii-chan-sbc`, `torii-chan-gcp`, `sando-kun`, `kagutsuchi-sama`, `shosoin-tan`)，Public Hostname `<hostname>.099102.xyz`，ホストごとに専用 Tunnel |
+| 対象ホストと FQDN | 全サーバー (5 台: `torii-chan-sbc`, `torii-chan-gcp`, `komainu-kun`, `kagutsuchi-sama`, `shosoin-tan`)，Public Hostname `<hostname>.099102.xyz`，ホストごとに専用 Tunnel |
 | クライアント設定 | 短縮エイリアス (`*-cf`) と ProxyCommand は [home/programs/ssh.nix](../../home/programs/ssh.nix) で定義 |
 | SSH ホスト鍵固定 | `programs.ssh.knownHosts` で Nebula ノードであるサーバーの Nebula IP と `<hostname>.internal`，各サーバーの非常用 SSH FQDN の公開鍵を Nix に固定 (`10.115.64.1`, `torii-chan-sbc.internal`, `torii-chan-sbc.099102.xyz` は SBC の鍵のみ，`10.115.64.2`, `torii-chan-gcp.internal`, `torii-chan-gcp.099102.xyz` は GCP VM の鍵のみ，共有エイリアス `torii-chan.internal` は双方の鍵を登録) |
 | サーバー設定 | [nixos/services/emergency-ssh/default.nix](../../nixos/services/emergency-ssh/default.nix) (`my.services.emergencySsh`，[tower-server](../../nixos/profiles/tower-server/default.nix) で既定有効．`torii-chan-sbc` と `torii-chan-gcp` は各ホスト定義で有効化) がトンネルと CA を登録し，`secrets/master/hosts/<hostname>/emergency_ssh_token.age` を参照 |
@@ -192,4 +192,4 @@ just secret rekey
 - [GCP フェイルオーバー運用](gcp-failover.md): 待機 VM (`torii-chan-gcp`) の切替・切り戻しと専用 Tunnel (`torii-chan-gcp-cf`) 利用
 - [バックアップと ZFS 保守](backup-and-zfs.md): Restic リストアと ZFS プール復旧
 - [シークレット & 鍵運用](secrets.md): Tunnel トークンの暗号化登録と鍵ライフサイクル
-- [サーバー機の制約](../hardware/servers.md): shosoin-tan / sando-kun の MBR ブートと ZFS 制約
+- [サーバー機の制約](../hardware/servers.md): shosoin-tan / komainu-kun の MBR ブートと ZFS 制約

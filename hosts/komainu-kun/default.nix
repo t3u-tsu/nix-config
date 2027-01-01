@@ -16,7 +16,7 @@
 
   networking = {
     hostId = "5a4d0001";
-    hostName = "sando-kun";
+    hostName = "komainu-kun";
     useDHCP = true;
   };
 }

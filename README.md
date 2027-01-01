@@ -58,7 +58,7 @@ Available host configurations (defined in [lib/fleet.nix](lib/fleet.nix)):
 | :--- | :--- |
 | `x1c7` | Primary laptop (ThinkPad X1 Carbon Gen 7) |
 | `BrokenPC` | Portable gaming laptop (HP Victus 16-e1065AX) |
-| `shosoin-tan`, `kagutsuchi-sama`, `sando-kun` | Tower server cluster |
+| `shosoin-tan`, `kagutsuchi-sama`, `komainu-kun` | Tower server cluster |
 | `torii-chan-sbc-sd` / `torii-chan-sbc-hdd` | Edge VPN gateway on Orange Pi Zero 3 SBC (SD / HDD boot) |
 | `torii-chan-sbc-sd-installer` | SD card installer image ([hosts/torii-chan-sbc/build-sd-image.ysh](hosts/torii-chan-sbc/build-sd-image.ysh)) |
 | `torii-chan-gcp` | On-demand GCP Osaka failover VM |

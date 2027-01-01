@@ -1,8 +1,8 @@
-# shosoin-tan / sando-kun (レガシー BIOS, ZFS)
+# shosoin-tan / komainu-kun (レガシー BIOS, ZFS)
 
 ## MBR ブートと by-id 指定
 
-両機は第 1 世代 Intel Core 世代のマザーボードで UEFI ブートに非対応であるため，Legacy BIOS (MBR パーティションテーブル) で起動する ([hosts/shosoin-tan/default.nix](../../hosts/shosoin-tan/default.nix), [hosts/sando-kun/default.nix](../../hosts/sando-kun/default.nix))．`efiSupport = false` で ESP への配置を無効化し，ディスク先頭 512 バイト (MBR ブートセクタ) へ GRUB ステージ 1 を直接書き込む．
+両機は第 1 世代 Intel Core 世代のマザーボードで UEFI ブートに非対応であるため，Legacy BIOS (MBR パーティションテーブル) で起動する ([hosts/shosoin-tan/default.nix](../../hosts/shosoin-tan/default.nix), [hosts/komainu-kun/default.nix](../../hosts/komainu-kun/default.nix))．`efiSupport = false` で ESP への配置を無効化し，ディスク先頭 512 バイト (MBR ブートセクタ) へ GRUB ステージ 1 を直接書き込む．
 
 `boot.loader.grub.device` は `/dev/sda` 等の動的デバイス名でなく，シリアル番号を含む `/dev/disk/by-id/...` を指定する．SATA ケーブルの挿し替えや複数ディスクの認識順序変動で，ブートセクタの書き込み先を誤認して起動不能になることを防止するためである．
 

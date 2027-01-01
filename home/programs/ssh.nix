@@ -18,8 +18,8 @@
         HostName = "torii-chan-gcp.internal";
         User = osConfig.my.user.name;
       };
-      "sando-kun" = {
-        HostName = "sando-kun.internal";
+      "komainu-kun" = {
+        HostName = "komainu-kun.internal";
         User = osConfig.my.user.name;
       };
       "kagutsuchi-sama" = {
@@ -30,7 +30,7 @@
         HostName = "shosoin-tan.internal";
         User = osConfig.my.user.name;
       };
-      "torii-chan torii-chan-sbc torii-chan-gcp sando-kun kagutsuchi-sama shosoin-tan *.internal 10.115.*" =
+      "torii-chan torii-chan-sbc torii-chan-gcp komainu-kun kagutsuchi-sama shosoin-tan *.internal 10.115.*" =
         {
           IdentityFile = "~/.ssh/id_ed25519";
           ServerAliveInterval = 60;
@@ -45,8 +45,8 @@
       "torii-chan-gcp-cf" = {
         HostName = "torii-chan-gcp.099102.xyz";
       };
-      "sando-kun-cf" = {
-        HostName = "sando-kun.099102.xyz";
+      "komainu-kun-cf" = {
+        HostName = "komainu-kun.099102.xyz";
       };
       "kagutsuchi-sama-cf" = {
         HostName = "kagutsuchi-sama.099102.xyz";

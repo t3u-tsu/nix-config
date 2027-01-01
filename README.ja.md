@@ -58,7 +58,7 @@ Nix Flakes でデスクトップ，サーバー群，ネットワークゲート
 | :--- | :--- |
 | `x1c7` | メインラップトップ (ThinkPad X1 Carbon Gen 7) |
 | `BrokenPC` | 可搬ゲーミングノートPC (HP Victus 16-e1065AX) |
-| `shosoin-tan`, `kagutsuchi-sama`, `sando-kun` | タワーサーバークラスタ |
+| `shosoin-tan`, `kagutsuchi-sama`, `komainu-kun` | タワーサーバークラスタ |
 | `torii-chan-sbc-sd` / `torii-chan-sbc-hdd` | Orange Pi Zero 3 SBC 上のエッジ VPN ゲートウェイ (SD / HDD ブート) |
 | `torii-chan-sbc-sd-installer` | SD カードインストーライメージ ([hosts/torii-chan-sbc/build-sd-image.ysh](hosts/torii-chan-sbc/build-sd-image.ysh)) |
 | `torii-chan-gcp` | GCP 大阪オンデマンドフェイルオーバー VM |

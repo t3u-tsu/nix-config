@@ -31,7 +31,7 @@ let
         groups = [ "backup-target" ];
       };
     };
-    sando-kun = {
+    komainu-kun = {
       system = "x86_64-linux";
       profile = "tower-server";
       sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAMe7717AIRVTyKqmOBy3Vl7Hv+t1W8mDCPgsz48HVcj";
@@ -202,7 +202,7 @@ let
   hostOrder = [
     "shosoin-tan"
     "kagutsuchi-sama"
-    "sando-kun"
+    "komainu-kun"
     "BrokenPC"
     "x1c7"
     "torii-chan-sbc"
