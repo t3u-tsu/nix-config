@@ -13,6 +13,10 @@ if source-guard gcp-worker.ysh {
   func worker_url() {
     var url = get(ENV, 'GCP_FAILOVER_WORKER_URL', '').trim()
     if (url === '') { return ('https://099102.xyz/torii-chan') }
+    while (url.endsWith('/')) {
+      setvar url = url[:-1]
+    }
+    if (url === '') { return ('https://099102.xyz/torii-chan') }
     return (url)
   }
 

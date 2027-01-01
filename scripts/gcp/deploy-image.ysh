@@ -43,12 +43,20 @@ proc cleanup_staging() {
   if (created_image !== '') {
     echo "Cleaning up temporary GCE image ${created_image}"
     try { gcloud compute images delete $created_image --quiet }
-    setglobal created_image = ''
+    if failed {
+      echo "WARNING: failed to delete temporary GCE image ${created_image}" >&2
+    } else {
+      setglobal created_image = ''
+    }
   }
   if (uploaded_gcs !== '') {
     echo "Cleaning up GCS staging object ${uploaded_gcs}"
     try { gcloud storage rm $uploaded_gcs }
-    setglobal uploaded_gcs = ''
+    if failed {
+      echo "WARNING: failed to remove GCS staging object ${uploaded_gcs}" >&2
+    } else {
+      setglobal uploaded_gcs = ''
+    }
   }
 }
 
@@ -166,7 +174,6 @@ proc main(; argv) {
       write -- @out_lines > $tfvars
     }
   }
-  cleanup_staging
 }
 
 if is-main {

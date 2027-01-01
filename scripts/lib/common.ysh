@@ -64,11 +64,6 @@ if source-guard lib-common.ysh {
     }
   }
 
-  func is_symlink(path) {
-    try { test --symlink $path }
-    return (_error.code === 0)
-  }
-
   func read_file(path) {
     var content = ''
     try { read --all (&content) < $path } 2>/dev/null

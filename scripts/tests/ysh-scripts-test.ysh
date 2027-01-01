@@ -587,6 +587,10 @@ proc main() {
       assert [not legacy_out.stdout.contains('Status         :')]
       assert [not legacy_out.stdout.contains('Mode Duration  :')]
       assert [legacy_out.stdout.contains('Mode           : NORMAL')]
+
+      setglobal ENV.GCP_FAILOVER_WORKER_URL = 'https://example.test/worker///'
+      assert [worker_url() === 'https://example.test/worker']
+      setglobal ENV.GCP_FAILOVER_WORKER_URL = null
     }
 
     run_case 'failover.ysh: GCP_DNS_HOST guarding, failover update, and failback parking' {
@@ -665,6 +669,12 @@ proc main() {
       assert [down_empty_cf_text.contains('--name torii-chan.t3u.uk --type A')]
       assert [not down_empty_cf_text.contains('torii-chan-gcp.t3u.uk')]
       assert [not down_empty_cf_text.contains('192.0.2.1')]
+
+      var failover_no_args = io.captureAll(^(ysh scripts/gcp/failover.ysh))
+      assert [failover_no_args.status === 2]
+      var failover_bad_ip = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "PATH=${failover_path}" GCP_INSTANCE=torii-chan-gcp GCP_ZONE=zone-a ysh scripts/gcp/failover.ysh down --skip-dns --ip not-an-ip))
+      assert [failover_bad_ip.status === 1]
+      assert [failover_bad_ip.stderr.contains('invalid IPv4 address')]
     }
 
     run_case 'rotate-watcher-key.ysh: happy path, rollback, --keep-old, --dry-run, and verify guard' {
@@ -1419,6 +1429,237 @@ proc main() {
       var bad_res = io.captureAll(^(env "SSH_USER_HOME=${home}" "MOCK_SSH_ARGS=${ssh_args}" "PATH=${setup_path}" ysh scripts/install/setup-deploy-key.ysh shosoin-tan $target_root))
       assert [bad_res.status === 1]
       assert [bad_res.stderr.contains('does not match the pinned GITHUB_HOST_KEY')]
+    }
+
+    run_case 'import-secrets.ysh: ca-only and half-present fail, single-node import succeeds' {
+      source scripts/lib/common.ysh
+      var import_repo = "${_tmp_dir}/import-repo"
+      mkdir -p "${import_repo}/lib" "${import_repo}/scripts/nebula"
+      write -- 'gitdir: /nonexistent' > "${import_repo}/.git"
+      cp -R scripts/lib "${import_repo}/scripts/lib"
+      cp -R scripts/nebula/lib "${import_repo}/scripts/nebula/lib"
+      cp scripts/nebula/import-secrets.ysh "${import_repo}/scripts/nebula/import-secrets.ysh"
+      var import_fleet = '''
+        {
+          defaultUser = "t3u";
+          hostNames = [ "node-a" "node-b" ];
+          nebula = {
+            subnet = "10.115.64.0/18";
+            domain = "internal";
+            lighthouseIps = [ "10.115.64.1" ];
+            fleet = [
+              { name = "node-a"; ip = "10.115.64.2"; groups = [ ]; }
+              { name = "node-b"; ip = "10.115.64.3"; groups = [ ]; }
+            ];
+          };
+        }
+        '''
+      write --end '' -- $import_fleet > "${import_repo}/lib/fleet.nix"
+      var import_script = "${import_repo}/scripts/nebula/import-secrets.ysh"
+
+      var import_ca_only_dir = "${_tmp_dir}/import-ca-only"
+      mkdir -p $import_ca_only_dir
+      write -- 'ca-cert' > "${import_ca_only_dir}/ca.crt"
+      var import_ca_only_res = io.captureAll(^(env AGENIX_SWAP_GUARD=1 ysh $import_script $import_ca_only_dir))
+      assert [import_ca_only_res.status === 1]
+      assert [import_ca_only_res.stderr.contains('no Nebula node')]
+      assert [not path_exists("${import_repo}/nixos/networking/nebula/ca.crt")]
+
+      var import_half_dir = "${_tmp_dir}/import-half-present"
+      mkdir -p $import_half_dir
+      write -- 'ca-cert' > "${import_half_dir}/ca.crt"
+      write -- 'node-a-cert' > "${import_half_dir}/node-a.crt"
+      var import_half_res = io.captureAll(^(env AGENIX_SWAP_GUARD=1 ysh $import_script $import_half_dir))
+      assert [import_half_res.status === 1]
+      assert [import_half_res.stderr.contains('half-present')]
+      assert [import_half_res.stderr.contains('node-a')]
+      assert [not path_exists("${import_repo}/hosts/node-a/nebula.crt")]
+
+      var import_half_key_dir = "${_tmp_dir}/import-half-key"
+      mkdir -p $import_half_key_dir
+      write -- 'ca-cert' > "${import_half_key_dir}/ca.crt"
+      write -- 'node-a-key' > "${import_half_key_dir}/node-a.key"
+      var import_half_key_res = io.captureAll(^(env AGENIX_SWAP_GUARD=1 ysh $import_script $import_half_key_dir))
+      assert [import_half_key_res.status === 1]
+      assert [import_half_key_res.stderr.contains('half-present')]
+
+      var import_bin = "${_tmp_dir}/import-bin"
+      var import_key_dir = "${_tmp_dir}/import-key-dir"
+      mkdir -p $import_bin $import_key_dir
+      var import_identity = 'AGE-SECRET-KEY-1N5DVWD06UYGRX4CW9UV2X0Q63XKA8ELGZ08KVZT7RJGXWFA3637Q6LDEWE'
+      var import_item = toJson({
+        name: 'agenix-master-key',
+        notes: import_identity,
+      })
+      write --end '' -- $import_item > "${_tmp_dir}/import-item.json"
+      var import_fake_bw = r'''
+        #!/bin/sh
+        case "$1 $2" in
+          "status --raw") printf '{"status":"unlocked"}\n' ;;
+          "get item") cat "$MOCK_BW_ITEM" ;;
+          "sync "*) exit 0 ;;
+          *) exit 1 ;;
+        esac
+        '''
+      write --end '' -- $import_fake_bw > "${import_bin}/bw"
+      var import_fake_age_keygen = r'''
+        #!/bin/sh
+        printf 'age1testrecipient\n'
+        '''
+      write --end '' -- $import_fake_age_keygen > "${import_bin}/age-keygen"
+      var import_fake_age = r'''
+        #!/bin/sh
+        out=""
+        while [ $# -gt 0 ]; do
+          if [ "$1" = "-o" ]; then
+            shift
+            out="$1"
+          fi
+          shift
+        done
+        cat > "$out"
+        '''
+      write --end '' -- $import_fake_age > "${import_bin}/age"
+      chmod +x "${import_bin}/bw" "${import_bin}/age-keygen" "${import_bin}/age"
+
+      var import_ok_dir = "${_tmp_dir}/import-ok"
+      mkdir -p $import_ok_dir
+      write -- 'ca-cert' > "${import_ok_dir}/ca.crt"
+      write -- 'node-a-cert' > "${import_ok_dir}/node-a.crt"
+      write -- 'node-a-key' > "${import_ok_dir}/node-a.key"
+      var import_path = "${import_bin}:$[ENV.PATH]"
+      var import_ok_res = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "BW_SESSION=test-session" "PATH=${import_path}" "MOCK_BW_ITEM=${_tmp_dir}/import-item.json" "AGENIX_MASTER_KEY_DIR=${import_key_dir}" AGENIX_MASTER_KEY_DIR_ALLOW_UNSAFE=1 "AGENIX_BW_AGENT_SOCK=${_tmp_dir}/import-agent.sock" ysh $import_script $import_ok_dir))
+      assert [import_ok_res.status === 0]
+      assert [file_exists("${import_repo}/nixos/networking/nebula/ca.crt")]
+      assert [file_exists("${import_repo}/hosts/node-a/nebula.crt")]
+      assert [file_exists("${import_repo}/secrets/master/hosts/node-a/nebula_key.age")]
+      assert [read_file("${import_repo}/secrets/master/hosts/node-a/nebula_key.age").contains('node-a-key')]
+      assert [not path_exists("${import_repo}/hosts/node-b/nebula.crt")]
+      assert [not path_exists("${import_repo}/secrets/master/hosts/node-b/nebula_key.age")]
+      assert [not path_exists("${import_ok_dir}/node-a.key")]
+      assert [file_exists("${import_ok_dir}/node-a.crt")]
+    }
+
+    run_case 'set-host-password.ysh: rejects unknown hostnames' {
+      var unknown_host_res = io.captureAll(^(env AGENIX_SWAP_GUARD=1 ysh scripts/secrets/set-host-password.ysh no-such-host))
+      assert [unknown_host_res.status === 2]
+      assert [unknown_host_res.stderr.contains('unknown host: no-such-host')]
+    }
+
+    run_case 'apply-staging.ysh: excludes swap files from encryption but fails residual check' {
+      source scripts/lib/common.ysh
+      var staging_repo = "${_tmp_dir}/apply-staging-repo"
+      mkdir -p "${staging_repo}/scripts/secrets"
+      cp -R scripts/lib "${staging_repo}/scripts/lib"
+      cp -R scripts/secrets/lib "${staging_repo}/scripts/secrets/lib"
+      cp scripts/secrets/apply-staging.ysh "${staging_repo}/scripts/secrets/apply-staging.ysh"
+
+      var staging_bin = "${_tmp_dir}/apply-staging-bin"
+      mkdir -p $staging_bin
+      var staging_identity = 'AGE-SECRET-KEY-1N5DVWD06UYGRX4CW9UV2X0Q63XKA8ELGZ08KVZT7RJGXWFA3637Q6LDEWE'
+      var staging_item = toJson({
+        name: 'agenix-master-key',
+        notes: staging_identity,
+      })
+      write --end '' -- $staging_item > "${_tmp_dir}/apply-staging-item.json"
+
+      var staging_fake_bw = r'''
+        #!/bin/sh
+        case "$1 $2" in
+          "status --raw") printf '{"status":"unlocked"}\n' ;;
+          "get item") cat "$MOCK_BW_ITEM" ;;
+          "sync "*) exit 0 ;;
+          *) exit 1 ;;
+        esac
+        '''
+      write --end '' -- $staging_fake_bw > "${staging_bin}/bw"
+      var staging_fake_age_keygen = r'''
+        #!/bin/sh
+        printf 'age1testrecipient\n'
+        '''
+      write --end '' -- $staging_fake_age_keygen > "${staging_bin}/age-keygen"
+      var staging_fake_age = r'''
+        #!/bin/sh
+        out=""
+        while [ $# -gt 0 ]; do
+          if [ "$1" = "-o" ]; then
+            shift
+            out="$1"
+          fi
+          shift
+        done
+        if [ -n "$out" ]; then
+          cat > "$out"
+        else
+          cat
+        fi
+        '''
+      write --end '' -- $staging_fake_age > "${staging_bin}/age"
+      chmod +x "${staging_bin}/bw" "${staging_bin}/age-keygen" "${staging_bin}/age"
+
+      var staging_key_dir = "${_tmp_dir}/apply-staging-key"
+      mkdir -p $staging_key_dir "${staging_repo}/.secrets-staging"
+      write -- 'secret-value' > "${staging_repo}/.secrets-staging/service.env"
+      write -- 'swap-payload' > "${staging_repo}/.secrets-staging/service.env.swp"
+      write -- 'swap-payload' > "${staging_repo}/.secrets-staging/.service.env.swo"
+      write -- 'backup-payload' > "${staging_repo}/.secrets-staging/service.env~"
+
+      var staging_path = "${staging_bin}:$[ENV.PATH]"
+      var apply_res = io.captureAll(^(env AGENIX_SWAP_GUARD=1 "BW_SESSION=test-session" "PATH=${staging_path}" "MOCK_BW_ITEM=${_tmp_dir}/apply-staging-item.json" "AGENIX_MASTER_KEY_DIR=${staging_key_dir}" AGENIX_MASTER_KEY_DIR_ALLOW_UNSAFE=1 "AGENIX_BW_AGENT_SOCK=${_tmp_dir}/apply-staging-agent.sock" ysh "${staging_repo}/scripts/secrets/apply-staging.ysh" --no-rekey))
+      assert [apply_res.status === 1]
+      assert [apply_res.stderr.contains('staged plaintext remains')]
+      assert [file_exists("${staging_repo}/secrets/master/service.env.age")]
+      assert [not path_exists("${staging_repo}/secrets/master/service.env.swp.age")]
+      assert [not path_exists("${staging_repo}/.secrets-staging/service.env")]
+      assert [file_exists("${staging_repo}/.secrets-staging/service.env.swp")]
+      assert [file_exists("${staging_repo}/.secrets-staging/.service.env.swo")]
+      assert [file_exists("${staging_repo}/.secrets-staging/service.env~")]
+    }
+
+    run_case 'age.ysh: age_cleanup prunes stale holders and preserves shared master key' {
+      var age_cleanup_dir = "${_tmp_dir}/age-cleanup-keys"
+      var age_cleanup_temp = "${_tmp_dir}/age-cleanup-temp"
+      mkdir -p $age_cleanup_dir
+      var age_cleanup_identity = 'AGE-SECRET-KEY-1N5DVWD06UYGRX4CW9UV2X0Q63XKA8ELGZ08KVZT7RJGXWFA3637Q6LDEWE'
+      var age_cleanup_live_pid = "$$"
+      var age_cleanup_test = '''
+        source scripts/lib/age.ysh
+        var dir = ARGV[0]
+        var temp_path = ARGV[1]
+        var live_pid = ARGV[3]
+        age_install_identity ARGV[2]
+        var active = AGE_KEY_PATH
+        var pid = "$$"
+        assert [active === dir ++ '/master-key.txt']
+        assert [dir_exists(dir ++ '/.holders/' ++ pid)]
+        assert [file_exists(active)]
+        var keep = dir ++ '/keep.txt'
+        write -- 'keep' > $keep
+        write -- 'temp' > $temp_path
+        age_register_temp $temp_path
+        var live_marker = dir ++ '/.holders/' ++ live_pid
+        var stale_marker = dir ++ '/.holders/99999999'
+        mkdir -p $live_marker $stale_marker
+        age_cleanup
+        assert [file_exists(active)]
+        assert [not path_exists(temp_path)]
+        assert [not dir_exists(dir ++ '/.holders/' ++ pid)]
+        assert [dir_exists(live_marker)]
+        assert [not dir_exists(stale_marker)]
+        assert [path_exists(keep)]
+        assert [AGE_KEY_PATH === '']
+        assert [_age_holder_path === '']
+        rm -rf -- $live_marker
+        age_install_identity ARGV[2]
+        var active_again = AGE_KEY_PATH
+        mkdir -p $stale_marker
+        age_cleanup
+        assert [not path_exists(active_again)]
+        assert [not dir_exists(stale_marker)]
+        assert [_age_tmp_key_path === '']
+        '''
+      var age_cleanup_res = io.captureAll(^(env "AGENIX_MASTER_KEY_DIR=${age_cleanup_dir}" AGENIX_MASTER_KEY_DIR_ALLOW_UNSAFE=1 ysh -c $age_cleanup_test -- $age_cleanup_dir $age_cleanup_temp $age_cleanup_identity $age_cleanup_live_pid))
+      assert [age_cleanup_res.status === 0]
     }
 
     run_case 'CLI --help and invalid flag exit codes' {

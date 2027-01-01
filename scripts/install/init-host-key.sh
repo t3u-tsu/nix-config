@@ -14,6 +14,9 @@ command -v ysh >/dev/null 2>&1 || missing_pkgs+=("oils-for-unix")
 if ! command -v ssh-keygen >/dev/null 2>&1; then
   missing_pkgs+=("openssh")
 fi
+if ! command -v mountpoint >/dev/null 2>&1; then
+  missing_pkgs+=("util-linux")
+fi
 
 if [ ${#missing_pkgs[@]} -eq 0 ]; then
   exec ysh "${YSH_SCRIPT}" "$@"
