@@ -14,18 +14,25 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    xdg.userDirs = {
-      enable = true;
-      createDirectories = true;
+    xdg = {
+      userDirs = {
+        enable = true;
+        createDirectories = true;
+      };
 
-      download = "${config.home.homeDirectory}/Downloads";
-      documents = "${config.home.homeDirectory}/Documents";
-      music = "${config.home.homeDirectory}/Music";
-      pictures = "${config.home.homeDirectory}/Pictures";
-      videos = "${config.home.homeDirectory}/Videos";
-      desktop = "${config.home.homeDirectory}/Desktop";
-      publicShare = "${config.home.homeDirectory}/Public";
-      templates = "${config.home.homeDirectory}/Templates";
+      configFile = {
+        "handlr/handlr.toml" = {
+          force = true;
+          text = ''
+            expand_wildcards = true
+          '';
+        };
+
+        # FreeDesktop Default Terminal Execution Specification
+        "xdg-terminals.list".text = ''
+          com.mitchellh.ghostty.desktop
+        '';
+      };
     };
 
     home.packages = [
@@ -33,16 +40,15 @@ in
       pkgs.xdg-terminal-exec
     ];
 
-    # FreeDesktop Default Terminal Execution Specification
-    xdg.configFile."xdg-terminals.list".text = ''
-      com.mitchellh.ghostty.desktop
-    '';
-
     # Zen no longer sets xdg.mimeApps (inactive when xdg.mimeApps.enable is
     # false and conflicts with handlr), so browser HTTP/HTML handlers are
     # declared here with handlr while Zen sets $BROWSER.
-    home.activation.setDefaultHandlers = config.lib.dag.entryAfter [ "writeBoundary" ] ''
+    home.activation.setDefaultHandlers = config.lib.dag.entryAfter [ "linkGeneration" ] ''
       HANDLR="${pkgs.handlr-regex}/bin/handlr"
+
+      # Wildcards must precede specific MIME types so they are not overwritten.
+      run $HANDLR set 'text/*' nvim.desktop
+      run $HANDLR set 'image/*' swayimg.desktop
 
       run $HANDLR set inode/directory thunar.desktop
 
@@ -58,9 +64,6 @@ in
 
       run $HANDLR set text/plain nvim.desktop
       run $HANDLR set application/json nvim.desktop
-      run $HANDLR set 'text/*' nvim.desktop
-
-      run $HANDLR set 'image/*' swayimg.desktop
 
       run $HANDLR set application/vnd.openxmlformats-officedocument.spreadsheetml.sheet calc.desktop
       run $HANDLR set application/vnd.ms-excel calc.desktop

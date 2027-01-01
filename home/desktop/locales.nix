@@ -29,16 +29,6 @@ in
   config = lib.mkIf cfg.enable {
     home.language.base = "ja_JP.UTF-8";
 
-    # Wayland + fcitx5 wants the GTK/Qt IM modules unset to avoid warnings.
-    # lib.mkForce overrides what Home Manager's own i18n module sets.
-    home.sessionVariables = lib.mkIf (cfg.inputMethod == "fcitx5") {
-      GTK_IM_MODULE = lib.mkForce "";
-      QT_IM_MODULE = lib.mkForce "";
-      XMODIFIERS = lib.mkForce "@im=fcitx";
-      SDL_IM_MODULE = lib.mkForce "fcitx";
-      GLFW_IM_MODULE = lib.mkForce "ibus";
-    };
-
     # Fcitx5 profile layout reference: https://zenn.dev/mityu/articles/nixos-fcitx5-mozc
     i18n.inputMethod = lib.mkIf (cfg.inputMethod == "fcitx5") {
       enable = true;
