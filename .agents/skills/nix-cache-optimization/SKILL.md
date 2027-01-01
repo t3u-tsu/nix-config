@@ -7,9 +7,9 @@ description: 外部 Flake パッケージ導入時の follows 制約と，extra-
 
 ## Flake 入力の follows 制約
 
-`ghostty` のような重いコンパイルを伴う外部 Flake パッケージは，`inputs.nixpkgs.follows = "nixpkgs";` でローカルの nixpkgs に追従させると，キャッシュ側のビルドとハッシュが一致せずバイナリキャッシュを取得できなくなる．
+`noctalia` のような重いコンパイルを伴う外部 Flake パッケージは，`inputs.nixpkgs.follows = "nixpkgs";` でローカルの nixpkgs に追従させると，キャッシュ側のビルドとハッシュが一致せずバイナリキャッシュを取得できなくなる．
 
-キャッシュのビルド済みバイナリを使用するには，パッケージ本来の依存 nixpkgs のまま評価させる．follows を外すと別バージョンの nixpkgs が評価空間に複製されてディスクを消費するため，`nix build --dry-run` 等でコンパイル負荷 (重い Zig/C コンパイルか軽量なラッパー構築か)を確認して判断する．
+キャッシュのビルド済みバイナリを使用するには，パッケージ本来の依存 nixpkgs のまま評価させる．follows を外すと別バージョンの nixpkgs が評価空間に複製されてディスクを消費するため，`nix build --dry-run` 等でコンパイル負荷 (重いネイティブコンパイルか軽量なラッパー構築か)を確認して判断する．
 
 ## extra-substituters の priority
 

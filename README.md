@@ -70,7 +70,7 @@ Apply configuration locally:
 sudo nixos-rebuild switch --flake .#BrokenPC
 ```
 
-Inside `nix develop`, the [justfile](justfile) wraps these operations: `just diff` previews changes, `just switch` / `just build` / `just boot` drive `nh os`, and `just secret <recipe>` manages encrypted secrets.
+Inside `nix develop`, the [justfile](justfile) wraps these operations: `just diff` previews changes, `just switch` / `just build` / `just system boot` drive `nh os`, and `just secret <recipe>` manages encrypted secrets.
 
 Deploy to a remote machine over Nebula:
 ```bash
@@ -82,14 +82,14 @@ Deploy to SBC (`torii-chan-sbc`):
 just deploy switch torii-chan-sbc-hdd
 ```
 
-`just deploy <action> <host>` wraps `nixos-rebuild` with `--target-host`, `--sudo`, and `--ask-sudo-password` for an explicit allowlist of remote hosts; `just deploy list` prints the allowed targets. To deploy a worktree's flake from the main checkout, pass `--flake .worktrees/<topic>/main`.
+`just deploy <action> <host>` wraps `nixos-rebuild` with `--target-host`, `--sudo`, and `--ask-sudo-password` for an explicit allowlist of remote hosts; `just deploy list` prints the allowed targets. To deploy a worktree's flake from the main checkout, pass `--flake .worktrees/<topic>/main`. Pass `--cf` to deploy over the Cloudflare Tunnel (`just deploy <action> <host> --cf`) when the Nebula path is unavailable.
 
 ## CI/CD & Automation
 
 | Workflow | Trigger & Details |
 | :--- | :--- |
-| [Nix Flake Check](.github/workflows/nix-check.yml) | Evaluates all hosts, runs pre-commit linters (`nixfmt`, `statix`, `ysh-check`, `shellcheck`, `ja-punctuation`, `docs-check`), and enforces Conventional Commits via `convco` |
-| [Scheduled Auto Update](.github/workflows/auto-update.yml) | Runs weekly on Sunday at 12:00 JST. Synchronizes upstream sources via nvfetcher, updates [flake.lock](flake.lock), validates in CI, and opens or updates a pull request |
+| [Nix Flake Check](.github/workflows/nix-check.yml) | Evaluates all hosts, runs pre-commit linters (`nixfmt`, `statix`, `ysh-check`, `shellcheck`, `ja-punctuation`, `no-em-dash`, `docs-check`), YSH tests (`just qa ysh-test`), Worker type generation, typecheck, and tests (`pnpm run types`, `typecheck`, `test`), and `convco` commit checks |
+| [Scheduled Auto Update](.github/workflows/auto-update.yml) | Runs weekly on Sunday at 12:00 JST: synchronizes upstream sources via nvfetcher, updates [flake.lock](flake.lock) and Worker dependencies, runs Worker type generation, typecheck, and tests, validates in CI, and opens or updates a pull request |
 
 ## References
 

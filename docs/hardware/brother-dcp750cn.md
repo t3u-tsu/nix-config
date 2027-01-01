@@ -17,3 +17,7 @@ Brother 純正の `brsaneconfig2 -a` はネットワークスキャナを `brsan
 `model` は `Brsane2.ini` と `models2/*.ini` で解決し，不明なモデルはビルドを失敗させる．各デバイスは `ip` か `nodename` のどちらか一方を指定する．
 
 USB 接続の DCP-750CN (`04f9:01be`) は，パッケージが同梱する udev ルールで `ENV{libsane_matched}` を付与する．systemd の `70-uaccess.rules` と NixOS の scanner ACL ルールがこの値を拾い，ログインユーザーへアクセス権を与える．
+
+## 関連ドキュメント
+
+- [目次](../README.md): 全ドキュメントの索引

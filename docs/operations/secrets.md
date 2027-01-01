@@ -60,7 +60,7 @@ just secret rekey
 
 ### ユーザー SSH 鍵の復元・バックアップ
 
-作業端末の `~/.ssh/id_ed25519` を Bitwarden の `nix-config/ssh/<hostname>` と同期する．
+作業マシンの `~/.ssh/id_ed25519` を Bitwarden の `nix-config/ssh/<hostname>` と同期する．
 
 ```bash
 just secret ssh-restore   # Bitwarden から ~/.ssh/id_ed25519 を復元

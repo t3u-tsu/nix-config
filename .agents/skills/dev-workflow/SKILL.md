@@ -7,7 +7,7 @@ description: このリポジトリで設定変更を適用するときの手順�
 
 1. ブランチ作成とワークツリーの運用:
    - 単一パッケージ追加や [flake.lock](../../../flake.lock) / `nvfetcher` 更新などの軽微な変更のみ `main` に直接コミット・push してよい ([AGENTS.md](../../../AGENTS.md) の基本ルール参照)．
-   - トピックブランチ (`feat/`・`fix/`・`refactor/`・`docs/`・`chore/`・`revert/`)を切る変更作業は，メインツリー (`~/nix-config`)との競合を防ぐため，すべて専用の一時ワークツリー (`.worktrees/<topic-name>/main`)の作成を必須とする．メインツリー上での `git checkout -b` は行わない (ブランチ作成前の読み取り専用調査のみメインツリー上で実行可)．以降の Step 2〜7 の作業は作成した一時ワークツリー内で実行する．
+   - トピックブランチ ([.convco](../../../.convco) の型に合わせた `feat/`・`fix/`・`revert/`・`docs/`・`style/`・`refactor/`・`perf/`・`test/`・`build/`・`ci/`・`chore/`)を切る変更作業は，メインツリー (`~/nix-config`)との競合を防ぐため，すべて専用の一時ワークツリー (`.worktrees/<topic-name>/main`)の作成を必須とする．メインツリー上での `git checkout -b` は行わない (ブランチ作成前の読み取り専用調査のみメインツリー上で実行可)．以降の Step 2〜7 の作業は作成した一時ワークツリー内で実行する．
    ```bash
    git fetch origin main
    git worktree add -b feat/topic-name .worktrees/topic-name/main origin/main
@@ -52,9 +52,10 @@ description: このリポジトリで設定変更を適用するときの手順�
    | `git add -N` / `-A` | Flake 評価対象として未追跡ファイルを事前にステージング |
    | `nixfmt` | ファイル単位でフォーマット検証・整形 (`nixfmt <file>`) |
    | `statix` | 同一トップレベルキーの集約定義，空引数の `_:` 指定 |
-   | `ysh-check` / `shellcheck` | `*.ysh` は `ysh -n`，`scripts/*.sh` は `shellcheck -x` で検証 |
+   | `ysh-check` / `shellcheck` | `*.ysh` は `ysh -n`，`*.sh` は `shellcheck -x` で検証 |
    | `ja-punctuation` | Markdown (`.md`) の日本語句読点を `，．` に自動補正 |
    | `docs-check` | Markdown の全角括弧，禁止ワード，擬似見出し (`- **見出し**: 本文`)，相対リンク，見出しアンカーを検証 |
+   | `no-em-dash` | ソースコードの em dash (U+2014) を検出 |
    | `convco` | コミットメッセージの Conventional Commits 準拠を検証 |
    | `end-of-file-fixer` / `trim-trailing-whitespace` | ファイル末尾改行と末尾空白の整形 (強制改行は `<br>` を使用) |
 
@@ -67,7 +68,7 @@ description: このリポジトリで設定変更を適用するときの手順�
 5. 設定の適用 (マージ前実機検証):
    トピックブランチの push や PR 作成は先行して構わないが，**`main` へのマージは必ず手元の実機で `switch` (または `test`) を実行し，ユーザーが動作確認を行ってから承認・実行する**．壊れた設定や想定外の挙動を `main` に混入させないための鉄則とする．ワークツリーで作業中の場合は `--flake .worktrees/<topic-name>/main#<hostname>` を指定して適用する．
 
-   [justfile](../../../justfile) の `just switch` / `just test` / `just boot` / `just diff` は内部で `nh os` を呼び，同等の操作を行う (`just --list system` で一覧)．承認が必要な点は `nixos-rebuild switch` と同じである．
+   [justfile](../../../justfile) の `just switch` / `just test` / `just system boot` / `just diff` は内部で `nh os` を呼び，同等の操作を行う (`just --list system` で一覧)．承認が必要な点は `nixos-rebuild switch` と同じである．
    デスクトップ環境 (Polkit エージェント稼働ホスト)では，事前承認を得たうえでエージェントが `pkexec` 経由で実行できる:
    ```bash
    pkexec --keep-cwd nixos-rebuild dry-activate --flake .worktrees/<topic-name>/main#<hostname>

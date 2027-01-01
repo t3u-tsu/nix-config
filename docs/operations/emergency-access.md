@@ -44,15 +44,21 @@ Tunnel 経由でログインした後，次の切り分けと復旧を実行す�
 sudo systemctl status nebula@nebula0.service
 sudo systemctl restart nebula@nebula0.service
 
-# 2. ファイアウォール誤遮断の一時解除 (LAN SSH を許可)
-sudo iptables -I INPUT -p tcp --dport 22 -j ACCEPT
+# 2. ファイアウォール誤遮断の一時解除 (TCP 22 を一時許可)
+sudo nixos-firewall-tool open tcp 22
 
 # 3. 直前の健全な世代へのロールバック
 sudo nixos-rebuild switch --rollback
 ```
 
 - Nebula 再起動後は `ping 10.115.X.Y` でメッシュ内疎通を確認し，`resolvectl query <hostname>.internal` と通常の `ssh <hostname>` (Nebula 経由) で名前解決と SSH が戻ることを確かめる．
-- ファイアウォールへ挿入した ACCEPT 規則は，復旧後に忘れずに削除する．
+- 開放した TCP 22 は，復旧後に `sudo nixos-firewall-tool close tcp 22` で閉じる．
+
+作業マシンから設定を適用し直す場合は Tunnel 経由でデプロイする．
+
+```bash
+just deploy switch <host> --cf
+```
 
 ## 起動不能・レスキュー復旧
 
@@ -139,14 +145,14 @@ reboot
 | Bitwarden `nix-config/nebula-ca/ca.key` | Nebula ルート CA 秘密鍵バックアップ |
 
 - OS の再構築は [新規ホスト追加](adding-a-host.md) に従う．
-- 管理端末が手元にない場合は，Master 鍵を `/run/agenix-master` の tmpfs へ，運用者 SSH 鍵を `/root/.ssh/id_ed25519` へ配置し，`nix develop --command just secret rekey` を実行する．
+- 作業マシンが手元にない場合は，Master 鍵を `/run/agenix-master` の tmpfs へ，運用者 SSH 鍵を `/root/.ssh/id_ed25519` へ配置し，`nix develop --command just secret rekey` を実行する．
 - `shosoin-tan` のデータ復元は [バックアップと ZFS 保守](backup-and-zfs.md) に従う．
 
 ## Tunnel 経路自体が繋がらない場合の切り分け
 
 - LAN 内の別ホストや `ping 10.115.X.Y` で対象機の電源と LAN 到達性を確認する．
 - 別ホストの `ssh <hostname>-cf` が通る場合は接続元の問題，全滅の場合はエッジ側または対象機の `cloudflared` (トークン失効等) を疑い，対象機のコンソールまたは他経路で状態を確認する．
-- エッジ側の Tunnel 状態とコネクタは管理端末から `cf tunnels list` で確認し，トークン失効時は `cf tunnels token get <UUID>` で再取得する．
+- エッジ側の Tunnel 状態とコネクタは作業マシンから `cf tunnels list` で確認し，トークン失効時は `cf tunnels token get <UUID>` で再取得する．
 
 ```bash
 sudo systemctl status cloudflared-emergency-ssh.service

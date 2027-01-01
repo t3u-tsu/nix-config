@@ -4,8 +4,8 @@
 
 ## 基本ルール
 
-- ブランチとワークツリー: 単一パッケージ追加や [flake.lock](flake.lock) / `nvfetcher` 更新などの軽微な変更は `main` に直接コミット・push してよい．それ以外の変更作業 (新ホスト追加，モジュール新設，複数ファイル変更，機能追加，リファクタリング，ドキュメント整備等)はすべて `feat/`・`fix/`・`refactor/`・`docs/`・`chore/`・`revert/` のトピックブランチを切り，必ず専用の一時ワークツリー (`.worktrees/<topic-name>/main`)を作成して作業する (`git worktree add -b <type>/<topic-name> .worktrees/<topic-name>/main origin/main` および `.pre-commit-config.yaml` のシンボリックリンク作成)．メインツリー (`~/nix-config`)上での `git checkout -b` によるブランチ切り替えは行わない (ファイル変更を伴わない事前の読み取り専用調査のみメインツリー上で実行してよい)．
-- ブランチ名: Conventional Commits の型に合わせる．新たな型を追加する場合は [.github/workflows/nix-check.yml](.github/workflows/nix-check.yml) の push トリガーも更新する．
+- ブランチとワークツリー: 単一パッケージ追加や [flake.lock](flake.lock) / `nvfetcher` 更新などの軽微な変更は `main` に直接コミット・push してよい．それ以外の変更作業 (新ホスト追加，モジュール新設，複数ファイル変更，機能追加，リファクタリング，ドキュメント整備等)はすべて `feat/`・`fix/`・`revert/`・`docs/`・`style/`・`refactor/`・`perf/`・`test/`・`build/`・`ci/`・`chore/` のトピックブランチを切り，必ず専用の一時ワークツリー (`.worktrees/<topic-name>/main`)を作成して作業する (`git worktree add -b <type>/<topic-name> .worktrees/<topic-name>/main origin/main` および `.pre-commit-config.yaml` のシンボリックリンク作成)．メインツリー (`~/nix-config`)上での `git checkout -b` によるブランチ切り替えは行わない (ファイル変更を伴わない事前の読み取り専用調査のみメインツリー上で実行してよい)．
+- ブランチ名: [.convco](.convco) の Conventional Commits 型に合わせる．新たな型を追加する場合は [.convco](.convco) と [.github/workflows/nix-check.yml](.github/workflows/nix-check.yml) の push トリガーも更新する．
 - ワーカーとサブエージェントの自律利用: ユーザーの明示的な指示を待たず，外部ワーカー ([.agents/skills/coding-worker/scripts/run.ysh](.agents/skills/coding-worker/scripts/run.ysh) による `pi`, `dsh`)と内蔵サブエージェント (`invoke_subagent`)を区別せず同列に扱い，自律的にタスクを委譲する．コード実装・リファクタリングに限らず，原因調査，設計検討，ドキュメント執筆，変更後の技術・文章レビューなどあらゆる工程で，親セッションとは異なるモデル (`pi`, `dsh`)の特性とサブエージェントを組み合わせて品質を高める．1 ファイル数行の軽微な直接編集を除き，親エージェントはワークツリー管理・タスク分割・統合評価・PR 作成の進行役に徹する．
 - コミット・PR: Conventional Commits に準拠し，マージは必ず GitHub PR を作成してリモート上で行う (`gh pr merge`．ローカルマージメッセージは `convco` フックで拒否されるため)．
 - 承認: `main` へのマージ，リモート `main` への push，`nixos-rebuild switch` の実行 (`pkexec` 経由・ユーザー手動実行)は，事前にユーザーの明示的な承認を必須とする．特に `main` へのマージは，トピックブランチ／PR の設定を手元実機で `switch` して動作確認が完了していることを前提とする．

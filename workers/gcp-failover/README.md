@@ -24,8 +24,8 @@ JSON API responses include `Cache-Control: no-store` and `X-Content-Type-Options
 
 ## Source Layout
 
-- `src/index.ts`, `src/config.ts`, `src/types.ts`: Worker entrypoint (`fetch` router), threshold defaults, and shared domain/env types.
-- `src/state.ts`, `src/failover.ts`, `src/status.ts`: `FailoverState` Durable Object (Hibernatable WebSockets, `alarm()` watchdog, on-demand `sys_req` -> `sys_res` RPC), failover/failback state machine, and unified live status aggregator.
+- [src/index.ts](src/index.ts), [src/config.ts](src/config.ts), [src/types.ts](src/types.ts): Worker entrypoint (`fetch` router), threshold defaults, and shared domain/env types.
+- [src/state.ts](src/state.ts), [src/failover.ts](src/failover.ts), [src/status.ts](src/status.ts): `FailoverState` Durable Object (Hibernatable WebSockets, `alarm()` watchdog, on-demand `sys_req` -> `sys_res` RPC), failover/failback state machine, and unified live status aggregator.
 - `src/clients/`: GCE OAuth/instance control (`gcp.ts`) and Cloudflare DNS reader/updater (`cloudflare.ts`).
 - `src/discord/`, `src/lib/`: Discord Interactions bot/embeds and shared auth/formatting helpers.
 
@@ -40,7 +40,7 @@ Supported subcommands:
 - `/torii auto <enabled>`: Enables or disables automatic failover and failback (requires ephemeral button confirmation).
 - `/torii failover [dry_run]`: Runs `evaluateFailover` (`dry_run` defaults to `true` and runs immediately; pass `false` to require button confirmation before modifying GCE or DNS).
 
-Event notifications (failover, failback, DDNS sync failure, and uncaught alarm errors) are posted as embeds to `DISCORD_NOTIFY_CHANNEL_ID` when `DISCORD_BOT_TOKEN` is configured.
+Event notifications (failover, failback, aborted failback, DDNS sync failure, and GCP DNS cleanup failure) are posted as embeds to `DISCORD_NOTIFY_CHANNEL_ID` when `DISCORD_BOT_TOKEN` is configured.
 
 Register or update the `/torii` slash command via `POST /torii-chan/discord/sync` (`Authorization: Bearer ${ADMIN_TOKEN}`):
 
@@ -57,12 +57,12 @@ Omit `guildId` for global registration. Set the Discord Application's **Interact
 
 State is stored in the SQLite-backed Durable Object binding `FAILOVER_DO`, exported via `exports.durableObject({ storage: "sqlite" })` in [cloudflare.config.ts](cloudflare.config.ts) (Cloudflare Free Plan compatible). Non-sensitive defaults live in the `env` bindings of [cloudflare.config.ts](cloudflare.config.ts), including `SBC_DNS_HOST` (`torii-chan-sbc.t3u.uk`), `GCP_DNS_HOST` (`torii-chan-gcp.t3u.uk`), and `PROD_DOMAINS`.
 
-`SBC_DNS_HOST` tracks the SBC connecting IPv4 address on WebSocket connect and ping. `GCP_DNS_HOST` tracks the GCE external IP on failover and the GCP agent connecting IPv4 address on WebSocket connect and ping only while in `FAILOVER` mode or the `failing_over` transition; it is parked at 192.0.2.1 (RFC 5737 TEST-NET-1, TTL 60) on failback and aborted failovers when GCE stops, as well as when an in-flight GCP DDNS update completes after returning to NORMAL, to avoid 1800s SOA NXDOMAIN negative caching. `POST /torii-chan/mode` with `mode: "NORMAL"` clears `gcpSyncedIp`. `gcpSyncedIp` in `FailoverState` avoids redundant Cloudflare API writes when the target IP has not changed; the `GCP_DNS_HOST` binding falls back to `torii-chan-gcp.t3u.uk` when unset.
+`SBC_DNS_HOST` tracks the SBC connecting IPv4 address on WebSocket connect and ping. `GCP_DNS_HOST` tracks the GCE external IP on failover and the GCP agent connecting IPv4 address on WebSocket connect and ping only while in `FAILOVER` mode or the `failing_over` transition (updates are blocked during `failing_back`). It is parked at 192.0.2.1 (RFC 5737 TEST-NET-1, TTL 60) on failback and aborted failovers when GCE stops, as well as when an in-flight GCP DDNS update completes after returning to NORMAL, to avoid 1800s SOA NXDOMAIN negative caching. `POST /torii-chan/mode` with `mode: "NORMAL"` clears `gcpSyncedIp`. `gcpSyncedIp` in `FailoverState` avoids redundant Cloudflare API writes when the target IP has not changed; the `GCP_DNS_HOST` binding falls back to `torii-chan-gcp.t3u.uk` when unset.
 
 | Secret | Required | Description |
 | :--- | :--- | :--- |
 | `GCP_PROJECT_ID` | Yes | Google Cloud project ID hosting `torii-chan-gcp` |
-| `GCP_SA_KEY` | Yes | JSON key for `torii-chan-watcher` (created out-of-band via `gcloud`; rotate annually or after suspected exposure with `just gcp rotate-watcher-key` in `scripts/gcp/rotate-watcher-key.ysh`) |
+| `GCP_SA_KEY` | Yes | JSON key for `torii-chan-watcher` (created out-of-band via `gcloud`; rotate annually or after suspected exposure with `just gcp rotate-watcher-key` in [scripts/gcp/rotate-watcher-key.ysh](../../scripts/gcp/rotate-watcher-key.ysh)) |
 | `CF_API_TOKEN` | Yes | Cloudflare API token with `Zone:Read` and `DNS:Edit` on `t3u.uk` |
 | `HEARTBEAT_TOKEN` | Yes | Bearer token for `GET /torii-chan/ws?role=sbc` |
 | `METRICS_TOKEN` | Yes | Dedicated Bearer token for `GET /torii-chan/ws?role=gcp`; `role=gcp` fails closed with `503` when unset |

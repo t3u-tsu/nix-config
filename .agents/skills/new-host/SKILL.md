@@ -13,4 +13,4 @@ description: 新ホストを追加するときの手順．
 4. 既存 CA で `nebula-cert sign` (`-networks "10.115.<block>.<octet>/18"`，必要な場合のみ `-groups`) を実行し，[lib/fleet.nix](../../../lib/fleet.nix) に登録した `nebula` 定義をもとに `just nebula import-secrets` で証明書とノード鍵を取り込む ([scripts/nebula/lib/fleet.ysh](../../../scripts/nebula/lib/fleet.ysh) が `FLEET` として読み込む，詳細は [docs/operations/secrets.md](../../../docs/operations/secrets.md) と [docs/architecture/network.md](../../../docs/architecture/network.md))．
 5. 初回評価に必要な private flake input (SSH エイリアス設定等)をブートストラップする．`sudo ./scripts/install/setup-deploy-key.sh <hostname>` が deploy key の復号と SSH エイリアス設定を行う (詳細は [docs/operations/adding-a-host.md](../../../docs/operations/adding-a-host.md))．
 6. `nix flake check --no-build` で全体評価を行い，`nix build .#nixosConfigurations.<name>.config.system.build.toplevel --no-link` で事前ビルドを検証する．
-7. デスクトップ機はユーザー承認のもと `pkexec` 経由で適用し，リモート・SBC 機は `dev-workflow` スキルに従い `--target-host` またはユーザー手動操作で適用する．
+7. デスクトップ機はユーザー承認のもと `pkexec` 経由で適用し，リモート・SBC 機は `dev-workflow` スキルに従い `just deploy switch <config-name>` またはユーザー手動操作で適用する．

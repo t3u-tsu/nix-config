@@ -44,7 +44,7 @@ flowchart TD
 
 ## オーバーレイメッシュ層 (Nebula)
 
-ノードの Nebula IP，グループ，Lighthouse の endpoint は [lib/fleet.nix](../../lib/fleet.nix) の `hosts.<name>.nebula` (導出された `nebula.nodes`) が唯一の定義元であり，NixOS 設定 ([nixos/networking/nebula.nix](../../nixos/networking/nebula.nix)) と運用スクリプト ([scripts/nebula/lib/fleet.ysh](../../scripts/nebula/lib/fleet.ysh)) が同じ値を読む．新規ノードはこの台帳へ追記し，`block` を割り当て IP の第 3 オクテット，`octet` を第 4 オクテットと一致させる．`lib/fleet.nix` は `block` が 64..127，`octet` が 1..254 の範囲にあること，IP が重複しないこと，`groups` が `allowedNebulaGroups` に含まれること，Lighthouse が `endpoint` を持つことを評価時に検査する．
+ノードの Nebula IP，グループ，Lighthouse の endpoint は [lib/fleet.nix](../../lib/fleet.nix) の `hosts.<name>.nebula` (導出された `nebula.nodes`) が唯一の定義元であり，NixOS 設定 ([nixos/networking/nebula.nix](../../nixos/networking/nebula.nix)) と運用スクリプト ([scripts/nebula/lib/fleet.ysh](../../scripts/nebula/lib/fleet.ysh)) が同じ値を読む．新規ノードはこの台帳へ追記し，`block` を割り当て IP の第 3 オクテット，`octet` を第 4 オクテットと一致させる．[lib/fleet.nix](../../lib/fleet.nix) は `block` が 64..127，`octet` が 1..254 の範囲にあること，IP が重複しないこと，`groups` が `allowedNebulaGroups` に含まれること，Lighthouse が `endpoint` を持つことを評価時に検査する．
 
 Nebula サブネットは `10.115.64.0/18` で，第 3 オクテットの役割ブロックごとにアドレスを割り当てる．
 
@@ -66,13 +66,13 @@ Nebula サブネットは `10.115.64.0/18` で，第 3 オクテットの役割�
 | `BrokenPC` | `10.115.100.1` | 拠点A / モバイル | `admin` | サブ機 (可搬ノートPC)，ローカル LLM 推論 |
 | `x1c7` | `10.115.100.2` | 拠点A / モバイル | `admin` | モバイルノートPC (ThinkPad X1C7) |
 
-`torii-chan-sbc` と `torii-chan-gcp` はそれぞれ独立した Nebula ノードであり，固有の IP，証明書，ノード鍵を持つ．どちらも Lighthouse 兼 Relay として `torii-chan-sbc.t3u.uk:4242` と `torii-chan-gcp.t3u.uk:4242` を endpoint に持ち，クライアントと各 Lighthouse の `static_map` は 30 秒間隔 (`static_map.cadence = "30s"`) で A レコード (Cloudflare TTL 60 秒) を再解決する．Worker と [scripts/gcp/failover.ysh](../../scripts/gcp/failover.ysh) は GCP VM の起動・フェイルオーバー時に `torii-chan-gcp.t3u.uk` の A レコードを GCE 外部 IPv4 へ更新し，切り戻し・VM 停止時は `192.0.2.1` (RFC 5737 `TEST-NET-1`, TTL 60 秒) へパークする．レコード削除で発生する Cloudflare の 1800 秒 SOA NXDOMAIN ネガティブキャッシュを避けつつ，再利用されたエフェメラル IP への Nebula プローブを防ぐ．Minecraft DNAT の転送先は `shosoin-tan` の Nebula IP (`10.115.70.3`) を直接参照する．SSH，リモートデプロイ，Restic バックアップは `<hostname>.internal` を参照し，内部 DNS が台帳の Nebula IP を返す．リモートデプロイ (`scripts/deploy/deploy.ysh`) は展開前に `uname -m` と全ホストが出力する `/etc/nixos-config-name` の双方を検証し，`torii-chan-sbc-hdd` と `torii-chan-sbc-sd` などの取り違えを防ぐ．
+`torii-chan-sbc` と `torii-chan-gcp` はそれぞれ独立した Nebula ノードであり，固有の IP，証明書，ノード鍵を持つ．どちらも Lighthouse 兼 Relay として `torii-chan-sbc.t3u.uk:4242` と `torii-chan-gcp.t3u.uk:4242` を endpoint に持ち，クライアントと各 Lighthouse の `static_map` は 30 秒間隔 (`static_map.cadence = "30s"`) で A レコード (Cloudflare TTL 60 秒) を再解決する．Worker と [scripts/gcp/failover.ysh](../../scripts/gcp/failover.ysh) は GCP VM の起動・フェイルオーバー時に `torii-chan-gcp.t3u.uk` の A レコードを GCE 外部 IPv4 へ更新し，切り戻し・VM 停止時は `192.0.2.1` へパークする．Minecraft DNAT の転送先は `shosoin-tan` の Nebula IP (`10.115.70.3`) を直接参照する．SSH，リモートデプロイ，Restic バックアップは `<hostname>.internal` を参照し，内部 DNS が台帳の Nebula IP を返す．リモートデプロイ ([scripts/deploy/deploy.ysh](../../scripts/deploy/deploy.ysh)) は展開前に `uname -m` と全ホストが出力する `/etc/nixos-config-name` の双方を検証し，`torii-chan-sbc-hdd` と `torii-chan-sbc-sd` などの取り違えを防ぐ．
 
 公開 A レコードが両ゲートウェイへ分裂して DNAT が分散するのを防ぐため，エッジ・外部公開・DNS 層のフェイルオーバー機構が公開先を 1 台に保つ．
 
 ### 内部 DNS (`.internal`)
 
-`my.networking.nebula.enable = true` のホストは `nixos/networking/internal-dns.nix` を自動で有効化する．`my.networking.nebula.isLighthouse = true` のホスト (`torii-chan-sbc` と `torii-chan-gcp`) は，ノードの Nebula IP 上の `:53` で権威 CoreDNS を稼働し，`lib/fleet.nix` から生成した RFC1035 ゾーンで `<hostname>.internal` の A レコードを返す．Nebula ファイアウォールは `extraInbound` でポート 53 (proto `any`, host `any`) を許可する．
+`my.networking.nebula.enable = true` のホストは [nixos/networking/internal-dns.nix](../../nixos/networking/internal-dns.nix) を自動で有効化する．`my.networking.nebula.isLighthouse = true` のホスト (`torii-chan-sbc` と `torii-chan-gcp`) は，ノードの Nebula IP 上の `:53` で権威 CoreDNS を稼働し，[lib/fleet.nix](../../lib/fleet.nix) から生成した RFC1035 ゾーンで `<hostname>.internal` の A レコードを返す．Nebula ファイアウォールは `extraInbound` でポート 53 (proto `any`, host `any`) を許可する．
 
 全 Nebula 有効ホストは `systemd-resolved` を有効化し，`nebula@nebula0.service` と `systemd-resolved.service` に依存する `nebula-internal-dns` oneshot ユニットが `nebula0` に Split DNS を設定する．設定内容は `resolvectl dns nebula0 10.115.64.1 10.115.64.2`，`resolvectl domain nebula0 ~internal`，`resolvectl default-route nebula0 false` であり，`.internal` の名前解決だけを Nebula 経由の CoreDNS へ送り，それ以外の名前解決は通常の設定を維持する．
 
@@ -100,7 +100,7 @@ Nebula ファイアウォールはノードのグループで通信を分離す�
 
 ### SSH 接続設定と多重化
 
-[home/programs/ssh.nix](../../home/programs/ssh.nix) は全ホスト (`*`) に `AddKeysToAgent = "4h"` を設定し，復号した SSH 鍵を ssh-agent に 4 時間保持する．Nebula 内の対象ホスト (`torii-chan-sbc`, `torii-chan-gcp`, `komainu-kun`, `kagutsuchi-sama`, `shosoin-tan`, `*.internal`, `10.115.*`) では `ControlMaster = "auto"`, `ControlPath = "~/.ssh/cm-%C"`, `ControlPersist = "10m"` を設定し，同一ホストへの接続を既存のマスター接続へ多重化する．Cloudflare Tunnel 経由の `*-cf` と `*.099102.xyz` は cloudflared の `ProxyCommand` プロセスがバックグラウンドに残留するのを防ぐため，`ControlMaster = "no"` と `ControlPersist = "no"` を明示する．
+[home/programs/ssh.nix](../../home/programs/ssh.nix) は全ホスト (`*`) に `AddKeysToAgent = "4h"` を設定し，復号した SSH 鍵を ssh-agent に 4 時間保持する．Nebula 内の対象ホスト (`torii-chan`, `torii-chan-sbc`, `torii-chan-gcp`, `komainu-kun`, `kagutsuchi-sama`, `shosoin-tan`, `*.internal`, `10.115.*`) では `ControlMaster = "auto"`, `ControlPath = "~/.ssh/cm-%C"`, `ControlPersist = "10m"` を設定し，同一ホストへの接続を既存のマスター接続へ多重化する．Cloudflare Tunnel 経由の `*-cf` と `*.099102.xyz` は cloudflared の `ProxyCommand` プロセスがバックグラウンドに残留するのを防ぐため，`ControlMaster = "no"` と `ControlPersist = "no"` を明示する．
 
 ## エッジ・外部公開・DNS 層
 
@@ -128,7 +128,7 @@ Nebula ファイアウォールはノードのグループで通信を分離す�
 1. 物理 SBC の `torii-chan-agent.service` ([nixos/services/gateway/heartbeat.nix](../../nixos/services/gateway/heartbeat.nix)) が `wss://099102.xyz/torii-chan/ws?role=sbc` へ常駐 WebSocket 接続を維持し，10 秒間隔の ping/pong による死活監視と `CF-Connecting-IP` による DDNS 更新を兼ねる．
 2. Cloudflare Worker (`torii-chan-failover`) が SBC の受信ヘッダ `CF-Connecting-IP` の IPv4 変化を検知して `torii-chan-sbc.t3u.uk` を更新し，GCP エージェント接続時とフェイルオーバー時に `torii-chan-gcp.t3u.uk` を更新する (`ddclient` は使わない)．
 3. WebSocket 切断や無応答が 30 秒 (`FAILOVER_AFTER_SEC = 30`) 続くと，Cron を使わず Durable Object Alarm のイベント駆動で Worker が `torii-chan-gcp` を起動し，本番 A レコードと `torii-chan-gcp.t3u.uk` を GCP 側へ切り替える．
-4. SBC の復旧が安定すると，Worker が先に GCP VM を `TERMINATED` まで停止し，停止を確認してから本番 A レコードを SBC の IPv4 へ復元し，`torii-chan-gcp.t3u.uk` の A レコードを `192.0.2.1` (RFC 5737 `TEST-NET-1`, TTL 60 秒) へパークする (レコード削除で発生する Cloudflare の 1800 秒 SOA NXDOMAIN ネガティブキャッシュを避けつつ，解放済みエフェメラル IP への誤送信を防ぐ)．
+4. SBC の復旧が安定すると，Worker が先に GCP VM を `TERMINATED` まで停止し，停止を確認してから本番 A レコードを SBC の IPv4 へ復元し，`torii-chan-gcp.t3u.uk` の A レコードを `192.0.2.1` へパークする．
 
 GCP 待機 VM は稼働中に `torii-chan-agent.service` が `wss://099102.xyz/torii-chan/ws?role=gcp` へ接続し，オンデマンドのシステムメトリクス応答と `torii-chan-gcp.t3u.uk` の DDNS 更新を行う．GCP エージェントの ping 間隔はメトリクス更新用の 30 秒を維持する．`role=gcp` を死活判定から分離することで，VM 側の切断や応答失敗がフェイルオーバー状態を誤動作させない．
 

@@ -10,7 +10,7 @@ RTX 3050 Ti Mobile の 3D レンダリングは物理破損している．高負
 
 アイドル時はオープンカーネルモジュールと RTD3 (`powerManagement.finegrained = true`) で dGPU の電源を遮断し，推論リクエスト途絶から 300 秒 (`sleepIdleSeconds`) でモデルを解放して `suspended` 状態へ戻す．チューニングの実測値は [ローカル LLM MoE 推論](../research/local-llm-moe-inference.md) を参照する．
 
-モデルプリセット (`presets`) で `ngl` や `ncmoe` を手動指定すると `llama-server` の `--fit` フラグが無効化される．設定値を空集合 `{}` にすると INI からキーが省略され，4 GiB の VRAM 枠に収まるようレイヤ数，コンテキスト長，MoE エキスパート数の自動配分が働く．小型 MoE はこの自動配分に委ね，3B/4B は全層 (`ngl = 99`)，9B は先頭 12 層のみ GPU へ置く．
+モデルプリセット (`presets`) では全モデルで `ngl` と `ncmoe` を省略し，`llama-server` の `--fit` によるレイヤ配分の自動決定を有効にする．各プリセットは `ctxSize` (16384〜65536)，KV キャッシュ量子化 (`cacheTypeK` / `cacheTypeV` = `q8_0`)，`fitTarget = 256` (VRAM 余裕 256 MiB) を指定する．MoE モデルは加えて `moeCacheMib` (512 または 1024) と必要に応じて `moeCacheCpuShare = 0.0` を指定する．
 
 ## 描画の iGPU 固定 (WLR_DRM_DEVICES)
 
@@ -31,7 +31,7 @@ cat /sys/bus/pci/devices/0000:01:00.0/power/runtime_suspended_time
 
 ## タッチパッド凍結と EC ハードリセット
 
-Synaptics タッチパッド (`SYNA32CD:00`) は AMD DesignWare I2C バス (`AMDI0010:03`) 上にあり，コントローラが runtime autosuspend へ入ると凍結する．udev ルールで `power/control` を `on` に固定し，`powerManagement.resumeCommands` で復帰時にリセットする．稼働中の復旧は `ysh scripts/hardware/restart-touchpad.ysh` を実行する．
+Synaptics タッチパッド (`SYNA32CD:00`) は AMD DesignWare I2C バス (`AMDI0010:03`) 上にあり，コントローラが runtime autosuspend へ入ると凍結する．udev ルールで `power/control` を `on` に固定し，`powerManagement.resumeCommands` で復帰時にリセットする．稼働中の復旧は `just hardware restart-touchpad` または `ysh scripts/hardware/restart-touchpad.ysh` を実行する．
 
 電源投入後に黒画面とファン全回転のまま固まる場合は，マザーボード (`8A22`) の EC ステートハングである．AC 充電器を外し，電源ボタンを 20〜30 秒押し続けて EC をハードリセットする．
 
