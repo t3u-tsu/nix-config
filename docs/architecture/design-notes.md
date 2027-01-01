@@ -16,7 +16,7 @@ NixOS は単一値 (真偽値・文字列・数値など) のオプションへ�
 ```nix
 # nixos/profiles/tower-server/default.nix
 my.services.emergencySsh.enable = lib.mkDefault true;
-# hosts/torii-chan-sbc/installer-common.nix
+# hosts/torii-chan-sbc/sd-installer.nix
 my.services.emergencySsh.enable = lib.mkForce false;
 ```
 
@@ -24,13 +24,13 @@ my.services.emergencySsh.enable = lib.mkForce false;
 
 - [lib/fleet.nix](../../lib/fleet.nix) の `hosts` に `variants` を定義すると (`torii-chan-sbc` の `sd-installer`, `hdd`, `sd`)，[flake/hosts.nix](../../flake/hosts.nix) の `mkHostConfigs` が `<hostname>-<variant>` の `nixosConfiguration` を生成する．
 - `system` 等の単一属性は媒体・プラットフォームごとに 1 つに決まるため variant 側で上書きし，`extraModules` は `(host.extraModules or []) ++ (variant.extraModules or [])` で追記する．
-- `torii-chan-sbc` の variants は SBC 起動媒体 (`sd-installer`, `hdd`, `sd`) のみを扱うため，[hosts/torii-chan-sbc/sbc.nix](../../hosts/torii-chan-sbc/sbc.nix) はホスト直下には置かず，各 variant の `extraModules` にファイルシステム差分 ([fs-hdd.nix](../../hosts/torii-chan-sbc/fs-hdd.nix), [fs-sd.nix](../../hosts/torii-chan-sbc/fs-sd.nix)) と合わせて渡す．非 SBC の `torii-chan-gcp` は [hosts/torii-chan-gcp/default.nix](../../hosts/torii-chan-gcp/default.nix) の独立ホストとして管理する．
-- [nixos/profiles/sbc/default.nix](../../nixos/profiles/sbc/default.nix) は `fleet` の `profile` には指定せず，[hosts/torii-chan-sbc/sbc.nix](../../hosts/torii-chan-sbc/sbc.nix) から制約モジュールとして import する．ハードウェア制約をロール (`gateway` 等) と分離し，プロファイルの組み合わせ増加を防ぐためである．
+- `torii-chan-sbc` の variants は SBC 起動媒体 (`sd-installer`, `hdd`, `sd`) のみを扱うため，共通の SBC 制約は [hosts/torii-chan-sbc/default.nix](../../hosts/torii-chan-sbc/default.nix) に置き，各 variant の `extraModules` にはファイルシステム差分 ([fs-hdd.nix](../../hosts/torii-chan-sbc/fs-hdd.nix), [fs-sd.nix](../../hosts/torii-chan-sbc/fs-sd.nix)) のみを渡す．非 SBC の `torii-chan-gcp` は [hosts/torii-chan-gcp/default.nix](../../hosts/torii-chan-gcp/default.nix) の独立ホストとして管理する．
+- [nixos/profiles/sbc/default.nix](../../nixos/profiles/sbc/default.nix) は `fleet` の `profile` には指定せず，[hosts/torii-chan-sbc/default.nix](../../hosts/torii-chan-sbc/default.nix) から制約モジュールとして import する．ハードウェア制約をロール (`gateway` 等) と分離し，プロファイルの組み合わせ増加を防ぐためである．
 
 ## 外部オーバーレイの局所適用と `pkgs/by-name`
 
 - 外部オーバーレイ (`nur`, `nix-minecraft`, `llama-cpp`, `aagl`) と外部モジュール (`nix-minecraft`, `noctalia`, `zen-browser` 等) は [flake/overlays.nix](../../flake/overlays.nix) にまとめず，利用先のモジュール (`nixos/services/`, `home/desktop/`) で適用する．使わないホストへの評価コスト・再ビルド・パッケージ衝突の波及を防ぐ．
-- [flake/overlays.nix](../../flake/overlays.nix) には全ホスト共通のものだけを置く (`unstable` 参照，`ubootOrangePiZero3`，YSH 生成関数 `writeYsh`, `writeYshBin`, `writeYshApplication`)．
+- [flake/overlays.nix](../../flake/overlays.nix) には全ホスト共通のものだけを置く (`unstable` 参照，YSH 生成関数 `writeYsh`, `writeYshBin`, `writeYshApplication`)．
 - `pkgs/by-name/` の独自パッケージ (`cups-brother-dcp750cn`, `brscan2` 等) は `packages.${system}` ではなくオーバーレイで `callPackage` して `pkgs.<name>` として公開する．モジュールが `inputs.self.packages` に依存せず通常の `pkgs.<name>` で参照できる．
 
 ## `my.*` オプションの構造

@@ -13,7 +13,7 @@ in
   options.my.user = {
     name = lib.mkOption {
       type = lib.types.str;
-      default = "t3u";
+      default = fleet.defaultUser;
       description = "The primary user of the system";
     };
     extraGroups = lib.mkOption {

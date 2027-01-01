@@ -6,6 +6,9 @@
   ...
 }:
 
+let
+  fleet = import ../../lib/fleet.nix;
+in
 {
   imports = [
     ./hardware.nix
@@ -25,8 +28,6 @@
     };
     loader.efi.canTouchEfiVariables = true;
   };
-
-  networking.hostName = "x1c7";
 
   # Elan TrackPoint does not expose Synaptics serio attributes; disable the
   # dead udev rules enabled by nixos-hardware's thinkpad module.
@@ -121,7 +122,7 @@
   home-manager.users.${config.my.user.name} = {
     # Home-manager secrets are decrypted with the user's ~/.ssh/id_ed25519,
     # so agenix needs that public key, not the host key.
-    age.rekey.hostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDcgVKvJVkA7KBmdO7ogwb5v9f1qUGOCiKu1CHpOLjYU";
+    age.rekey.hostPubkey = fleet.hosts.x1c7.userSshPubkey;
     my.home.desktop = {
       niri.defaultTabletOutput = "eDP-1";
       noctalia.wallpaperPreset = "minimal";

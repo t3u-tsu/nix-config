@@ -23,7 +23,6 @@
 
   networking = {
     hostId = "8425e349";
-    hostName = "shosoin-tan";
     useDHCP = true;
   };
 

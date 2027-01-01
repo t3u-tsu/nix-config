@@ -18,9 +18,7 @@ let
         ]
         ++ lib.optional (lib.elem name fleet.nebula.lighthouses) gatewayAliasHost
       )
-      ++ [
-        (host.emergencySshHost or "${name}.099102.xyz")
-      ];
+      ++ [ "${name}.099102.xyz" ];
     publicKey = host.sshHostPubkey;
   }) serverHosts;
 in

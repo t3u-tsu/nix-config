@@ -35,6 +35,13 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    my.networking.nebula.extraInbound = [
+      {
+        port = 22;
+        group = "backup-client";
+      }
+    ];
+
     users.groups.${cfg.group} = { };
 
     users.users.${cfg.user} = {

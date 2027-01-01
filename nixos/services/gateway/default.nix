@@ -1,5 +1,8 @@
-{ lib, ... }:
+{ config, lib, ... }:
 
+let
+  cfg = config.my.services.gateway;
+in
 {
   options.my.services.gateway = {
     enable = lib.mkEnableOption "torii-chan role: Nebula gateway + Minecraft forward";
@@ -69,7 +72,14 @@
     ./firewall.nix
     ./hardening.nix
     ./nebula.nix
-    ./ssh.nix
     ./heartbeat.nix
   ];
+
+  config = lib.mkIf cfg.enable {
+    my.services.ssh = {
+      enable = lib.mkDefault true;
+      ports = [ 22 ];
+      openFirewall = !cfg.restrictAccess;
+    };
+  };
 }

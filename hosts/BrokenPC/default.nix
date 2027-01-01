@@ -5,6 +5,9 @@
   ...
 }:
 
+let
+  fleet = import ../../lib/fleet.nix;
+in
 {
   imports = [
     ./hardware.nix
@@ -124,7 +127,7 @@
   home-manager.users.${config.my.user.name} = {
     # Home-manager secrets are decrypted with the user's ~/.ssh/id_ed25519,
     # so agenix needs that public key, not the host key.
-    age.rekey.hostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB3QNRSxPauISsWs7nob0tXfxjTsMpBEIYIjasRD9bpT";
+    age.rekey.hostPubkey = fleet.hosts.BrokenPC.userSshPubkey;
     my.home.desktop = {
       full.enable = true;
       noctalia.wallpaperPreset = "PTITSA";
@@ -136,8 +139,6 @@
     '';
 
   };
-
-  networking.hostName = "BrokenPC";
 
   systemd.tmpfiles.rules = [
     "d /data 0755 ${config.my.user.name} users -"

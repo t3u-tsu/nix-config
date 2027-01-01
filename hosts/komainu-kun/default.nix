@@ -5,7 +5,6 @@
 {
   imports = [
     ./hardware.nix
-    ./services
   ];
 
   boot.loader.grub = {
@@ -16,7 +15,6 @@
 
   networking = {
     hostId = "5a4d0001";
-    hostName = "komainu-kun";
     useDHCP = true;
   };
 }

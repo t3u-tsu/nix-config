@@ -49,7 +49,6 @@ just gcp down --ip <SBC_WAN_IP>
 
 - `--skip-dns` 未指定時は，DNS 復元後に Worker のモードを `NORMAL` へ自動同期する．
 - 切り戻し直後に Cloudflare API へ到達できない場合，Worker の自動切り戻しでは 15 秒間隔の Durable Object Alarm 再試行で復旧する (手動 `just gcp down` が DNS 更新で失敗した場合は再実行する)．
-- 拠点T LAN 内で [nixos/networking/local-network.nix](../../nixos/networking/local-network.nix) を有効化したホストは，`/etc/hosts` で `torii-chan.t3u.uk` と `torii-chan-sbc.t3u.uk` を `192.168.0.128` に固定するため DNS 切替に追従しない．
 
 ## OS イメージ更新
 
@@ -121,7 +120,7 @@ Workload Identity Federation (WIF) は採用していない．Cloudflare Workers
 
 ## 運用上の注意
 
-- `torii-chan-gcp` は [hosts/torii-chan-gcp/default.nix](../../hosts/torii-chan-gcp/default.nix) の独立ホスト (`networking.hostName = "torii-chan-gcp"`) であり，Nebula IP `10.115.64.2`，固有の証明書・ノード鍵，`gateway` グループを持つ．`just gcp deploy-image` でイメージを差し替えてデプロイする．
+- `torii-chan-gcp` は [hosts/torii-chan-gcp/default.nix](../../hosts/torii-chan-gcp/default.nix) の独立ホストであり，`networking.hostName` は [lib/default.nix](../../lib/default.nix) の `mkSystem` が `nixpkgs.lib.mkOverride 900 name` で設定する．Nebula IP `10.115.64.2`，固有の証明書・ノード鍵，`gateway` グループを持ち，`just gcp deploy-image` でイメージを差し替えてデプロイする．
 - `programs.ssh.knownHosts` は SSH 公開鍵を Nix で固定し，`10.115.64.1`，`torii-chan-sbc.internal`，`torii-chan-sbc.099102.xyz` に SBC の鍵のみ，`10.115.64.2`，`torii-chan-gcp.internal`，`torii-chan-gcp.099102.xyz` に GCP VM の鍵のみ，共有エイリアス `torii-chan.internal` に双方の鍵を登録する．専用 Tunnel の利用や `ssh torii-chan` の切替では `ssh-keygen -R` による `known_hosts` 更新は不要である．
 - SBC と GCP VM はそれぞれ独立した Nebula IP・`.internal` 名・専用 Tunnel を持つため，フェイルオーバー中も `torii-chan-sbc-cf` で SBC へ，`torii-chan-gcp-cf` で GCP VM へホスト鍵検証を通過して接続できる．帯域外アクセス経路の詳細は [非常用アクセスと緊急復旧](emergency-access.md) を参照する．
 - 全ホストが `/etc/nixos-config-name` を出力し，`scripts/deploy/deploy.ysh` はリモートデプロイ前に `uname -m` と `/etc/nixos-config-name` の双方を検証する．SBC の `torii-chan-sbc-hdd` と `torii-chan-sbc-sd` など同一物理機の複数構成を取り違えたデプロイを防ぐ．

@@ -97,12 +97,9 @@ in
     "${modulesPath}/virtualisation/google-compute-image.nix"
   ];
 
-  networking.hostName = "torii-chan-gcp";
-
   virtualisation.googleComputeImage.efi = true;
 
   my.services = {
-    emergencySsh.enable = true;
     gateway = {
       wanInterface = "eth0";
       metrics.enable = true;

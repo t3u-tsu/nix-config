@@ -16,7 +16,7 @@ let
     "deployMode"
     "nebula"
     "sshHostPubkey"
-    "emergencySshHost"
+    "userSshPubkey"
   ];
 
   mkHostConfigs =

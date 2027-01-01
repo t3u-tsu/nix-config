@@ -14,6 +14,13 @@ let
 in
 {
   config = lib.mkIf cfg.enable {
+    my.networking.nebula.extraInbound = [
+      {
+        port = 25565;
+        group = "gateway";
+      }
+    ];
+
     services.minecraft-servers.servers.velocity = {
       enable = true;
       package = pkgs.velocity-server;

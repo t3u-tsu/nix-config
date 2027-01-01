@@ -40,7 +40,6 @@ in
         "plugins/ViaBackwards.jar" = common.plugins.viabackwards.src;
         "plugins/GSit.jar" = common.plugins.gsit.src;
         "plugins/LunaChat.jar" = common.plugins.lunachat.src;
-        "velocity-forwarding.secret" = cfg.forwardingSecretPath;
       };
 
       files = {

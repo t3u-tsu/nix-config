@@ -1,12 +1,6 @@
 { lib, ... }:
 
 {
-  imports = [
-    ./boot.nix
-    ./security.nix
-    ./ssh.nix
-  ];
-
   config = {
     my = {
       user.extraGroups = [
@@ -14,9 +8,22 @@
         "render"
       ];
 
-      hardware.pc-tools.enable = true;
+      hardware.pc-tools.enable = lib.mkDefault true;
 
-      services.emergencySsh.enable = lib.mkDefault true;
+      networking.nebula.extraInbound = [
+        {
+          port = 22;
+          group = "admin";
+        }
+      ];
+
+      services = {
+        emergencySsh.enable = lib.mkDefault true;
+        ssh = {
+          enable = lib.mkDefault true;
+          openFirewall = lib.mkDefault false;
+        };
+      };
     };
   };
 }

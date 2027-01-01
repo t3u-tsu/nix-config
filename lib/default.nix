@@ -30,6 +30,7 @@ in
 
       modules = [
         {
+          networking.hostName = nixpkgs.lib.mkOverride 900 name;
           my.user.name = username;
           my.identity = {
             inherit configName profile;
