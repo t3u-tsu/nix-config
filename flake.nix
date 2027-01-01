@@ -74,10 +74,9 @@
       inputs.flake-parts.follows = "flake-parts";
     };
 
-    unity-via-distrobox = {
-      url = "github:t3u-tsu/unity-via-distrobox-flake";
+    nur-packages = {
+      url = "github:t3u-tsu/nur-packages";
       inputs.nixpkgs.follows = "nixpkgs";
-      inputs.home-manager.follows = "home-manager";
     };
     llm-agents.url = "github:numtide/llm-agents.nix";
 

@@ -1,0 +1,26 @@
+#!/usr/bin/env ysh
+# Merge minimizeToTray (ARGV[0]) into Unity Hub's user-settings.json.
+# Runs from home.activation.
+
+var xdgCfg = get(ENV, 'XDG_CONFIG_HOME', '')
+if (xdgCfg === '') {
+  setvar xdgCfg = "$[ENV.HOME]/.config"
+}
+const SETTINGS = "$xdgCfg/unityhub/user-settings.json"
+
+var settings = ({})
+
+if test -f $SETTINGS {
+  # Only merge into a JSON object; parse failures and non-object values leave {}.
+  try {
+    json read < $SETTINGS
+    if (type(_reply) === 'Dict') {
+      setvar settings = _reply
+    }
+  }
+}
+
+setvar settings.minimizeToTray = (ARGV[0] === "true")
+
+mkdir -p "$xdgCfg/unityhub"
+json write (settings) > $SETTINGS

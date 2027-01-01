@@ -27,11 +27,12 @@ my.services.emergencySsh.enable = lib.mkForce false;
 - `torii-chan-sbc` の variants は SBC 起動媒体 (`sd-installer`, `hdd`, `sd`) のみを扱うため，共通の SBC 制約は [hosts/torii-chan-sbc/default.nix](../../hosts/torii-chan-sbc/default.nix) に置き，各 variant の `extraModules` にはファイルシステム差分 ([fs-hdd.nix](../../hosts/torii-chan-sbc/fs-hdd.nix), [fs-sd.nix](../../hosts/torii-chan-sbc/fs-sd.nix)) のみを渡す．非 SBC の `torii-chan-gcp` は [hosts/torii-chan-gcp/default.nix](../../hosts/torii-chan-gcp/default.nix) の独立ホストとして管理する．
 - [nixos/profiles/sbc/default.nix](../../nixos/profiles/sbc/default.nix) は `fleet` の `profile` には指定せず，[hosts/torii-chan-sbc/default.nix](../../hosts/torii-chan-sbc/default.nix) から制約モジュールとして import する．ハードウェア制約をロール (`gateway` 等) と分離し，プロファイルの組み合わせ増加を防ぐためである．
 
-## 外部オーバーレイの局所適用と `pkgs/by-name`
+## 外部オーバーレイの局所適用と独自パッケージ
 
 - 外部オーバーレイ (`nur`, `nix-minecraft`, `llama-cpp`, `aagl`) と外部モジュール (`nix-minecraft`, `noctalia`, `zen-browser` 等) は [flake/overlays.nix](../../flake/overlays.nix) にまとめず，利用先のモジュール (`nixos/services/`, `home/desktop/`) で適用する．使わないホストへの評価コスト・再ビルド・パッケージ衝突の波及を防ぐ．
-- [flake/overlays.nix](../../flake/overlays.nix) には全ホスト共通のものだけを置く (`unstable` 参照，YSH 生成関数 `writeYsh`, `writeYshBin`, `writeYshApplication`)．
-- `pkgs/by-name/` の独自パッケージ (`cups-brother-dcp750cn`, `brscan2` 等) は `packages.${system}` ではなくオーバーレイで `callPackage` して `pkgs.<name>` として公開する．モジュールが `inputs.self.packages` に依存せず通常の `pkgs.<name>` で参照できる．
+- [flake/overlays.nix](../../flake/overlays.nix) には全ホスト共通のものだけを置く (`unstable` 参照，`inputs.nur-packages.overlays.default` と `inputs.nur-packages.overlays.ysh-writers`)．YSH 生成関数 `writeYsh`, `writeYshBin`, `writeYshApplication`, `toYshString` は `ysh-writers` オーバーレイが提供する．
+- 再利用可能な独自パッケージ (`brscan2`, `cups-brother-dcp750cn`, `intuos3-pad-remap`, `niri-tablet-output` 等) とモジュール (`brscan2`, `intuos3-pad-remap`) は `github:t3u-tsu/nur-packages` へ移し，`inputs.nur-packages` から提供する．パッケージは `overlays.default` 経由で `pkgs.<name>` として参照し，モジュールは `inputs.nur-packages.nixosModules.*` / `homeModules.*` を import する．
+- ホスト内部専用のパッケージ (`torii-agent` 等) は管理元モジュール配下 (例: `nixos/services/gateway/torii-agent/`) に置き，`pkgs.callPackage` で読み込む．トップレベルの `pkgs/` は置かない．
 
 ## `my.*` オプションの構造
 

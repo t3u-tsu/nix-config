@@ -800,6 +800,26 @@
         "type": "github"
       }
     },
+    "nur-packages": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798823855,
+        "narHash": "sha256-pbMRjtLN3FB1ZzKgEssPYYxhz8H2Qkw2ooK3qpAZonk=",
+        "owner": "t3u-tsu",
+        "repo": "nur-packages",
+        "rev": "83bf14f9e1b34e2e05bfc2465f43929eba28bd76",
+        "type": "github"
+      },
+      "original": {
+        "owner": "t3u-tsu",
+        "repo": "nur-packages",
+        "type": "github"
+      }
+    },
     "pre-commit-hooks": {
       "inputs": {
         "flake-compat": "flake-compat_3",
@@ -846,8 +866,8 @@
         "noctalia": "noctalia",
         "noctalia-greeter": "noctalia-greeter",
         "nur": "nur",
+        "nur-packages": "nur-packages",
         "spicetify-nix": "spicetify-nix",
-        "unity-via-distrobox": "unity-via-distrobox",
         "zen-browser": "zen-browser"
       }
     },
@@ -1008,29 +1028,6 @@
       "original": {
         "owner": "numtide",
         "repo": "treefmt-nix",
-        "type": "github"
-      }
-    },
-    "unity-via-distrobox": {
-      "inputs": {
-        "home-manager": [
-          "home-manager"
-        ],
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "lastModified": 1796720299,
-        "narHash": "sha256-KdfU/vQ/6VyYfvry9jyyF/chExIOFNO5xGZJRLdn+3I=",
-        "owner": "t3u-tsu",
-        "repo": "unity-via-distrobox-flake",
-        "rev": "968325cd87e26604e8da7e839011baff91458eb6",
-        "type": "github"
-      },
-      "original": {
-        "owner": "t3u-tsu",
-        "repo": "unity-via-distrobox-flake",
         "type": "github"
       }
     },

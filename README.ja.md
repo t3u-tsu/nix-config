@@ -34,7 +34,6 @@ Nix Flakes でデスクトップ，サーバー群，ネットワークゲート
 
 - [flake.nix](flake.nix): flake-parts エントリポイント
 - [flake/](flake/): flake-parts モジュール群
-- [pkgs/](pkgs/): カスタム Nix パッケージ群
 - [lib/](lib/): 共通 Nix ライブラリとフリート定義
 - [nixos/](nixos/): 全ホスト共通のシステムレベル NixOS モジュール群
 - [home/](home/): Home Manager ユーザー環境モジュール群
