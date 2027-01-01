@@ -40,7 +40,7 @@ let
 in
 {
   imports = [
-    inputs.nur-packages.nixosModules.brscan2
+    inputs.t3u-nur.nixosModules.brscan2
   ];
 
   options.my.services.scanning = {
