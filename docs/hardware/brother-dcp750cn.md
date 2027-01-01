@@ -2,7 +2,7 @@
 
 ## 印刷 (CUPS ドライバと per-job シム)
 
-CUPS キューとドライバは [nixos/services/printing/default.nix](../../nixos/services/printing/default.nix)，パッケージは [flake/overlays.nix](../../flake/overlays.nix) 経由で `inputs.nur-packages` が提供する `cups-brother-dcp750cn` を使用する．
+CUPS キューとドライバは [nixos/services/printing/default.nix](../../nixos/services/printing/default.nix)，パッケージは [flake/overlays.nix](../../flake/overlays.nix) 経由で `inputs.t3u-nur` が提供する `cups-brother-dcp750cn` を使用する．
 
 Brother のドライバは設定ファイル `brdcp750cnrc` を `/usr/local/Brother` 配下に置く設計だが，NixOS ではこのパスが書き込み不能である．そのため rc ファイルは A4 へパッチした上で store に配置し，永続オプションの既定値は読み取り専用で運用する．
 
@@ -10,7 +10,7 @@ Brother のドライバは設定ファイル `brdcp750cnrc` を `/usr/local/Brot
 
 ## スキャナー (brscan2)
 
-SANE バックエンドは [nixos/services/scanning/default.nix](../../nixos/services/scanning/default.nix) と `inputs.nur-packages` が提供する `brscan2` で構成する．
+SANE バックエンドは [nixos/services/scanning/default.nix](../../nixos/services/scanning/default.nix) と `inputs.t3u-nur` が提供する `brscan2` で構成する．
 
 Brother 純正の `brsaneconfig2 -a` はネットワークスキャナを `brsanenetdevice2.cfg` へ登録するが，書き込み先が読み取り専用の store パス配下であるため実行時登録はできない．`my.services.scanning.netDevices` がビルド時に `brsaneconfig2 -a` と同等の cfg を生成する．
 

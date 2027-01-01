@@ -74,7 +74,7 @@
       inputs.flake-parts.follows = "flake-parts";
     };
 
-    nur-packages = {
+    t3u-nur = {
       url = "github:t3u-tsu/nur-packages";
       inputs.nixpkgs.follows = "nixpkgs";
     };

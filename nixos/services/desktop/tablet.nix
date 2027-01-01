@@ -11,7 +11,7 @@ let
 in
 {
   imports = [
-    inputs.nur-packages.nixosModules.intuos3-pad-remap
+    inputs.t3u-nur.nixosModules.intuos3-pad-remap
   ];
 
   options.my.services.desktop.tablet = {

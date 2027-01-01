@@ -50,7 +50,7 @@
       };
     })
 
-    inputs.nur-packages.overlays.default
-    inputs.nur-packages.overlays.ysh-writers
+    inputs.t3u-nur.overlays.default
+    inputs.t3u-nur.overlays.ysh-writers
   ];
 }
