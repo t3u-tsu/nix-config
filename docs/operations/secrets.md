@@ -30,7 +30,7 @@ just secret lock      # エージェントを終了してメモリを消去し�
 ### 編集・再暗号化
 
 ```bash
-just secret edit secrets/master/services/ddns/cloudflare_api.env.age # 復号して編集
+just secret edit secrets/master/services/heartbeat/token.env.age # 復号して編集
 just secret rekey         # 全ホスト・全ユーザーの鍵で再暗号化
 just secret rekey --force # キャッシュを無視して全ホストを強制再暗号化
 ```

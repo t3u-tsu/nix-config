@@ -427,14 +427,21 @@ sub check_file {
 sub main {
     my $repo_root = get_repo_root();
     my @files;
+    my @errors;
 
     if (@ARGV) {
-        @files = grep { /\.md$/ && -e $_ }
-          map {
-            File::Spec->file_name_is_absolute($_)
-              ? $_
-              : File::Spec->rel2abs($_)
-          } @ARGV;
+        for my $arg (@ARGV) {
+            my $abs = File::Spec->file_name_is_absolute($arg)
+              ? $arg
+              : File::Spec->rel2abs($arg);
+            next unless $abs =~ /\.md$/;
+            if (-e $abs) {
+                push @files, $abs;
+            }
+            else {
+                push @errors, "$arg: file does not exist";
+            }
+        }
     }
     else {
         @files = map { File::Spec->catfile($repo_root, $_) }
@@ -444,7 +451,6 @@ sub main {
     @files = sort @files;
 
     my %anchor_cache;
-    my @errors;
     for my $file (@files) {
         check_file($file, $repo_root, \%anchor_cache, \@errors);
     }

@@ -9,6 +9,7 @@ use File::Basename qw(dirname);
 use FindBin;
 use lib "$FindBin::RealBin/lib";
 use Getopt::Long qw(GetOptions);
+use File::Temp qw(tempfile);
 use DocsLib qw(
   closes_fence
   fence_start
@@ -23,9 +24,49 @@ my $TOKEN_RE = qr/`([^`\n]+)`/;
 
 sub write_file {
     my ($path, $content) = @_;
-    open my $fh, '>:encoding(UTF-8)', $path or return 0;
-    print {$fh} $content;
-    close $fh;
+    my $mode = (stat $path)[2];
+    my ($fh, $tmp);
+    my $created = eval {
+        ($fh, $tmp) = tempfile('.linkify.XXXXXX',
+            DIR => dirname($path), UNLINK => 0);
+        1;
+    };
+    if (!$created) {
+        print STDERR "$path: failed to create temporary file: $@\n";
+        return 0;
+    }
+    if (!binmode $fh, ':encoding(UTF-8)') {
+        my $err = $!;
+        close $fh;
+        unlink $tmp;
+        print STDERR "$path: failed to set encoding on temporary file: $err\n";
+        return 0;
+    }
+    if (!print {$fh} $content) {
+        my $err = $!;
+        close $fh;
+        unlink $tmp;
+        print STDERR "$path: failed to write temporary file: $err\n";
+        return 0;
+    }
+    if (!close $fh) {
+        my $err = $!;
+        unlink $tmp;
+        print STDERR "$path: failed to close temporary file: $err\n";
+        return 0;
+    }
+    if (defined $mode && !chmod($mode & 07777, $tmp)) {
+        my $err = $!;
+        unlink $tmp;
+        print STDERR "$path: failed to set permissions on temporary file: $err\n";
+        return 0;
+    }
+    if (!rename $tmp, $path) {
+        my $err = $!;
+        unlink $tmp;
+        print STDERR "$path: failed to replace file atomically: $err\n";
+        return 0;
+    }
     return 1;
 }
 
@@ -39,7 +80,7 @@ sub process_markdown_file {
     my $content = read_file($md_path);
     if (!defined $content) {
         print STDERR "$rel_md: failed to read file\n";
-        return (0, []);
+        return (0, [], 0);
     }
 
     my @lines = split /\n/, $content, -1;
@@ -138,10 +179,12 @@ sub process_markdown_file {
     }
 
     if ($apply_changes && $changes_count > 0) {
-        write_file($md_path, join "\n", @new_lines);
+        if (!write_file($md_path, join "\n", @new_lines)) {
+            return ($changes_count, \@change_summaries, 0);
+        }
     }
 
-    return ($changes_count, \@change_summaries);
+    return ($changes_count, \@change_summaries, 1);
 }
 
 sub main {
@@ -168,15 +211,22 @@ sub main {
       sort map { "$repo_root/$_" } grep { /\.md$/ } @all_files;
 
     my $total_changes = 0;
+    my $failed = 0;
     my @all_summaries;
 
     for my $md_path (@md_files) {
-        my ($count, $summaries) =
+        my ($count, $summaries, $ok) =
           process_markdown_file($md_path, $repo_root, \%existing_files,
             !$check_only);
+        if (!$ok) {
+            $failed = 1;
+            next;
+        }
         $total_changes += $count;
         push @all_summaries, @$summaries;
     }
+
+    return 1 if $failed;
 
     if ($total_changes > 0) {
         if ($check_only) {

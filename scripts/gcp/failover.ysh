@@ -266,9 +266,7 @@ proc cmd_down(; instance, zone, cf_zone, sbc_host, gcp_dns_host, skip_dns, targe
   var ip = target_ip
   if (not skip_dns) {
     call cf_verify_zone(cf_zone)
-    if (ip !== '') {
-      if (not is_ipv4(ip)) { die "invalid IPv4 address for --ip: ${ip}" }
-    } else {
+    if (ip === '') {
       setvar ip = resolve_ipv4(sbc_host)
       if (ip === '') { die "cannot resolve SBC host ${sbc_host}; pass --ip <WAN_IP> explicitly" }
     }
@@ -286,7 +284,8 @@ proc cmd_down(; instance, zone, cf_zone, sbc_host, gcp_dns_host, skip_dns, targe
 }
 
 proc main(; argv) {
-  if (len(argv) === 0 or argv[0] === '-h' or argv[0] === '--help') { usage; exit 0 }
+  if (len(argv) === 0) { usage (to_stderr=true); exit 2 }
+  if (argv[0] === '-h' or argv[0] === '--help') { usage; exit 0 }
   age_swap_guard "${_this_dir}/failover.ysh" @[argv]
   var instance = resolve_gcp_config('GCP_INSTANCE', 'instance_name', 'torii-chan-gcp')
   var zone = resolve_gcp_config('GCP_ZONE', 'instance_zone', 'asia-northeast2-a')
@@ -323,6 +322,9 @@ proc main(; argv) {
       }
     }
     setvar i += 1
+  }
+  if (subcmd === 'down' and target_ip !== '' and not is_ipv4(target_ip)) {
+    die "invalid IPv4 address for --ip: ${target_ip}"
   }
   case (subcmd) {
     ('status') {

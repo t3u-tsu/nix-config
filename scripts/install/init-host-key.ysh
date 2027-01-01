@@ -46,6 +46,7 @@ proc main(; argv) {
   }
 
   require_cmd 'ssh-keygen'
+  require_cmd 'mountpoint'
 
   if (not dir_exists(target_root)) {
     die "Target root is not a directory: ${target_root}"
@@ -53,7 +54,7 @@ proc main(; argv) {
 
   # A key written to an unmounted target lives in the installer RAM disk and
   # disappears on reboot, leaving every rekeyed secret undecryptable.
-  if (command_exists('mountpoint') and not is_mount_point(target_root)) {
+  if (not is_mount_point(target_root)) {
     die "Target root is not a mount point: ${target_root}"
   }
 

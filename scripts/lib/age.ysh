@@ -17,8 +17,45 @@ if source-guard lib-age.ysh {
   var AGE_KEY_DIR = ''
   var AGE_KEY_PATH = ''
   var _age_tmp_key_path = ''
+  var _age_holder_path = ''
   var _age_temp_files = []
   var _age_trap_installed = false
+
+  func _age_pid_alive(pid) {
+    var alive = false
+    shopt --unset verbose_errexit {
+      try {
+        kill -0 $pid 2>/dev/null
+        setvar alive = true
+      }
+    }
+    return (alive)
+  }
+
+  func _age_holders_dir() {
+    return (AGE_KEY_DIR ++ '/.holders')
+  }
+
+  func _age_prune_stale_holders(holder_dir) {
+    if (not dir_exists(holder_dir)) {
+      return (0)
+    }
+    var entries = []
+    try { setvar entries = io.glob("${holder_dir}/*") }
+    if failed {
+      return (1)
+    }
+    var active = 0
+    for entry in (entries) {
+      var pid = entry.split(u'/')[-1]
+      if (_age_pid_alive(pid)) {
+        setvar active += 1
+      } else {
+        try { rm -rf -- $entry }
+      }
+    }
+    return (active)
+  }
 
   proc age_cleanup() {
     push-registers {
@@ -26,13 +63,23 @@ if source-guard lib-age.ysh {
         try { rm -f -- $_age_tmp_key_path }
         setglobal _age_tmp_key_path = ''
       }
-      if (AGE_KEY_PATH !== '') {
-        try { rm -f -- $AGE_KEY_PATH }
-        setglobal AGE_KEY_PATH = ''
-      }
       if (len(_age_temp_files) > 0) {
         try { rm -f -- @_age_temp_files }
         call _age_temp_files->clear()
+      }
+      if (_age_holder_path !== '') {
+        try { rm -rf -- $_age_holder_path }
+        setglobal _age_holder_path = ''
+      }
+      if (AGE_KEY_PATH !== '') {
+        var active_holders = 0
+        if (AGE_KEY_DIR !== '') {
+          setvar active_holders = _age_prune_stale_holders(_age_holders_dir())
+        }
+        if (active_holders === 0) {
+          try { rm -f -- $AGE_KEY_PATH }
+        }
+        setglobal AGE_KEY_PATH = ''
       }
     }
   }
@@ -248,6 +295,19 @@ if source-guard lib-age.ysh {
     }
 
     age_install_cleanup_trap
+
+    var holder_dir = key_dir ++ '/.holders'
+    try { mkdir -p $holder_dir }
+    if failed {
+      log_die "cannot create holder directory: ${holder_dir}"
+    }
+    call _age_prune_stale_holders(holder_dir)
+    var holder_path = holder_dir ++ '/' ++ $$
+    try { mkdir -p $holder_path }
+    if failed {
+      log_die "cannot create holder marker: ${holder_path}"
+    }
+    setglobal _age_holder_path = holder_path
 
     var tmp_path = ''
     shopt --unset verbose_errexit {

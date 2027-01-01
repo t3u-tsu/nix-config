@@ -24,6 +24,7 @@ use IO::Socket::UNIX;
 use IO::Select;
 use POSIX qw(setsid);
 use Socket qw(SOCK_STREAM);
+use Time::HiRes qw(time);
 
 # Scrub BW_SESSION immediately so neither the daemon's /proc/<pid>/environ
 # nor any child process inherits a caller's session token.
@@ -34,8 +35,10 @@ if (exists $ENV{BW_SESSION}) {
 
 my $DEFAULT_TTL = 900;
 my $MAX_LINE = 65536;
+my $CLIENT_READ_TIMEOUT = 1;
 
 my $TOKEN = '';
+my $LAST_READ_ERROR = '';
 my $TTL = session_ttl();
 my $DEADLINE = time + $TTL;
 my $SOCK_PATH = agent_socket_path();
@@ -97,15 +100,36 @@ sub run_bw_lock {
 }
 
 sub read_line {
-  my ($fh) = @_;
+  my ($fh, $timeout) = @_;
+  $LAST_READ_ERROR = '';
+  my $selector;
+  my $deadline;
+  if (defined $timeout) {
+    $selector = IO::Select->new($fh);
+    $deadline = time + $timeout;
+  }
   my $line = '';
   while (length $line < $MAX_LINE) {
+    if ($selector) {
+      my $remaining = $deadline - time;
+      if ($remaining <= 0 || !$selector->can_read($remaining)) {
+        $LAST_READ_ERROR = 'timeout';
+        return undef;
+      }
+    }
     my $read = sysread($fh, $line, $MAX_LINE - length $line, length $line);
-    return undef unless defined $read;
-    return undef if $read == 0;
+    if (!defined $read) {
+      $LAST_READ_ERROR = 'read error';
+      return undef;
+    }
+    if ($read == 0) {
+      $LAST_READ_ERROR = 'eof';
+      return undef;
+    }
     return $line if $line =~ /\n/;
   }
-  return $line;
+  $LAST_READ_ERROR = 'too long';
+  return undef;
 }
 
 sub write_all {
@@ -209,8 +233,12 @@ sub serve {
     next unless @readable;
     my $conn = $listener->accept();
     next unless $conn;
-    my $line = read_line($conn);
-    handle_command($conn, $line) if defined $line;
+    my $line = read_line($conn, $CLIENT_READ_TIMEOUT);
+    if (defined $line) {
+      handle_command($conn, $line);
+    } elsif ($LAST_READ_ERROR eq 'too long') {
+      reply($conn, 'ERR line too long');
+    }
     close $conn;
   }
 }
