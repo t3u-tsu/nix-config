@@ -841,11 +841,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798826112,
-        "narHash": "sha256-xOi2WMj2T+uSg7p5U0X05qIon7JQvJ+jk7OlLMB1B1Q=",
+        "lastModified": 1798826888,
+        "narHash": "sha256-bq7hzjqtqkUxN9MSBYyyJffXvHicKNafaTn1iR+T8ME=",
         "owner": "t3u-tsu",
         "repo": "nur-packages",
-        "rev": "d4d2dbfef5509dd8b4891d63d98bb4a4018bdeeb",
+        "rev": "1f544b4a9e97a58c625d3e376659f68984729aab",
         "type": "github"
       },
       "original": {
