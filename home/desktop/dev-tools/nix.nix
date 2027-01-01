@@ -20,7 +20,9 @@ in
       pkgs.nix-du
       pkgs.nix-output-monitor
       pkgs.nix-tree
+      # nil_ls formats buffers with nixfmt.
       pkgs.nixfmt
+      pkgs.nixfmt-tree
       pkgs.statix
     ];
   };
