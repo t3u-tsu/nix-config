@@ -127,7 +127,7 @@ async function fetchBotApplicationId(botToken: string): Promise<string | null> {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) return null;
-  const raw: unknown = await res.json();
+  const raw: unknown = await res.json().catch(() => null);
   if (!isRecord(raw)) return null;
   const id = raw["id"];
   return typeof id === "string" && DISCORD_SNOWFLAKE_RE.test(id) ? id : null;
@@ -139,19 +139,23 @@ async function fetchChannelGuildId(botToken: string, channelId: string): Promise
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) return null;
-  const raw: unknown = await res.json();
+  const raw: unknown = await res.json().catch(() => null);
   if (!isRecord(raw)) return null;
   const guildId = raw["guild_id"];
   return typeof guildId === "string" && DISCORD_SNOWFLAKE_RE.test(guildId) ? guildId : null;
 }
 
 export async function handleDiscordSync(request: Request, env: WorkerEnv): Promise<Response> {
+  const rawBody = await readDiscordBody(request);
+  if (rawBody === null) {
+    return jsonResponse({ error: "payload_too_large" }, 413);
+  }
   if (!env.DISCORD_BOT_TOKEN) {
     return jsonResponse({ error: "discord_bot_token_not_configured" }, 500);
   }
 
   let body: Record<string, unknown> = {};
-  const rawText = (await request.text()).trim();
+  const rawText = rawBody.trim();
   if (rawText !== "") {
     let parsed: unknown;
     try {

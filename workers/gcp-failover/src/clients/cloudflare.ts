@@ -44,7 +44,7 @@ export async function cfApi(env: WorkerEnv, path: string, init: CfApiInit = {}):
       ...(init.headers ?? {}),
     },
   });
-  const data: unknown = await res.json();
+  const data: unknown = await res.json().catch(() => null);
   if (!res.ok || !isRecord(data) || data["success"] !== true) {
     throw new Error(`Cloudflare API ${path} failed: ${cfFailureMessage(data, res.status)}`);
   }

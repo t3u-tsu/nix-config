@@ -14,7 +14,6 @@ import type {
   LiveSbcStatus,
   LiveStatusReport,
   NextAction,
-  SbcLivenessStatus,
   ServiceHealthState,
   WorkerEnv,
 } from "./types.ts";
@@ -448,7 +447,7 @@ export async function collectLiveStatus(
     connected: gcpAgent.connected,
     ip: gcpAgent.ip ?? gce.externalIp ?? state.gceIp,
     connectedAtIso: toIso(gcpAgent.connectedAtMs),
-    lastSeenIso: toIso(gcpAgent.lastSeenMs),
+    lastSeenIso: toIso(gcpAgent.lastSeenMs ?? state.gcpLastSeenMs),
     metrics: gcpAgent.metrics,
     metricsTimedOut: Boolean(gcpAgent.timedOut),
     error: gceError,

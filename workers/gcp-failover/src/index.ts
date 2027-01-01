@@ -304,18 +304,17 @@ async function handleMode(request: Request, env: WorkerEnv): Promise<Response> {
   const recoveredSinceMs = mode === "NORMAL" ? null : state.recoveredSinceMs;
   const patch: FailoverPatch = {
     mode,
-    transition: null,
-    transitionLockUntilMs: null,
     autoFailover,
     autoResumeAtMs,
     recoveredSinceMs,
+    ...(body.mode !== undefined ? { transition: null, transitionLockUntilMs: null } : {}),
     ...(modeChanged ? { prodSyncedIp: null, modeChangedAtMs: Date.now() } : {}),
   };
   if (body.mode === "NORMAL") {
     patch.gceIp = null;
     patch.gcpSyncedIp = null;
   }
-  if (body.mode === "FAILOVER" && body.gceIp !== undefined) {
+  if (mode === "FAILOVER" && body.gceIp !== undefined) {
     patch.gceIp = body.gceIp;
   }
   const next = await stub.patchState(patch);

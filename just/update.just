@@ -15,7 +15,7 @@ nvfetcher *pkgs:
 
 # Update Cloudflare Worker pnpm dependencies and run typecheck and unit tests.
 worker:
-    pnpm --dir workers/gcp-failover update
+    pnpm --dir workers/gcp-failover update --ignore-scripts
     pnpm --dir workers/gcp-failover run types
     pnpm --dir workers/gcp-failover run typecheck
     pnpm --dir workers/gcp-failover test

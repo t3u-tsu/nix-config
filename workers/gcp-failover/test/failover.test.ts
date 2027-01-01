@@ -29,6 +29,7 @@ interface FetchControl {
   fixedStatus: string | null;
   natIp: string;
   stopStatus: number;
+  startStatuses: number[];
   dnsParkStatus: number;
   dnsRecords: Record<string, string | null>;
 }
@@ -286,6 +287,7 @@ function flushAsyncWork(): Promise<void> {
       fixedStatus: null,
       natIp: "203.0.113.5",
       stopStatus: 200,
+      startStatuses: [],
       dnsParkStatus: 200,
       dnsRecords: {},
       ...controlOverrides,
@@ -303,7 +305,7 @@ function flushAsyncWork(): Promise<void> {
         return jsonRes(control.stopStatus, {});
       }
       if (target.includes("/instances/torii-chan-gcp/start")) {
-        return jsonRes(200, {});
+        return jsonRes(control.startStatuses.shift() ?? 200, {});
       }
       if (target.includes("/instances/torii-chan-gcp")) {
         const status =
@@ -334,6 +336,57 @@ function flushAsyncWork(): Promise<void> {
       return jsonRes(200, { success: true, result: null });
     });
     return { calls, control };
+  }
+
+  function mockFailoverFetchWithDnsFailure(
+    t: TestContext,
+    { failDomain, status, natIp = "203.0.113.5" }: { failDomain: string; status: string; natIp?: string },
+  ) {
+    const successfulDnsWrites: { name: string; content: string }[] = [];
+    const calls: MockCall[] = [];
+    t.mock.method(globalThis, "fetch", async (url: unknown, init: unknown = {}): Promise<Response> => {
+      const target = String(url);
+      const method = fetchMethod(init);
+      const body = isRecord(init) && typeof init["body"] === "string" ? init["body"] : undefined;
+      calls.push({ target, method, ...(body !== undefined ? { body } : {}) });
+      if (target.startsWith("https://oauth2.googleapis.com/token")) {
+        return jsonRes(200, { access_token: "test-access-token" });
+      }
+      if (target.includes("/instances/torii-chan-gcp/stop")) {
+        return jsonRes(200, {});
+      }
+      if (target.includes("/instances/torii-chan-gcp/start")) {
+        return jsonRes(200, {});
+      }
+      if (target.includes("/instances/torii-chan-gcp")) {
+        return jsonRes(200, gceBody(status, status === "RUNNING" ? natIp : null));
+      }
+      if (target.startsWith("https://api.cloudflare.com/client/v4/zones?")) {
+        return jsonRes(200, { success: true, result: [{ id: "zone-123" }] });
+      }
+      if (target.includes("/dns_records")) {
+        if (method === "GET") {
+          const name = new URL(target).searchParams.get("name");
+          return jsonRes(200, {
+            success: true,
+            result: name !== null ? [{ id: `rec-${name}`, name, content: "203.0.113.1" }] : [],
+          });
+        }
+        if ((method === "PUT" || method === "POST") && body !== undefined) {
+          const parsed: unknown = JSON.parse(body);
+          if (isRecord(parsed) && typeof parsed["name"] === "string" && typeof parsed["content"] === "string") {
+            if (parsed["name"] === failDomain) {
+              return jsonRes(500, { success: false, errors: [{ message: "dns write failed" }] });
+            }
+            successfulDnsWrites.push({ name: parsed["name"], content: parsed["content"] });
+            return jsonRes(200, { success: true, result: { id: `rec-${parsed["name"]}` } });
+          }
+        }
+        return jsonRes(200, { success: true, result: [] });
+      }
+      return jsonRes(200, { success: true, result: null });
+    });
+    return { calls, successfulDnsWrites };
   }
 
   test("loadConfig applies defaults and rejects invalid thresholds", () => {
@@ -1860,6 +1913,7 @@ function flushAsyncWork(): Promise<void> {
 
     const report = await pendingPromise;
     const elapsedMs = Date.now() - startedAt;
+    assert.equal(report.connected, false);
     assert.equal(report.metrics, null);
     assert.equal(report.timedOut, undefined);
     assert.ok(elapsedMs < 500, `Expected immediate resolution, took ${elapsedMs}ms`);
@@ -2530,5 +2584,474 @@ function flushAsyncWork(): Promise<void> {
     assert.equal(migrated.modeChangedAtMs, null);
     assert.equal(migrated.gcpLastSeenMs, null);
     assert.equal(migrated.transitionStartedAtMs, null);
+  });
+  test("performFailback aborts to NORMAL when SBC drops during the GCE stop wait", async (t) => {
+    const { calls } = mockGcpCloudflareFetch(t, { fixedStatus: "TERMINATED" });
+    const stub = await seededStub({
+      mode: "FAILOVER",
+      sbcIp: "203.0.113.10",
+      gceIp: "198.51.100.20",
+      gcpSyncedIp: "198.51.100.20",
+      recoveredSinceMs: Date.now() - 400_000,
+      lastPingMs: Date.now() - 1_000,
+    });
+    const snapshot = await stub.getState();
+    await stub.patchState(
+      asFailoverPatch({ recoveredSinceMs: null, lastPingMs: Date.now() - 120_000 }),
+    );
+
+    const outcome = await failoverMod.performFailback(
+      asWorkerEnv(workerEnv({ stub })),
+      stub,
+      snapshot,
+      Date.now(),
+      { dryRun: false, failoverAfterMs: 30_000, failbackStableMs: 300_000 },
+    );
+
+    assert.ok(outcome.action === "noop");
+    assert.equal(outcome.reason, "sbc_dropped_during_failback");
+    assert.equal(outcome.mode, "NORMAL");
+    const state = await stub.getState();
+    assert.equal(state.mode, "NORMAL");
+    assert.equal(state.transition, null);
+    assert.equal(state.transitionLockUntilMs, null);
+    assert.equal(state.gceIp, null);
+    assert.equal(state.gcpSyncedIp, null);
+    assert.equal(state.recoveredSinceMs, null);
+    assert.ok(state.events.some((event) => event.type === "abort_failback"));
+    assert.equal(calls.some((c) => c.method === "POST" && c.target.includes("/instances/torii-chan-gcp/start")), false);
+    assert.equal(
+      dnsRecordUpdates(calls).some((u) => u.name === "app.example.test" && u.content === "203.0.113.10"),
+      false,
+    );
+    assertParkedDnsUpdate(calls, "gcp.example.test");
+    assert.equal(calls.some((call) => call.method === "DELETE"), false);
+  });
+
+  test("performFailback aborts when SBC flaps within failbackStableMs", async (t) => {
+    const { calls } = mockGcpCloudflareFetch(t, { fixedStatus: "TERMINATED" });
+    const stub = await seededStub({
+      mode: "FAILOVER",
+      sbcIp: "203.0.113.10",
+      gceIp: "198.51.100.20",
+      gcpSyncedIp: "198.51.100.20",
+      recoveredSinceMs: Date.now() - 400_000,
+      lastPingMs: Date.now() - 1_000,
+    });
+    const snapshot = await stub.getState();
+    await stub.patchState(
+      asFailoverPatch({
+        recoveredSinceMs: Date.now() - 1_000,
+        lastPingMs: Date.now() - 1_000,
+      }),
+    );
+
+    const outcome = await failoverMod.performFailback(
+      asWorkerEnv(workerEnv({ stub })),
+      stub,
+      snapshot,
+      Date.now(),
+      { dryRun: false, failoverAfterMs: 30_000, failbackStableMs: 300_000 },
+    );
+
+    assert.ok(outcome.action === "noop");
+    assert.equal(outcome.reason, "sbc_dropped_during_failback");
+    const state = await stub.getState();
+    assert.equal(state.mode, "NORMAL");
+    assert.equal(state.transition, null);
+    assert.equal(state.transitionLockUntilMs, null);
+    assert.equal(state.gceIp, null);
+    assert.equal(state.gcpSyncedIp, null);
+    assert.equal(state.recoveredSinceMs, null);
+    assert.equal(
+      dnsRecordUpdates(calls).some((u) => u.name === "app.example.test" && u.content === "203.0.113.10"),
+      false,
+    );
+  });
+
+  test("failback_pending is cancelled to NORMAL when SBC flaps during the stable window", async (t) => {
+    const { control, calls } = mockGcpCloudflareFetch(t);
+    control.fixedStatus = "RUNNING";
+    const stub = await seededStub({
+      mode: "FAILOVER",
+      sbcIp: "203.0.113.10",
+      gceIp: "198.51.100.20",
+      gcpSyncedIp: "198.51.100.20",
+      recoveredSinceMs: Date.now() - 400_000,
+      lastPingMs: Date.now() - 1_000,
+    });
+    const env = asWorkerEnv(workerEnv({ stub }));
+
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let pendingSettled = false;
+    const pendingPromise = failoverMod
+      .performFailback(env, stub, await stub.getState(), Date.now(), {
+        dryRun: false,
+        failoverAfterMs: 30_000,
+        failbackStableMs: 300_000,
+      })
+      .finally(() => {
+        pendingSettled = true;
+      });
+    while (!pendingSettled) {
+      await flushAsyncWork();
+      t.mock.timers.tick(2000);
+    }
+    const pending = await pendingPromise;
+    t.mock.timers.reset();
+
+    assert.ok(pending.action === "failback_pending" && pending.dryRun === false);
+    const pendingState = await stub.getState();
+    assert.equal(pendingState.mode, "FAILOVER");
+    assert.equal(pendingState.transition, "failing_back");
+    await stub.patchState(
+      asFailoverPatch({
+        lastPingMs: Date.now() - 1_000,
+        recoveredSinceMs: Date.now() - 1_000,
+      }),
+    );
+
+    const recovered = await failoverMod.evaluateFailover(env, { dryRun: false, stub });
+    assert.equal(recovered.action, "noop");
+    assert.equal(recovered.mode, "NORMAL");
+    const state = await stub.getState();
+    assert.equal(state.mode, "NORMAL");
+    assert.equal(state.transition, null);
+    assert.equal(state.transitionLockUntilMs, null);
+    assert.equal(state.gceIp, null);
+    assert.equal(state.gcpSyncedIp, null);
+    assert.equal(state.recoveredSinceMs, null);
+    assertParkedDnsUpdate(calls, "gcp.example.test");
+  });
+
+  test("evaluateFailover dryRun leaves failing_back cancellation untouched without side effects", async (t) => {
+    const { calls } = mockGcpCloudflareFetch(t, { fixedStatus: "TERMINATED" });
+    const stub = await seededStub({
+      mode: "FAILOVER",
+      sbcIp: "203.0.113.10",
+      gceIp: "198.51.100.20",
+      gcpSyncedIp: "198.51.100.20",
+      transition: "failing_back",
+      transitionStartedAtMs: Date.now() - 1_000,
+      transitionLockUntilMs: null,
+      recoveredSinceMs: Date.now() - 400_000,
+      lastPingMs: Date.now() - 120_000,
+    });
+    const before = await stub.getState();
+    const env = asWorkerEnv(workerEnv({ stub }));
+
+    const outcome = await failoverMod.evaluateFailover(env, { dryRun: true, stub });
+
+    assert.equal(outcome.action, "noop");
+    assert.equal(outcome.dryRun, true);
+    assert.equal(outcome.mode, "FAILOVER");
+    assert.deepEqual(await stub.getState(), before);
+    assert.equal(calls.length, 0);
+  });
+
+  test("performFailover keeps GCP_DNS_HOST synced when syncAlarm fails after mode commit", async (t) => {
+    const { calls } = mockGcpCloudflareFetch(t, {
+      fixedStatus: "RUNNING",
+      natIp: "198.51.100.77",
+    });
+    const stub = await seededStub({
+      mode: "NORMAL",
+      sbcIp: "203.0.113.10",
+      lastPingMs: Date.now() - 200_000,
+    });
+    stub.syncAlarm = async () => {
+      throw new Error("alarm scheduling failed");
+    };
+    const env = asWorkerEnv(workerEnv({ stub }));
+
+    await assert.rejects(
+      failoverMod.performFailover(env, stub, 200_000, { dryRun: false, failoverAfterMs: 180_000 }),
+    );
+
+    const state = await stub.getState();
+    assert.equal(state.mode, "FAILOVER");
+    assert.equal(state.gceIp, "198.51.100.77");
+    assert.equal(state.gcpSyncedIp, "198.51.100.77");
+    assert.equal(
+      dnsRecordUpdates(calls).some((u) => u.name === "gcp.example.test" && u.content === "192.0.2.1"),
+      false,
+    );
+    assert.ok(
+      dnsRecordUpdates(calls).some((u) => u.name === "gcp.example.test" && u.content === "198.51.100.77"),
+    );
+  });
+
+  test("evaluateFailover cancels failing_back to NORMAL and failover loop re-acquires new ephemeral GCE IP", async (t) => {
+    const { calls, control } = mockGcpCloudflareFetch(t, { fixedStatus: "TERMINATED" });
+    const stub = await seededStub({
+      mode: "FAILOVER",
+      sbcIp: "203.0.113.10",
+      gceIp: "198.51.100.20",
+      gcpSyncedIp: "198.51.100.20",
+      transition: "failing_back",
+      transitionStartedAtMs: Date.now() - 1_000,
+      transitionLockUntilMs: null,
+      recoveredSinceMs: Date.now() - 400_000,
+      lastPingMs: Date.now() - 120_000,
+    });
+    const env = asWorkerEnv(workerEnv({ stub }));
+
+    const cancelled = await failoverMod.evaluateFailover(env, { dryRun: false, stub });
+    assert.equal(cancelled.action, "noop");
+    assert.equal(cancelled.reason, "sbc_still_down");
+    assert.equal(cancelled.mode, "NORMAL");
+    const reset = await stub.getState();
+    assert.equal(reset.mode, "NORMAL");
+    assert.equal(reset.transition, null);
+    assert.equal(reset.transitionLockUntilMs, null);
+    assert.equal(reset.gceIp, null);
+    assert.equal(reset.gcpSyncedIp, null);
+    assert.equal(reset.recoveredSinceMs, null);
+    assert.ok(reset.events.some((event) => event.type === "abort_failback"));
+
+    control.natIp = "198.51.100.99";
+    control.startStatuses = [500];
+    control.statusSequence = ["TERMINATED", "RUNNING"];
+    await assert.rejects(failoverMod.evaluateFailover(env, { dryRun: false, stub }));
+    const afterFailure = await stub.getState();
+    assert.equal(afterFailure.mode, "NORMAL");
+    assert.equal(afterFailure.transition, null);
+    assert.equal(afterFailure.transitionLockUntilMs, null);
+
+    control.startStatuses = [];
+    control.statusSequence = ["TERMINATED", "RUNNING"];
+    const recovered = await failoverMod.evaluateFailover(env, { dryRun: false, stub });
+    assert.ok(recovered.action === "failover" && recovered.dryRun === false);
+    assert.equal(recovered.gceIp, "198.51.100.99");
+    const finalState = await stub.getState();
+    assert.equal(finalState.mode, "FAILOVER");
+    assert.equal(finalState.gceIp, "198.51.100.99");
+    assert.equal(finalState.gcpSyncedIp, "198.51.100.99");
+    const updates = dnsRecordUpdates(calls);
+    assert.ok(updates.some((u) => u.name === "app.example.test" && u.content === "198.51.100.99"));
+    assert.ok(updates.some((u) => u.name === "gcp.example.test" && u.content === "198.51.100.99"));
+  });
+
+  test("performFailover rolls back partially updated PROD_DOMAINS to SBC IP", async (t) => {
+    const { successfulDnsWrites } = mockFailoverFetchWithDnsFailure(t, {
+      failDomain: "app2.example.test",
+      status: "RUNNING",
+    });
+    const stub = await seededStub({
+      mode: "NORMAL",
+      sbcIp: "203.0.113.10",
+      lastPingMs: Date.now() - 200_000,
+    });
+    const env = asWorkerEnv(
+      workerEnv({ stub, overrides: { PROD_DOMAINS: "app1.example.test,app2.example.test" } }),
+    );
+
+    await assert.rejects(
+      failoverMod.performFailover(env, stub, 200_000, { dryRun: false, failoverAfterMs: 180_000 }),
+    );
+
+    assert.deepEqual(successfulDnsWrites, [
+      { name: "app1.example.test", content: "203.0.113.5" },
+      { name: "app1.example.test", content: "203.0.113.10" },
+    ]);
+    const state = await stub.getState();
+    assert.equal(state.mode, "NORMAL");
+    assert.equal(state.transition, null);
+    assert.equal(state.transitionLockUntilMs, null);
+  });
+
+  test("performFailback rolls back partially updated PROD_DOMAINS to GCE IP", async (t) => {
+    const { successfulDnsWrites } = mockFailoverFetchWithDnsFailure(t, {
+      failDomain: "app2.example.test",
+      status: "TERMINATED",
+    });
+    const stub = await seededStub({
+      mode: "FAILOVER",
+      sbcIp: "203.0.113.10",
+      gceIp: "198.51.100.20",
+      recoveredSinceMs: Date.now() - 400_000,
+      lastPingMs: Date.now() - 1_000,
+    });
+    const env = asWorkerEnv(
+      workerEnv({ stub, overrides: { PROD_DOMAINS: "app1.example.test,app2.example.test" } }),
+    );
+
+    await assert.rejects(
+      failoverMod.performFailback(env, stub, await stub.getState(), Date.now(), {
+        dryRun: false,
+        failoverAfterMs: 30_000,
+      }),
+    );
+
+    assert.deepEqual(successfulDnsWrites, [
+      { name: "app1.example.test", content: "203.0.113.10" },
+      { name: "app1.example.test", content: "198.51.100.20" },
+    ]);
+    const state = await stub.getState();
+    assert.equal(state.mode, "FAILOVER");
+    assert.equal(state.transition, null);
+    assert.equal(state.transitionLockUntilMs, null);
+  });
+
+  test("syncGcpDdns rejects in-flight sync once transition becomes failing_back", async (t) => {
+    let signalWriteStarted = () => {};
+    const writeStarted = new Promise<void>((resolve) => {
+      signalWriteStarted = resolve;
+    });
+    let releaseWrite = () => {};
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    const calls: MockCall[] = [];
+    t.mock.method(globalThis, "fetch", async (url: unknown, init: unknown = {}): Promise<Response> => {
+      const target = String(url);
+      const method = fetchMethod(init);
+      const body = isRecord(init) && typeof init["body"] === "string" ? init["body"] : undefined;
+      calls.push({ target, method, ...(body !== undefined ? { body } : {}) });
+      if (target.startsWith("https://api.cloudflare.com/client/v4/zones?")) {
+        return jsonRes(200, { success: true, result: [{ id: "zone-123" }] });
+      }
+      if (target.includes("/dns_records")) {
+        if (method === "GET") {
+          return jsonRes(200, {
+            success: true,
+            result: [{ id: "rec-gcp.example.test", name: "gcp.example.test", content: "203.0.113.1" }],
+          });
+        }
+        if (method === "PUT") {
+          signalWriteStarted();
+          await writeGate;
+        }
+        return jsonRes(200, { success: true, result: [] });
+      }
+      return jsonRes(200, { success: true, result: null });
+    });
+
+    const stub = await seededStub({ mode: "FAILOVER", transition: null });
+    const syncPromise = failoverMod.syncGcpDdns(asWorkerEnv(workerEnv({ stub })), stub, {
+      connectingIp: "198.51.100.140",
+      now: Date.now(),
+      lastDnsErrorNotifyMs: null,
+    });
+    await writeStarted;
+    await stub.patchState(asFailoverPatch({ mode: "FAILOVER", transition: "failing_back" }));
+    releaseWrite();
+    const result = await syncPromise;
+
+    assert.equal(result.ok, false);
+    assert.equal(result.error, "failing_back");
+    assert.equal((await stub.getState()).gcpSyncedIp, null);
+    assertParkedDnsUpdate(calls, "gcp.example.test");
+  });
+
+  test("POST /torii-chan/mode preserves transition lock when only autoFailover or gceIp changes", async () => {
+    const stub = await seededStub({
+      mode: "NORMAL",
+      transition: "failing_over",
+      transitionStartedAtMs: Date.now() - 1_000,
+      transitionLockUntilMs: Date.now() + 45_000,
+    });
+    const env = workerEnv({ stub });
+
+    const autoRes = await fetchHandler(
+      workerRequest("/torii-chan/mode", { token: env.ADMIN_TOKEN, body: { autoFailover: false } }),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(autoRes.status, 200);
+    const afterAuto = await stub.getState();
+    assert.equal(afterAuto.transition, "failing_over");
+    assert.ok(afterAuto.transitionLockUntilMs !== null);
+    assert.ok(afterAuto.transitionLockUntilMs > Date.now());
+
+    await stub.patchState(
+      asFailoverPatch({
+        mode: "FAILOVER",
+        transition: "failing_back",
+        transitionStartedAtMs: Date.now() - 1_000,
+        transitionLockUntilMs: Date.now() + 45_000,
+      }),
+    );
+    const lockBefore = (await stub.getState()).transitionLockUntilMs;
+    const gceRes = await fetchHandler(
+      workerRequest("/torii-chan/mode", {
+        token: env.ADMIN_TOKEN,
+        body: { gceIp: "203.0.113.9" },
+      }),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(gceRes.status, 200);
+    const afterGce = await stub.getState();
+    assert.equal(afterGce.gceIp, "203.0.113.9");
+    assert.equal(afterGce.transition, "failing_back");
+    assert.equal(afterGce.transitionLockUntilMs, lockBefore);
+  });
+
+  test("POST /torii-chan/mode clears transition and lock when mode is explicitly provided", async () => {
+    const stub = await seededStub({
+      mode: "NORMAL",
+      transition: "failing_over",
+      transitionStartedAtMs: Date.now() - 1_000,
+      transitionLockUntilMs: Date.now() + 45_000,
+    });
+    const env = workerEnv({ stub });
+
+    const res = await fetchHandler(
+      workerRequest("/torii-chan/mode", { token: env.ADMIN_TOKEN, body: { mode: "NORMAL" } }),
+      asWorkerEnv(env),
+      asExecutionContext(workerCtx()),
+    );
+    assert.equal(res.status, 200);
+    const state = await stub.getState();
+    assert.equal(state.mode, "NORMAL");
+    assert.equal(state.transition, null);
+    assert.equal(state.transitionLockUntilMs, null);
+  });
+
+  test("closing a replaced websocket does not abort requestLiveMetrics on the new socket", async (t) => {
+    mockGcpCloudflareFetch(t);
+    const { harness, env } = createWsEnv();
+
+    await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "heartbeat-token", ip: "203.0.113.101" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    await harness.flushWaitUntil();
+    const oldWs = harness.getWebSockets("sbc")[0];
+    assert.ok(oldWs !== undefined);
+
+    await fetchHandler(
+      wsUpgradeRequest("sbc", { token: "heartbeat-token", ip: "203.0.113.102" }),
+      env,
+      asExecutionContext(workerCtx()),
+    );
+    await harness.flushWaitUntil();
+    const newWs = harness.getWebSockets("sbc")[0];
+    assert.ok(newWs !== undefined);
+    assert.notEqual(newWs, oldWs);
+
+    newWs._onSend = (raw: string) => {
+      const msg: unknown = JSON.parse(raw);
+      if (isRecord(msg) && msg["type"] === "sys_req" && typeof msg["id"] === "string") {
+        setTimeout(() => {
+          void harness.stub.webSocketMessage(
+            newWs,
+            JSON.stringify({
+              type: "sys_res",
+              id: msg["id"],
+              metrics: { host: "sbc-new", uptimeSec: 10 },
+            }),
+          );
+        }, 20);
+      }
+    };
+
+    const pending = harness.stub.requestLiveMetrics("sbc", 500);
+    await harness.stub.webSocketClose(oldWs, 1000, "replaced", true);
+    const report = await pending;
+    assert.equal(report.connected, true);
+    assert.equal(report.metrics?.host, "sbc-new");
   });
 })();
