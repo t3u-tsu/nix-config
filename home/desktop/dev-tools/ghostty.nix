@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  pkgs,
   ...
 }:
 
@@ -36,7 +35,5 @@ in
         theme = "noctalia";
       };
     };
-    home.file.".terminfo/x/xterm-ghostty".source =
-      "${pkgs.ghostty.terminfo}/share/terminfo/x/xterm-ghostty";
   };
 }

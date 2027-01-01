@@ -59,8 +59,6 @@ in
       pkgs.xwayland-satellite
       pkgs.wl-clipboard
       pkgs.wl-mirror
-      pkgs.grim
-      pkgs.slurp
       pkgs.adwaita-icon-theme
     ];
 

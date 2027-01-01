@@ -2,6 +2,7 @@
   config,
   lib,
   osConfig,
+  pkgs,
   ...
 }:
 
@@ -100,7 +101,7 @@
           fi
 
           if [[ -f "$histfile" ]]; then
-            perl -i.bak -e '
+            if ${pkgs.perl}/bin/perl -i.bak -e '
               my $pat = shift;
               my $skip = 0;
               while (<>) {
@@ -113,10 +114,11 @@
                 }
                 print unless $skip;
               }
-            ' "$target" "$histfile"
+            ' -- "$target" "$histfile"; then
+              echo "Deleted from history: $target"
+            fi
             rm -f "''${histfile}.bak"
           fi
-          echo "Deleted from history: $target"
         done
 
         fc -R

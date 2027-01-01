@@ -29,8 +29,9 @@ in
       git-tools.enable = lib.mkDefault true;
       ghostty.enable = lib.mkDefault true;
       nix.enable = lib.mkDefault true;
-      # ai-tools / hardware / unity default to false; the desktop aggregate
-      # turns them on with my.home.desktop.full.enable (they pull in heavy packages).
+      ai-tools.enable = lib.mkDefault config.my.home.desktop.full.enable;
+      hardware.enable = lib.mkDefault config.my.home.desktop.full.enable;
+      unity.enable = lib.mkDefault config.my.home.desktop.full.enable;
     };
   };
 }

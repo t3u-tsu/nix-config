@@ -58,11 +58,5 @@ in
       gaming.enable = lib.mkDefault cfg.full.enable;
       media.enable = lib.mkDefault cfg.full.enable;
     };
-
-    my.home.desktop.dev-tools = {
-      ai-tools.enable = lib.mkDefault cfg.full.enable;
-      hardware.enable = lib.mkDefault cfg.full.enable;
-      unity.enable = lib.mkDefault cfg.full.enable;
-    };
   };
 }

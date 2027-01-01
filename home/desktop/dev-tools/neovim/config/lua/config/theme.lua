@@ -1,5 +1,3 @@
--- lua/config/theme.lua
-
 local default_palette = {
   bg = "#0c0c0c",
   bg2 = "#1c1c1c",
@@ -57,4 +55,3 @@ hi("TelescopePreviewTitle", { fg = v.bg, bg = v.secondary })
 hi("TelescopeResultsTitle", { fg = v.bg, bg = v.tertiary })
 hi("TelescopeSelection", { fg = v.fg, bg = v.bg3 })
 hi("TelescopeMatching", { fg = v.primary, bold = true })
-hi("NvimTreeNormal", { fg = v.fg, bg = v.bg })

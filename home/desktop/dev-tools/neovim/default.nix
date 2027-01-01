@@ -29,12 +29,17 @@ let
       var builder_dir = "$depot/environments/nvim-lspconfig-builder"
       var sysimage = "$env_dir/languageserver.so"
 
+      mkdir -p $env_dir
+      if ! test -f "$env_dir/Project.toml" {
+        julia --project="$env_dir" -e 'using Pkg; Pkg.add("LanguageServer"); Pkg.precompile()'
+      }
+
       if ! test -f "$builder_dir/Project.toml" {
         julia --project="$builder_dir" -e 'using Pkg; Pkg.add(["LanguageServer", "PackageCompiler"])'
       }
 
-      julia --project="$builder_dir" -e 'using Pkg; Pkg.instantiate(); using PackageCompiler; PackageCompiler.create_sysimage(["LanguageServer"]; sysimage_path=ARGS[1], project=ARGS[2])' \
-        "$sysimage" "$env_dir"
+      ... julia --project="$builder_dir" -e 'using Pkg; Pkg.instantiate(); using PackageCompiler; PackageCompiler.create_sysimage(["LanguageServer"]; sysimage_path=ARGS[1], project=ARGS[2])'
+        "$sysimage" "$env_dir";
     '';
   };
 in
@@ -54,18 +59,6 @@ in
         VISUAL = "nvim";
       };
       packages = lib.mkIf cfg.julia.enable [ juliaLspBuildSysimage ];
-      activation.installJuliaLanguageServer = lib.mkIf cfg.julia.enable (
-        lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          depot="''${JULIA_DEPOT_PATH:-}"
-          depot="''${depot%%:*}"
-          depot="''${depot:-$HOME/.julia}"
-          env_dir="$depot/environments/nvim-lspconfig"
-          if ! grep -q "LanguageServer" "$env_dir/Project.toml" 2>/dev/null; then
-            ${juliaPkg}/bin/julia --project="$env_dir" -e 'using Pkg; Pkg.add("LanguageServer"); Pkg.precompile()' \
-              || echo "warning: failed to install Julia LanguageServer.jl"
-          fi
-        ''
-      );
     };
 
     programs.neovim = {
@@ -73,8 +66,11 @@ in
       viAlias = true;
       vimAlias = true;
       extraPackages = with pkgs; [
+        bash-language-server
         gcc
         lua-language-server
+        perlnavigator
+        tinymist
         tree-sitter
         websocat
       ];

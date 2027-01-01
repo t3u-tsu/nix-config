@@ -1,9 +1,8 @@
--- lua/plugins/oil.lua
-
 return {
   "stevearc/oil.nvim",
   dependencies = { "nvim-tree/nvim-web-devicons" },
-  lazy = false, -- ディレクトリを直接 nvim . で開いた際にも動くよう即時ロード
+  -- Load immediately so opening a directory directly with `nvim .` still works.
+  lazy = false,
   keys = {
     { "-", "<CMD>Oil<CR>", desc = "Open parent directory" },
   },

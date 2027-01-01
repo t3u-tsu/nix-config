@@ -85,9 +85,7 @@ in
           community_palette = "Vesper";
           pure_black_dark = false;
 
-          # Sync the shell palette into other apps. Qt and GTK are here so the
-          # hand-written qt6ct color scheme and the Rosé Pine GTK theme could be
-          # dropped; both templates render the Vesper palette themselves.
+          # Sync the shell palette into other apps.
           templates = {
             enable_builtin_templates = true;
             builtin_ids = [
@@ -248,10 +246,17 @@ in
     # seed it once while empty; jq avoids depending on Heroic's JSON formatting,
     # and the file stays user-editable afterwards.
     home.activation.heroicCustomThemesPath = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      cfg="$HOME/.config/heroic/config.json"
-      if [ -f "$cfg" ] && ${pkgs.jq}/bin/jq -e '.customThemesPath == ""' "$cfg" >/dev/null 2>&1; then
-        tmp="$(mktemp)"
-        ${pkgs.jq}/bin/jq --arg p "${config.home.homeDirectory}/.config/heroic/themes" '.customThemesPath = $p' "$cfg" > "$tmp" && mv "$tmp" "$cfg"
+      if [[ ! -v DRY_RUN ]]; then
+        cfg="$HOME/.config/heroic/config.json"
+        if [ -f "$cfg" ] && ${pkgs.jq}/bin/jq -e '(.customThemesPath // "") == ""' "$cfg" >/dev/null 2>&1; then
+          (
+            tmp="$(mktemp)"
+            trap "rm -f '$tmp'" EXIT
+            if ${pkgs.jq}/bin/jq --arg p "${config.home.homeDirectory}/.config/heroic/themes" '.customThemesPath = $p' "$cfg" > "$tmp"; then
+              mv "$tmp" "$cfg"
+            fi
+          )
+        fi
       fi
     '';
   };
