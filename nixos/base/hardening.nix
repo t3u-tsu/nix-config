@@ -30,6 +30,7 @@
     };
 
     audit = {
+      backlogLimit = 8192;
       # Watch-only (-w) rules avoid arch-specific syscall filters across x86_64 and aarch64.
       # Prepend -i so auditctl -R continues if a watched path is absent on first boot.
       rules = [

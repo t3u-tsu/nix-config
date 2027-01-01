@@ -60,8 +60,8 @@ in
       source = "${pkgs.oo7-server}/libexec/oo7-daemon";
     };
 
-    # The packaged user unit must not be overridden here: the unit relies on
-    # ExecStart and ImportCredential=oo7.keyring-encryption-password.
+    # asDropin preserves the packaged ExecStart and ImportCredential;
+    # ConditionUser skips system sessions and RUST_LOG=warn silences lock-screen polling.
     systemd.user = {
       targets.default.wants = [ "oo7-daemon.service" ];
       services.oo7-init-credential = {
@@ -71,12 +71,20 @@ in
           "default.target"
           "oo7-daemon.service"
         ];
-        unitConfig.ConditionPathExists = "!%E/credstore.encrypted/oo7.keyring-encryption-password";
+        unitConfig = {
+          ConditionPathExists = "!%E/credstore.encrypted/oo7.keyring-encryption-password";
+          ConditionUser = "!@system";
+        };
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
           ExecStart = "${oo7InitCredential}/bin/oo7-init-credential";
         };
+      };
+      services.oo7-daemon = {
+        overrideStrategy = "asDropin";
+        unitConfig.ConditionUser = "!@system";
+        environment.RUST_LOG = "warn";
       };
     };
 
