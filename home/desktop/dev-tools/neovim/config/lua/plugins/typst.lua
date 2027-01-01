@@ -1,36 +1,21 @@
 return {
   "chomosuke/typst-preview.nvim",
   ft = "typst",
-  version = "1.*",
   cmd = { "TypstPreview", "TypstPreviewToggle", "TypstPreviewUpdate", "TypstPreviewStop" },
   keys = {
     { "<leader>tp", "<cmd>TypstPreviewToggle<cr>", desc = "Typst: Toggle preview", ft = "typst" },
   },
   config = function()
     local preview = require("typst-preview")
-    local preview_config = require("typst-preview.config")
     local servers = require("typst-preview.servers")
     local utils = require("typst-preview.utils")
 
     preview.setup({
+      dependencies_bin = {
+        tinymist = vim.fn.exepath("tinymist"),
+        websocat = vim.fn.exepath("websocat"),
+      },
       open_cmd = vim.fn.executable("chromium") == 1 and "chromium --app=%s 2>/dev/null" or nil,
-    })
-
-    setmetatable(preview_config.opts.dependencies_bin, {
-      __index = function(_, key)
-        if key == "tinymist" then
-          local bin = vim.fn.exepath("tinymist")
-          if bin ~= "" then
-            return bin
-          end
-        elseif key == "websocat" then
-          local bin = vim.fn.exepath("websocat")
-          if bin ~= "" then
-            return bin
-          end
-        end
-        return nil
-      end,
     })
 
     -- Debounced cursor sync with text node position correction for Tinymist

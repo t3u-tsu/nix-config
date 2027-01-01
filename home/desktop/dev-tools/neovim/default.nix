@@ -10,6 +10,65 @@ let
   juliaPkg = config.my.home.desktop.dev-tools.julia.package;
   palette = import ../../../../lib/palette.nix;
 
+  oilsVim = pkgs.vimUtils.buildVimPlugin {
+    pname = "oils.vim";
+    version = "0-unstable-2025-06-14";
+    src = pkgs.fetchFromGitHub {
+      owner = "oils-for-unix";
+      repo = "oils.vim";
+      rev = "7f9f6cd2192a67c0e20c0300988fed75a93b65b5";
+      hash = "sha256-Jjg//1iguDAt2kivLtJHkndU98GVKrLInCP62BAcW3Y=";
+    };
+  };
+
+  treesitter = pkgs.vimPlugins.nvim-treesitter.withPlugins (
+    p:
+    map (language: p.${language}) [
+      "bash"
+      "lua"
+      "markdown"
+      "markdown_inline"
+      "nix"
+      "perl"
+      "typst"
+      "vim"
+      "vimdoc"
+    ]
+  );
+
+  treesitterBundle = pkgs.symlinkJoin {
+    name = "nvim-treesitter-bundle";
+    paths = [
+      treesitter
+    ]
+    ++ treesitter.dependencies
+    ++ lib.optional cfg.julia.enable pkgs.vimPlugins.nvim-treesitter.queries.julia;
+  };
+
+  neovimPlugins = pkgs.linkFarm "nvim-lazy-plugins" (
+    lib.mapAttrsToList (name: path: { inherit name path; }) {
+      "lazy.nvim" = pkgs.vimPlugins.lazy-nvim;
+      "nvim-cmp" = pkgs.vimPlugins.nvim-cmp;
+      "cmp-nvim-lsp" = pkgs.vimPlugins.cmp-nvim-lsp;
+      "cmp-buffer" = pkgs.vimPlugins.cmp-buffer;
+      "cmp-path" = pkgs.vimPlugins.cmp-path;
+      "LuaSnip" = pkgs.vimPlugins.luasnip;
+      "cmp_luasnip" = pkgs.vimPlugins.cmp_luasnip;
+      "cmp-latex-symbols" = pkgs.vimPlugins.cmp-latex-symbols;
+      "direnv.vim" = pkgs.vimPlugins.direnv-vim;
+      "gitsigns.nvim" = pkgs.vimPlugins.gitsigns-nvim;
+      "nvim-lspconfig" = pkgs.vimPlugins.nvim-lspconfig;
+      "lualine.nvim" = pkgs.vimPlugins.lualine-nvim;
+      "nvim-web-devicons" = pkgs.vimPlugins.nvim-web-devicons;
+      "oil.nvim" = pkgs.vimPlugins.oil-nvim;
+      "telescope.nvim" = pkgs.vimPlugins.telescope-nvim;
+      "plenary.nvim" = pkgs.vimPlugins.plenary-nvim;
+      "nvim-treesitter" = treesitterBundle;
+      "typst-preview.nvim" = pkgs.vimPlugins.typst-preview-nvim;
+      "oils.vim" = oilsVim;
+    }
+  );
+
   juliaLspBuildSysimage = pkgs.writeYshApplication {
     name = "julia-lsp-build-sysimage";
     runtimeInputs = [ juliaPkg ];
@@ -65,6 +124,7 @@ in
       enable = true;
       viAlias = true;
       vimAlias = true;
+      plugins = [ pkgs.vimPlugins.lazy-nvim ];
       extraPackages = with pkgs; [
         bash-language-server
         gcc
@@ -87,6 +147,7 @@ in
           tertiary = "${palette.tertiary}",
           err = "${palette.err}",
         }
+        vim.g.nix_lazy_plugins_dir = "${neovimPlugins}"
       ''
       + builtins.readFile ./config/init.lua;
     };
