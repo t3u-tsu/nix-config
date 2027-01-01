@@ -1,5 +1,4 @@
 {
-  config,
   pkgs,
   lib,
   ...
@@ -15,7 +14,6 @@
       trusted-users = [
         "root"
         "@wheel"
-        config.my.user.name
       ];
 
       auto-optimise-store = true;

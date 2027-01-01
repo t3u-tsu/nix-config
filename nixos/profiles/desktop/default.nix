@@ -1,5 +1,6 @@
 {
   config,
+  lib,
   ...
 }:
 
@@ -7,10 +8,10 @@
   config = {
 
     my = {
-      services.desktop.enable = true;
-      hardware.pc-tools.enable = true;
-      dev-tools.enable = true;
-      privateConfig.allowUnprivilegedRead = true;
+      services.desktop.enable = lib.mkDefault true;
+      hardware.pc-tools.enable = lib.mkDefault true;
+      dev-tools.enable = lib.mkDefault true;
+      privateConfig.allowUnprivilegedRead = lib.mkDefault true;
     };
 
     nix.settings = {
@@ -36,7 +37,7 @@
         ../../../home/desktop
       ];
 
-      my.home.desktop.enable = true;
+      my.home.desktop.enable = lib.mkDefault true;
     };
   };
 }

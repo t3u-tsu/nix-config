@@ -42,10 +42,6 @@ flowchart TD
 
 拠点T の LAN ではエッジゲートウェイ `torii-chan-sbc` (`192.168.0.128`) が外部公開と中継を担い，拠点A の LAN に置くサーバークラスタは受信ポートを一切開かない．
 
-拠点T の LAN 内から `torii-chan.t3u.uk` へ接続すると，ルータの NAT Loopback 非対応や IPv6 優先挙動により通信が失敗する場合がある．該当ホストでは [nixos/networking/local-network.nix](../../nixos/networking/local-network.nix) の `my.networking.local-network` を有効化し，`networking.hosts` で `torii-chan.t3u.uk` と `torii-chan-sbc.t3u.uk` を `192.168.0.128` へ直接解決する．
-
-対象は拠点T 内の数台に限られるため，ローカル DNS サーバを立てず `hosts` で解決し，追加コンポーネントと外部 DNS への影響を避ける．
-
 ## オーバーレイメッシュ層 (Nebula)
 
 ノードの Nebula IP，グループ，Lighthouse の endpoint は [lib/fleet.nix](../../lib/fleet.nix) の `hosts.<name>.nebula` (導出された `nebula.nodes`) が唯一の定義元であり，NixOS 設定 ([nixos/networking/nebula.nix](../../nixos/networking/nebula.nix)) と運用スクリプト ([scripts/nebula/lib/fleet.ysh](../../scripts/nebula/lib/fleet.ysh)) が同じ値を読む．新規ノードはこの台帳へ追記し，`block` を割り当て IP の第 3 オクテット，`octet` を第 4 オクテットと一致させる．`lib/fleet.nix` は `block` が 64..127，`octet` が 1..254 の範囲にあること，IP が重複しないこと，`groups` が `allowedNebulaGroups` に含まれること，Lighthouse が `endpoint` を持つことを評価時に検査する．
@@ -98,7 +94,7 @@ Nebula ファイアウォールはノードのグループで通信を分離す�
 | `backup-client` | `shosoin-tan` | `kagutsuchi-sama` への Restic SFTP 接続 (22/tcp) |
 | `minecraft` | `shosoin-tan` | Minecraft サーバー (ゲートウェイ 25565/tcp の戻り通信を許可) |
 
-`kagutsuchi-sama` の sshd は `restic-shosoin` ユーザーに対して `Match User` で `ForceCommand internal-sftp` を強制し，TCP 転送・X11 転送・トンネル・エージェント転送を無効化する ([nixos/services/backup/receiver.nix](../../nixos/services/backup/receiver.nix))．SSH (TCP 22) は物理 LAN・WAN を遮断し，`nebula0` 上で `admin` から各サーバー・ゲートウェイへ，`backup-client` から `kagutsuchi-sama` へ許可する ([nixos/profiles/tower-server/security.nix](../../nixos/profiles/tower-server/security.nix), [nixos/services/gateway/ssh.nix](../../nixos/services/gateway/ssh.nix))．
+`kagutsuchi-sama` の sshd は `restic-shosoin` ユーザーに対して `Match User` で `ForceCommand internal-sftp` を強制し，TCP 転送・X11 転送・トンネル・エージェント転送を無効化する ([nixos/services/backup/receiver.nix](../../nixos/services/backup/receiver.nix))．SSH の共通ハードニング設定と `openFirewall = false` は [nixos/services/ssh/default.nix](../../nixos/services/ssh/default.nix) で設定し，物理 LAN・WAN を遮断して `nebula0` 上で `admin` から各サーバー・ゲートウェイへ，`backup-client` から `kagutsuchi-sama` への 22/tcp を許可する Nebula `extraInbound` ルールは [nixos/profiles/tower-server/default.nix](../../nixos/profiles/tower-server/default.nix)，[nixos/services/gateway/nebula.nix](../../nixos/services/gateway/nebula.nix)，[nixos/services/backup/receiver.nix](../../nixos/services/backup/receiver.nix) に置く．
 
 証明書の発行・失効・更新手順は [シークレット & 鍵運用](../operations/secrets.md) を参照する．CA 証明書は `nebula-cert ca` に `-groups` を指定せずに発行し，許可するグループの一覧は [lib/fleet.nix](../../lib/fleet.nix) の `allowedNebulaGroups` で検証する．新しいグループは `allowedNebulaGroups` へ追加し，対象ノードの証明書だけを既存 CA で再署名すれば CA 全体の再発行なしに導入できる．
 

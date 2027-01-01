@@ -2,11 +2,6 @@ let
   defaultUser = "t3u";
   nebulaPrefix = "10.115";
 
-  adminAuthorizedKeys = [
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB3QNRSxPauISsWs7nob0tXfxjTsMpBEIYIjasRD9bpT t3u@BrokenPC"
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDcgVKvJVkA7KBmdO7ogwb5v9f1qUGOCiKu1CHpOLjYU t3u@x1c7"
-  ];
-
   hosts = {
     shosoin-tan = {
       system = "x86_64-linux";
@@ -45,6 +40,7 @@ let
       system = "x86_64-linux";
       profile = "desktop";
       sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEI2kHd047FDJgmNaLSiCM0m2ZrXFnGsTa21n9i0q9lE";
+      userSshPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB3QNRSxPauISsWs7nob0tXfxjTsMpBEIYIjasRD9bpT";
       nebula = {
         block = 100;
         octet = 1;
@@ -55,6 +51,7 @@ let
       system = "x86_64-linux";
       profile = "desktop";
       sshHostPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDEWwvK68f2ofCLbl6W1v5O7dL5Xe9YGhK7HS5aX+2rZ";
+      userSshPubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDcgVKvJVkA7KBmdO7ogwb5v9f1qUGOCiKu1CHpOLjYU";
       nebula = {
         block = 100;
         octet = 2;
@@ -77,7 +74,6 @@ let
           deployMode = "installer";
           extraModules = [
             ../hosts/torii-chan-sbc/sd-installer.nix
-            ../hosts/torii-chan-sbc/sbc.nix
             ../hosts/torii-chan-sbc/fs-sd.nix
           ];
         };
@@ -85,7 +81,6 @@ let
           system = "aarch64-linux";
           deployMode = "ssh";
           extraModules = [
-            ../hosts/torii-chan-sbc/sbc.nix
             ../hosts/torii-chan-sbc/fs-hdd.nix
           ];
         };
@@ -93,7 +88,6 @@ let
           system = "aarch64-linux";
           deployMode = "ssh";
           extraModules = [
-            ../hosts/torii-chan-sbc/sbc.nix
             ../hosts/torii-chan-sbc/fs-sd.nix
           ];
         };
@@ -113,6 +107,11 @@ let
       };
     };
   };
+
+  adminAuthorizedKeys = map (name: "${hosts.${name}.userSshPubkey} ${defaultUser}@${name}") [
+    "BrokenPC"
+    "x1c7"
+  ];
 
   allowedNebulaGroups = [
     "admin"

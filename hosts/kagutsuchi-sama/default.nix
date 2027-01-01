@@ -16,7 +16,6 @@
   boot.loader.efi.canTouchEfiVariables = true;
 
   networking.hostId = "c0ffee01";
-  networking.hostName = "kagutsuchi-sama";
 
   my.hardware.nvidia.enable = true;
 }

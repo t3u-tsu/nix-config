@@ -1,31 +1,73 @@
 # Installer SD card image for the Orange Pi Zero3: provisions the production SD
 # (torii-chan-sbc-sd) or HDD (torii-chan-sbc-hdd) config, so no production services run.
-# Uses installer-common.nix; the temporary password is only valid in the live
-# environment (build via ./build-sd-image.ysh).
+# The temporary password logs in as t3u (SSH) / root (local console) and is only
+# valid in the live environment (build via ./build-sd-image.ysh).
 {
+  config,
+  lib,
   pkgs,
   modulesPath,
   ...
 }:
 
+let
+  username = config.my.user.name;
+  envTempPasswordHash = builtins.getEnv "TORII_INSTALLER_TEMP_PASSWORD_HASH";
+  tempPasswordHash = if envTempPasswordHash != "" then envTempPasswordHash else null;
+in
 {
   imports = [
     (modulesPath + "/installer/sd-card/sd-image-aarch64.nix")
-    ./installer-common.nix
   ];
 
   # Uncompressed: faster to build and flash
   sdImage.compressImage = false;
 
-  # ubootOrangePiZero3 comes from an overlay in flake/overlays.nix
   sdImage.postBuildCommands = ''
     echo "Writing U-Boot to image..."
     dd if=${pkgs.ubootOrangePiZero3}/u-boot-sunxi-with-spl.bin of=$img bs=1024 seek=8 conv=notrunc
   '';
 
-  my.installer = {
+  my = {
+    services = {
+      gateway.enable = lib.mkForce false;
+      emergencySsh.enable = lib.mkForce false;
+    };
+    networking.nebula.enable = lib.mkForce false;
+  };
+
+  networking.firewall = {
     enable = true;
-    # LAN-only (static 192.168.0.128 from sbc.nix), so the temporary password is allowed.
-    allowPasswordAuthentication = true;
+    allowedTCPPorts = [ 22 ];
+    allowedUDPPorts = [ ];
+    logRefusedConnections = false;
+  };
+
+  services.openssh = {
+    enable = true;
+    settings = {
+      PermitRootLogin = "prohibit-password";
+      PasswordAuthentication = true;
+      KbdInteractiveAuthentication = false;
+    };
+  };
+
+  age.rekey.hostPubkey = lib.mkForce "age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq";
+
+  age.secrets = {
+    deploy_key.enable = lib.mkForce false;
+    user_password_hash.enable = lib.mkForce false;
+  };
+
+  users.users = {
+    root = {
+      openssh.authorizedKeys.keys = config.my.user.authorizedKeys;
+      hashedPasswordFile = lib.mkForce null;
+      hashedPassword = lib.mkIf (tempPasswordHash != null) (lib.mkForce tempPasswordHash);
+    };
+    ${username} = {
+      hashedPasswordFile = lib.mkForce null;
+      hashedPassword = lib.mkIf (tempPasswordHash != null) (lib.mkForce tempPasswordHash);
+    };
   };
 }

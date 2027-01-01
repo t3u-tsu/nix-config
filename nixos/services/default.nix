@@ -11,5 +11,6 @@
     ./minecraft
     ./printing
     ./scanning
+    ./ssh
   ];
 }

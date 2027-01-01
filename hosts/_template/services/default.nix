@@ -1,7 +1,0 @@
-{ ... }:
-
-{
-  imports = [
-    ./nebula.nix
-  ];
-}

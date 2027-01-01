@@ -50,7 +50,7 @@ proc main(; argv) {
     rm -f -- $password_file
     with_umask 077 {
       ... write --
-        "Temporary password (installer SD root / t3u): ${temp_password}"
+        "Temporary password (installer SD t3u (SSH) / root (local console)): ${temp_password}"
         'Keep this file somewhere safe after the build and delete it once it is no longer needed.'
         > $password_file;
       chmod 600 $password_file

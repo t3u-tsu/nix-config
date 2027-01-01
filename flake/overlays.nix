@@ -43,37 +43,16 @@
       zotero = final.unstable.zotero;
 
       tree-sitter-grammars = prev.tree-sitter-grammars // {
-        tree-sitter-julia =
-          let
-            localPatch = ../home/desktop/dev-tools/neovim/patches/tree-sitter-julia-juxtaposition.patch;
-          in
-          if builtins.pathExists localPatch then
-            prev.tree-sitter-grammars.tree-sitter-julia.overrideAttrs (old: {
-              nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
-                prev.tree-sitter
-                prev.nodejs
-              ];
-              patches = (old.patches or [ ]) ++ [ localPatch ];
-              preBuild = (old.preBuild or "") + ''
-                tree-sitter generate
-              '';
-            })
-          else
-            prev.tree-sitter-grammars.tree-sitter-julia;
-      };
-
-      ubootOrangePiZero3 = prev.buildUBoot {
-        version = "2024.01";
-        defconfig = "orangepi_zero3_defconfig";
-        extraMeta.platforms = [ "aarch64-linux" ];
-        env.BL31 = "${prev.armTrustedFirmwareAllwinnerH616}/bl31.bin";
-        filesToInstall = [ "u-boot-sunxi-with-spl.bin" ];
-        src = prev.fetchFromGitHub {
-          owner = "u-boot";
-          repo = "u-boot";
-          rev = "v2024.01";
-          sha256 = "sha256-0Da7Czy9cpQ+D5EICc3/QSZhAdCBsmeMvBgykYhAQFw=";
-        };
+        tree-sitter-julia = prev.tree-sitter-grammars.tree-sitter-julia.overrideAttrs (old: {
+          nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
+            prev.tree-sitter
+            prev.nodejs
+          ];
+          patches = (old.patches or [ ]) ++ [ ./patches/tree-sitter-julia-juxtaposition.patch ];
+          preBuild = (old.preBuild or "") + ''
+            tree-sitter generate
+          '';
+        });
       };
     })
 

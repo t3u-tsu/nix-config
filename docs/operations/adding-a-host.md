@@ -55,7 +55,6 @@ git worktree add -b feat/add-<hostname> .worktrees/add-<hostname>/main origin/ma
 ln -sf ~/nix-config/.pre-commit-config.yaml .worktrees/add-<hostname>/main/.pre-commit-config.yaml
 cd .worktrees/add-<hostname>/main
 cp -r hosts/_template hosts/<hostname>
-sed -i 's/HOSTNAME/<hostname>/g' hosts/<hostname>/default.nix
 ```
 
 対象機から SSH 経由でハードウェア構成とホスト公開鍵を取得する．
@@ -67,8 +66,8 @@ TARGET_PUBKEY=$(ssh root@<target-ip> "cat /mnt/etc/ssh/ssh_host_ed25519_key.pub"
 
 - `hosts/<hostname>/hardware.nix` のデバイスパスは必要に応じて `/dev/disk/by-id/` へ置き換える．
 - `TARGET_PUBKEY` は [lib/fleet.nix](../../lib/fleet.nix) の `hosts.<hostname>.sshHostPubkey` へ設定する．
-- `hosts/<hostname>/services/nebula.nix` は個別調整が必要な場合のみ触る (`my.networking.nebula.enable = true` で [lib/fleet.nix](../../lib/fleet.nix) の設定が自動適用される)．
-- [lib/fleet.nix](../../lib/fleet.nix) の `hosts` と `hostOrder` へホストを登録し，`nebula.block` と `nebula.octet` を割り当て IP の第 3・第 4 オクテットと一致させ，`groups` は `allowedNebulaGroups` の値を指定する (NixOS 設定・デプロイ対象・Nebula 運用スクリプト・内部 DNS のすべてが参照する)．`<hostname>.internal` の名前解決は更新後の設定を 2 台の Lighthouse (`torii-chan-sbc`, `torii-chan-gcp`) とクライアント側ホストへ適用してから有効になる．適用前は Nebula IP (`10.115.<block>.<octet>`) で疎通を確認するか，先に Lighthouse と作業マシンへ設定を適用してから `resolvectl query <hostname>.internal` と `ssh t3u@<hostname>.internal` を実行する．SBC 制約は `profile` ではなく `extraModules`，複数起動媒体は `variants` で扱う ([設計メモ](../architecture/design-notes.md))．
+- Nebula は [lib/fleet.nix](../../lib/fleet.nix) の `nebula` 定義があるホストで既定有効になり，追加の `extraInbound` ルールはサービスモジュールまたはプロファイルへ定義する．
+- [lib/fleet.nix](../../lib/fleet.nix) の `hosts` と `hostOrder` へホストを登録し，`nebula.block` と `nebula.octet` を割り当て IP の第 3・第 4 オクテットと一致させ，`groups` は `allowedNebulaGroups` の値を指定する (NixOS 設定・デプロイ対象・Nebula 運用スクリプト・内部 DNS のすべてが参照する)．`<hostname>.internal` の名前解決は更新後の設定を 2 台の Lighthouse (`torii-chan-sbc`, `torii-chan-gcp`) とクライアント側ホストへ適用してから有効になる．適用前は Nebula IP (`10.115.<block>.<octet>`) で疎通を確認するか，先に Lighthouse と作業マシンへ設定を適用してから `resolvectl query <hostname>.internal` と `ssh t3u@<hostname>.internal` を実行する．SBC 制約は `profile` ではなく，[hosts/torii-chan-sbc/default.nix](../../hosts/torii-chan-sbc/default.nix) のように [nixos/profiles/sbc/default.nix](../../nixos/profiles/sbc/default.nix) を import するホストモジュールで適用する．複数起動媒体は `variants` の `extraModules` にファイルシステム差分を渡して扱う ([設計メモ](../architecture/design-notes.md))．
 
 ```nix
 # lib/fleet.nix

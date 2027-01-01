@@ -137,72 +137,77 @@ in
     };
   };
 
-  config = lib.mkIf cfg.enable {
-    services.nebula.networks.${networkName} = {
-      enable = true;
-      inherit (cfg) isLighthouse isRelay;
+  config = lib.mkMerge [
+    (lib.mkIf (nodeInfo != null) {
+      my.networking.nebula.enable = lib.mkDefault true;
+    })
+    (lib.mkIf cfg.enable {
+      services.nebula.networks.${networkName} = {
+        enable = true;
+        inherit (cfg) isLighthouse isRelay;
 
-      # Node and CA certificates are public; only the node key is secret.
-      ca = ./nebula/ca.crt;
-      cert = ../../hosts/${cfg.nodeName}/nebula.crt;
-      key = config.age.secrets.nebula_key.path;
+        # Node and CA certificates are public; only the node key is secret.
+        ca = ./nebula/ca.crt;
+        cert = ../../hosts/${cfg.nodeName}/nebula.crt;
+        key = config.age.secrets.nebula_key.path;
 
-      lighthouses = if cfg.isLighthouse then [ ] else cfg.lighthouses;
+        lighthouses = if cfg.isLighthouse then [ ] else cfg.lighthouses;
 
-      relays = if cfg.isLighthouse then [ ] else lib.optionals (!cfg.isRelay) cfg.relays;
+        relays = if cfg.isLighthouse then [ ] else lib.optionals (!cfg.isRelay) cfg.relays;
 
-      staticHostMap =
-        if cfg.isLighthouse then lib.removeAttrs cfg.staticHostMap [ cfg.ip ] else cfg.staticHostMap;
+        staticHostMap =
+          if cfg.isLighthouse then lib.removeAttrs cfg.staticHostMap [ cfg.ip ] else cfg.staticHostMap;
 
-      tun.device = networkName;
+        tun.device = networkName;
 
-      listen = {
-        host = "[::]";
-        port = 4242;
-      };
-
-      firewall = {
-        inbound = inboundRules;
-        outbound = [
-          {
-            proto = "any";
-            port = "any";
-            host = "any";
-          }
-        ];
-      };
-
-      settings = {
-        tun.mtu = cfg.mtu;
-        pki.blocklist = cfg.blocklist;
-        static_map = {
-          cadence = "30s";
-          lookup_timeout = "5s";
-          network = "ip4";
+        listen = {
+          host = "[::]";
+          port = 4242;
         };
-        punchy = {
-          punch = true;
-          respond = true;
+
+        firewall = {
+          inbound = inboundRules;
+          outbound = [
+            {
+              proto = "any";
+              port = "any";
+              host = "any";
+            }
+          ];
         };
-      }
-      // lib.optionalAttrs cfg.isLighthouse {
-        lighthouse.advertise_addrs = cfg.advertiseAddrs;
+
+        settings = {
+          tun.mtu = cfg.mtu;
+          pki.blocklist = cfg.blocklist;
+          static_map = {
+            cadence = "30s";
+            lookup_timeout = "5s";
+            network = "ip4";
+          };
+          punchy = {
+            punch = true;
+            respond = true;
+          };
+        }
+        // lib.optionalAttrs cfg.isLighthouse {
+          lighthouse.advertise_addrs = cfg.advertiseAddrs;
+        };
       };
-    };
 
-    networking.firewall.trustedInterfaces = [ networkName ];
+      networking.firewall.trustedInterfaces = [ networkName ];
 
-    # Wait for NTP sync so RTC-less hosts (e.g. Orange Pi Zero 3) do not reject
-    # certificates as not-yet-valid on cold boot.
-    systemd.services."nebula@${networkName}" = {
-      after = [ "time-sync.target" ];
-      wants = [ "time-sync.target" ];
-    };
+      # Wait for NTP sync so RTC-less hosts (e.g. Orange Pi Zero 3) do not reject
+      # certificates as not-yet-valid on cold boot.
+      systemd.services."nebula@${networkName}" = {
+        after = [ "time-sync.target" ];
+        wants = [ "time-sync.target" ];
+      };
 
-    age.secrets.nebula_key = {
-      rekeyFile = ../../secrets/master/hosts/${cfg.nodeName}/nebula_key.age;
-      group = serviceUser;
-      mode = "0440";
-    };
-  };
+      age.secrets.nebula_key = {
+        rekeyFile = ../../secrets/master/hosts/${cfg.nodeName}/nebula_key.age;
+        group = serviceUser;
+        mode = "0440";
+      };
+    })
+  ];
 }
