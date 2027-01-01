@@ -7,8 +7,11 @@ in
 {
   config = lib.mkIf cfg.enable {
     networking = {
+      nftables.enable = true;
+
       firewall = {
         enable = true;
+        filterForward = true;
         logRefusedConnections = false;
         logReversePathDrops = false;
       };
@@ -26,11 +29,6 @@ in
           }
         ];
       };
-    };
-
-    boot.kernel.sysctl = {
-      "net.ipv4.ip_forward" = 1;
-      "net.ipv6.conf.all.forwarding" = 1;
     };
   };
 }

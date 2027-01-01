@@ -115,7 +115,10 @@ in
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
       {
-        services.resolved.enable = true;
+        services.resolved = {
+          enable = true;
+          settings.Resolve.LLMNR = false;
+        };
 
         systemd.services.nebula-internal-dns = {
           description = "Configure systemd-resolved Split DNS for .${fleet.domain} on ${networkName}";

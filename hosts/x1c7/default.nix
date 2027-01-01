@@ -43,7 +43,10 @@
 
     logind.settings.Login.HandleLidSwitchExternalPower = "lock";
 
-    fprintd.enable = true;
+    fprintd = {
+      enable = true;
+      enablePam = false;
+    };
     fwupd.enable = true;
 
     udev.extraRules = ''
@@ -79,11 +82,10 @@
   # Place pam_fprintd ahead of pam_unix (default order) with up to 3 tries
   # and a 5s timeout, falling back to password on failure or expiration.
   security.pam.services = lib.genAttrs [ "polkit-1" "sudo" ] (_name: {
-    rules.auth.fprintd = {
-      settings = {
-        max-tries = 3;
-        timeout = 5;
-      };
+    fprintAuth = true;
+    rules.auth.fprintd.settings = {
+      max-tries = 3;
+      timeout = 5;
     };
   });
 

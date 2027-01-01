@@ -8,6 +8,7 @@
 
 let
   cfg = config.my.services.desktop.greetd;
+  loginAuth = config.security.pam.services.login.rules.auth;
   palette = import ../../../lib/palette.nix;
   greeterOutput = lib.optionalAttrs (cfg.greeterOutput != null) { output = cfg.greeterOutput; };
   greeterWallpaperPath = "/var/lib/noctalia-greeter/wallpaper.jpg";
@@ -95,9 +96,6 @@ in
       // greeterOutput;
     };
 
-    # Prevent session termination during 'nixos-rebuild switch'
-    systemd.services.greetd.serviceConfig.X-RestartIfChanged = lib.mkForce false;
-
     # The greeter runs as the 'greeter' user, so the cursor theme must be
     # available system-wide (not only under the login user's home).
     environment.systemPackages = [ pkgs.bibata-cursors ];
@@ -123,8 +121,16 @@ in
       greetd = lib.mkIf config.services.fprintd.enable {
         rules.auth = {
           login.enable = false;
+          faillock = {
+            inherit (loginAuth.faillock)
+              enable
+              order
+              control
+              modulePath
+              ;
+          };
           unix = {
-            order = 11700;
+            order = loginAuth.unix.order;
             control = "sufficient";
             modulePath = config.security.pam.pam_unixModulePath;
             settings = {
@@ -133,14 +139,14 @@ in
             };
           };
           fprintd = {
-            order = 11710;
+            order = loginAuth.unix.order + 10;
             control = "sufficient";
             modulePath = "${config.services.fprintd.package}/lib/security/pam_fprintd.so";
           };
           deny = {
-            order = 12500;
+            order = loginAuth.deny.order;
             control = "required";
-            modulePath = "${pkgs.pam}/lib/security/pam_deny.so";
+            modulePath = loginAuth.deny.modulePath;
           };
         };
       };

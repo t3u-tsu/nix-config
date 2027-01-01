@@ -105,8 +105,6 @@ in
     emergencySsh.enable = true;
     gateway = {
       wanInterface = "eth0";
-      # Keep heartbeat disabled so the GCP standby never refreshes SBC failover liveness.
-      heartbeat.enable = false;
       metrics.enable = true;
     };
   };
@@ -114,7 +112,6 @@ in
   # Match OpenTofu instance metadata (enable-oslogin = FALSE).
   security.googleOsLogin.enable = lib.mkForce false;
 
-  # Prevent sshd-keygen from generating a random host key before gcp-fetch-host-key runs.
   services.openssh = {
     generateHostKeys = false;
     hostKeys = [
@@ -138,11 +135,7 @@ in
 
   systemd.services.gcp-fetch-host-key = {
     description = "Fetch torii-chan-gcp SSH host key from GCP Secret Manager on first boot";
-    # Run before sshd-keygen/sshd so sshd does not generate a random host key first.
-    before = [
-      "sshd-keygen.service"
-      "sshd.service"
-    ];
+    before = [ "sshd.service" ];
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
     wantedBy = [ "multi-user.target" ];
@@ -159,7 +152,12 @@ in
       Restart = "on-failure";
       RestartSec = "10s";
       ProtectHome = true;
+      ProtectSystem = "strict";
+      ReadWritePaths = [ "/etc/ssh" ];
       PrivateTmp = true;
+      PrivateDevices = true;
+      NoNewPrivileges = true;
+      CapabilityBoundingSet = "";
       RestrictSUIDSGID = true;
     };
   };
