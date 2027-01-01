@@ -6,6 +6,7 @@ import { collectLiveStatus, computeSbcLiveness } from "../status.ts";
 import type {
   AgentRole,
   DiscordEmbed,
+  DiscordEmbedField,
   DiscordNotification,
   FailoverOutcome,
   LiveDnsStatus,
@@ -18,6 +19,15 @@ export const COLOR_GREEN = 0x2ecc71;
 export const COLOR_BLUE = 0x3498db;
 export const COLOR_AMBER = 0xf39c12;
 export const COLOR_RED = 0xe74c3c;
+
+const DISCORD_FIELD_VALUE_MAX = 1024;
+
+function clampFields(fields: DiscordEmbedField[]): DiscordEmbedField[] {
+  return fields.map((field) => ({
+    ...field,
+    value: field.value.slice(0, DISCORD_FIELD_VALUE_MAX),
+  }));
+}
 
 const GCE_STATUS_LABELS: Record<string, string> = {
   TERMINATED: "⚫ Stopped",
@@ -43,7 +53,7 @@ export async function notifyDiscord(env: WorkerEnv, notification: DiscordNotific
             title,
             description: description !== null ? description.slice(0, 3800) : undefined,
             color,
-            fields,
+            fields: clampFields(fields),
             timestamp: new Date().toISOString(),
           },
         ],
@@ -134,14 +144,14 @@ export async function buildStatusEmbed(env: WorkerEnv): Promise<DiscordEmbed> {
 
   return {
     title: "Status",
-    fields: [
+    fields: clampFields([
       { name: "Active", value: formatActiveHostLabel(health), inline: true },
       { name: "Auto-Failover", value: autoText, inline: true },
       { name: "Mode Duration", value: modeDurationText, inline: true },
       { name: "SBC", value: sbc.ip ? `${sbcLabel}\n\`${sbc.ip}\`` : sbcLabel, inline: true },
       { name: "GCP", value: gcp.gceIp ? `${gcpStatus}\n\`${gcp.gceIp}\`` : gcpStatus, inline: true },
       { name: "DNS", value: formatDnsSummary(dns), inline: false },
-    ],
+    ]),
     color: healthEmbedColor(health),
     timestamp: report.nowIso,
   };
@@ -176,10 +186,10 @@ export async function buildSysEmbed(env: WorkerEnv, requestedHost: string | null
     }
     return {
       title: "System",
-      fields: [
+      fields: clampFields([
         { name: "Host", value: targetHost.toUpperCase(), inline: true },
         { name: "Status", value: statusText, inline: true },
-      ],
+      ]),
       color,
       timestamp: new Date().toISOString(),
     };
@@ -189,10 +199,10 @@ export async function buildSysEmbed(env: WorkerEnv, requestedHost: string | null
   if (metrics === null) {
     return {
       title: "System",
-      fields: [
+      fields: clampFields([
         { name: "Host", value: targetHost.toUpperCase(), inline: true },
         { name: "Status", value: live.timedOut ? "🟡 Metrics timed out" : "🟡 No live metrics", inline: true },
-      ],
+      ]),
       color: COLOR_AMBER,
       timestamp: new Date().toISOString(),
     };
@@ -200,7 +210,7 @@ export async function buildSysEmbed(env: WorkerEnv, requestedHost: string | null
 
   return {
     title: "System",
-    fields: [
+    fields: clampFields([
       { name: "Host", value: (metrics.host ?? targetHost).toUpperCase(), inline: true },
       { name: "Uptime", value: formatDuration(metrics.uptimeSec), inline: true },
       {
@@ -216,7 +226,7 @@ export async function buildSysEmbed(env: WorkerEnv, requestedHost: string | null
       },
       { name: "Load Avg", value: formatLoad(metrics.load), inline: false },
       { name: "Services", value: formatServices(metrics.services), inline: false },
-    ],
+    ]),
     color: COLOR_GREEN,
     timestamp: metrics.reportedAtIso,
   };
@@ -232,6 +242,7 @@ export async function buildFailoverEmbed(env: WorkerEnv, dryRun: boolean): Promi
     awaiting_stable_recovery: "Awaiting stable recovery",
     missing_sbc_ip: "SBC IP unknown",
     invalid_sbc_ipv4: "Invalid SBC IPv4",
+    sbc_dropped_during_failback: "SBC dropped during failback",
   };
 
   let summaryText: string;
@@ -269,7 +280,7 @@ export async function buildFailoverEmbed(env: WorkerEnv, dryRun: boolean): Promi
 
   return {
     title: dryRun ? "Failover Preview" : "Failover",
-    fields: [{ name: "Result", value: summaryText, inline: false }],
+    fields: clampFields([{ name: "Result", value: summaryText, inline: false }]),
     color,
     timestamp: new Date().toISOString(),
   };

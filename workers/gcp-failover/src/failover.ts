@@ -1,5 +1,11 @@
 import { getGcpAccessToken, getGceInstance, postGceAction, waitForGce } from "./clients/gcp.ts";
-import { GCP_PARKED_IP, gcpDnsHost, prodDomains, updateDnsRecords } from "./clients/cloudflare.ts";
+import {
+  GCP_PARKED_IP,
+  gcpDnsHost,
+  prodDomains,
+  readDnsARecords,
+  updateDnsRecords,
+} from "./clients/cloudflare.ts";
 import { loadConfig } from "./config.ts";
 import { COLOR_AMBER, COLOR_GREEN, COLOR_RED, notifyDiscord } from "./discord/embeds.ts";
 import { formatDuration, isIpv4 } from "./lib/format.ts";
@@ -13,6 +19,103 @@ import type {
 } from "./types.ts";
 
 const DNS_ERROR_NOTIFY_COOLDOWN_MS = 1800_000;
+
+async function rollbackDnsRecords(
+  env: WorkerEnv,
+  domains: string[],
+  previousIp: string | null,
+): Promise<void> {
+  if (domains.length === 0 || previousIp === null) return;
+  try {
+    await updateDnsRecords(env, domains, previousIp);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    console.error(`Failed to roll back DNS records: ${reason}`);
+  }
+}
+
+async function updateDnsRecordsWithRollback(
+  env: WorkerEnv,
+  domains: string[],
+  targetIp: string,
+  rollbackIp: string | null,
+): Promise<string[]> {
+  const updated: string[] = [];
+  try {
+    for (const domain of domains) {
+      await updateDnsRecords(env, [domain], targetIp);
+      updated.push(domain);
+    }
+    return updated;
+  } catch (err) {
+    await rollbackDnsRecords(env, updated, rollbackIp);
+    throw err;
+  }
+}
+
+async function restoreProdDnsIfChanged(
+  env: WorkerEnv,
+  stub: FailoverStateMachine,
+  source: string,
+  sbcIp: string | null,
+): Promise<void> {
+  const domains = prodDomains(env);
+  if (domains.length === 0 || sbcIp === null || !isIpv4(sbcIp)) return;
+  try {
+    const current = await readDnsARecords(env, domains);
+    const mismatched = domains.filter((domain) => {
+      const ip = current[domain] ?? null;
+      return ip !== null && ip !== sbcIp;
+    });
+    if (mismatched.length === 0) return;
+    await updateDnsRecords(env, mismatched, sbcIp);
+    await stub.appendEvent("ddns", `${mismatched.join(", ")} -> ${sbcIp} (restored, ${source})`).catch(() => {});
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    console.error(`Failed to restore PROD_DOMAINS (${source}): ${reason}`);
+    await stub.appendEvent("dns_error", `restore_prod_dns: ${reason}`).catch(() => {});
+  }
+}
+
+async function parkGcpDnsAfterAbortedSync(
+  env: WorkerEnv,
+  stub: FailoverStateMachine,
+  host: string,
+  label: string,
+): Promise<void> {
+  try {
+    await updateDnsRecords(env, [host], GCP_PARKED_IP);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    console.error(`Failed to park GCP DDNS (${label}): ${reason}`);
+    await stub.appendEvent("dns_error", `park_gcp_ddns: ${reason}`).catch(() => {});
+  }
+  await stub.patchState({ gcpSyncedIp: null });
+}
+
+async function abortFailbackToNormal(
+  env: WorkerEnv,
+  stub: FailoverStateMachine,
+  { source, detail }: { source: string; detail: string },
+): Promise<void> {
+  await stub.patchState({
+    mode: "NORMAL",
+    transition: null,
+    transitionLockUntilMs: null,
+    gceIp: null,
+    gcpSyncedIp: null,
+    recoveredSinceMs: null,
+  });
+  await clearGcpDdnsBestEffort(env, stub, "abort_failback");
+  await stub.syncAlarm();
+  await stub.appendEvent("abort_failback", detail).catch(() => {});
+  await notifyDiscord(env, {
+    title: "Failback Aborted",
+    description: detail,
+    color: COLOR_AMBER,
+    fields: [{ name: "Source", value: source, inline: true }],
+  });
+}
 
 export interface DdnsSyncResult {
   ok: boolean;
@@ -143,18 +246,19 @@ export async function syncGcpDdns(
 ): Promise<DdnsSyncResult> {
   const host = gcpDnsHost(env);
   const domains = [host];
+  const initialState = await stub.getState();
+  if (initialState.transition === "failing_back") {
+    return { ok: false, error: "failing_back", dnsSynced: [], dnsSyncError: null };
+  }
   try {
     const dnsSynced = await updateDnsRecords(env, domains, connectingIp);
     const latest = await stub.getState();
+    if (latest.transition === "failing_back") {
+      await parkGcpDnsAfterAbortedSync(env, stub, host, "failing_back");
+      return { ok: false, error: "failing_back", dnsSynced: [], dnsSyncError: null };
+    }
     if (latest.mode !== "FAILOVER" && latest.transition !== "failing_over") {
-      try {
-        await updateDnsRecords(env, [host], GCP_PARKED_IP);
-      } catch (err) {
-        const reason = err instanceof Error ? err.message : String(err);
-        console.error(`Failed to park GCP DDNS (mode_changed): ${reason}`);
-        await stub.appendEvent("dns_error", `park_gcp_ddns: ${reason}`).catch(() => {});
-      }
-      await stub.patchState({ gcpSyncedIp: null });
+      await parkGcpDnsAfterAbortedSync(env, stub, host, "mode_changed");
       return { ok: false, error: "mode_changed", dnsSynced: [], dnsSyncError: null };
     }
     await stub.patchState({ gcpSyncedIp: connectingIp, lastDnsErrorNotifyMs: null });
@@ -221,6 +325,9 @@ export async function performFailover(
   if (!cas.ok) {
     return { action: "noop", reason: "transition_in_progress", mode: cas.state.mode, dryRun: false };
   }
+  let updatedProdDomains: string[] = [];
+  let prodRollbackIp: string | null = null;
+  let gcpHostUpdated = false;
   try {
     const token = await getGcpAccessToken(env);
     let gce = await getGceInstance(env, token);
@@ -230,7 +337,7 @@ export async function performFailover(
     gce = await waitForGce(env, token, (i) => i.status === "RUNNING" && Boolean(i.externalIp));
     if (gce.status !== "RUNNING" || !gce.externalIp) {
       await stub.patchState({ transitionLockUntilMs: null });
-      // Keep transition="failing_over" so /health and /status reflect in-progress boot until next cron.
+      // Keep transition="failing_over" so /health and /status reflect in-progress boot until next alarm.
       return { action: "failover_pending", dryRun: false, gceStatus: gce.status };
     }
 
@@ -250,6 +357,7 @@ export async function performFailover(
           return { action: "failover_pending", dryRun: false, gceStatus: gceNow.status };
         }
       }
+      await restoreProdDnsIfChanged(env, stub, "abort_failover", current.sbcIp);
       await clearGcpDdnsBestEffort(env, stub, "abort_failover");
       await stub.patchState({ transition: null, transitionLockUntilMs: null, gcpSyncedIp: null });
       await stub.syncAlarm();
@@ -260,11 +368,18 @@ export async function performFailover(
     }
 
     const gcpHost = gcpDnsHost(env);
-    const dnsDomains = [
-      ...prodDomains(env),
-      ...(current.gcpSyncedIp !== gce.externalIp ? [gcpHost] : []),
-    ];
-    await updateDnsRecords(env, dnsDomains, gce.externalIp);
+    const prodTargets = prodDomains(env);
+    prodRollbackIp = current.sbcIp;
+    updatedProdDomains = await updateDnsRecordsWithRollback(
+      env,
+      prodTargets,
+      gce.externalIp,
+      prodRollbackIp,
+    );
+    if (current.gcpSyncedIp !== gce.externalIp) {
+      await updateDnsRecords(env, [gcpHost], gce.externalIp);
+      gcpHostUpdated = true;
+    }
     await stub.patchState({
       mode: "FAILOVER",
       modeChangedAtMs: Date.now(),
@@ -277,6 +392,8 @@ export async function performFailover(
       lastAction: "failover",
       lastActionAt: new Date().toISOString(),
     });
+    updatedProdDomains = [];
+    gcpHostUpdated = false;
     await stub.syncAlarm();
     await stub.appendEvent("failover", `SBC -> GCP · ${gce.externalIp}`).catch(() => {});
 
@@ -291,6 +408,10 @@ export async function performFailover(
     });
     return { action: "failover", dryRun: false, gceIp: gce.externalIp };
   } catch (err) {
+    await rollbackDnsRecords(env, updatedProdDomains, prodRollbackIp);
+    if (gcpHostUpdated) {
+      await clearGcpDdnsBestEffort(env, stub, "abort_failover");
+    }
     await stub.patchState({ transition: null, transitionLockUntilMs: null }).catch(() => {});
     throw err;
   }
@@ -301,7 +422,11 @@ export async function performFailback(
   stub: FailoverStateMachine,
   state: FailoverSnapshot,
   now: number,
-  { dryRun }: { dryRun: boolean },
+  {
+    dryRun,
+    failoverAfterMs,
+    failbackStableMs,
+  }: { dryRun: boolean; failoverAfterMs?: number; failbackStableMs?: number },
 ): Promise<FailoverOutcome> {
   if (!state.sbcIp) {
     return { action: "noop", reason: "missing_sbc_ip", mode: state.mode, dryRun };
@@ -318,6 +443,11 @@ export async function performFailback(
   if (!cas.ok) {
     return { action: "noop", reason: "transition_in_progress", mode: cas.state.mode, dryRun: false };
   }
+  const config = loadConfig(env);
+  const attemptFailoverAfterMs = failoverAfterMs ?? config.failoverAfterSec * 1000;
+  const attemptFailbackStableMs = failbackStableMs ?? config.failbackStableSec * 1000;
+  let updatedProdDomains: string[] = [];
+  let prodRollbackIp: string | null = state.gceIp;
   try {
     const token = await getGcpAccessToken(env);
     let gce = await getGceInstance(env, token);
@@ -331,8 +461,37 @@ export async function performFailback(
       return { action: "failback_pending", dryRun: false, gceStatus: gce.status };
     }
 
+    const latest = await stub.getState();
+    const recheckNow = Date.now();
+    const latestPingAgeMs = latest.lastPingMs !== null ? recheckNow - latest.lastPingMs : Infinity;
+    const latestRecoveredAgeMs =
+      latest.recoveredSinceMs !== null ? recheckNow - latest.recoveredSinceMs : null;
+    const canFailback =
+      latestRecoveredAgeMs !== null &&
+      latestRecoveredAgeMs >= attemptFailbackStableMs &&
+      latestPingAgeMs < attemptFailoverAfterMs;
+    if (!canFailback) {
+      await abortFailbackToNormal(env, stub, {
+        source: "perform_failback",
+        detail: "SBC dropped or became unstable during failback; reverting to NORMAL for failover",
+      });
+      return { action: "noop", reason: "sbc_dropped_during_failback", mode: "NORMAL", dryRun: false };
+    }
+
+    const targetSbcIp = latest.sbcIp ?? state.sbcIp;
+    if (!isIpv4(targetSbcIp)) {
+      await stub.patchState({ transition: null, transitionLockUntilMs: null });
+      await stub.syncAlarm();
+      return { action: "noop", reason: "invalid_sbc_ipv4", mode: "FAILOVER", dryRun: false };
+    }
     await stub.closeSockets("gcp", "vm_stopped");
-    await updateDnsRecords(env, prodDomains(env), state.sbcIp);
+    prodRollbackIp = latest.gceIp ?? state.gceIp ?? gce.externalIp;
+    updatedProdDomains = await updateDnsRecordsWithRollback(
+      env,
+      prodDomains(env),
+      targetSbcIp,
+      prodRollbackIp,
+    );
     await clearGcpDdns(env, stub, "failback");
     await stub.patchState({
       mode: "NORMAL",
@@ -341,25 +500,27 @@ export async function performFailback(
       transitionLockUntilMs: null,
       gceIp: null,
       gcpSyncedIp: null,
-      prodSyncedIp: state.sbcIp,
+      prodSyncedIp: targetSbcIp,
       recoveredSinceMs: null,
       lastAction: "failback",
       lastActionAt: new Date().toISOString(),
     });
+    updatedProdDomains = [];
     await stub.syncAlarm();
-    await stub.appendEvent("failback", `GCP -> SBC · ${state.sbcIp}`).catch(() => {});
+    await stub.appendEvent("failback", `GCP -> SBC · ${targetSbcIp}`).catch(() => {});
 
     await notifyDiscord(env, {
       title: "Failback Completed",
       description: "Stopped GCP and restored traffic to SBC.",
       color: COLOR_GREEN,
       fields: [
-        { name: "SBC IP", value: state.sbcIp, inline: true },
+        { name: "SBC IP", value: targetSbcIp, inline: true },
         { name: "Stable For", value: formatDuration(stableSec), inline: true },
       ],
     });
-    return { action: "failback", dryRun: false, sbcIp: state.sbcIp };
+    return { action: "failback", dryRun: false, sbcIp: targetSbcIp };
   } catch (err) {
+    await rollbackDnsRecords(env, updatedProdDomains, prodRollbackIp);
     await stub.patchState({ transition: null, transitionLockUntilMs: null }).catch(() => {});
     throw err;
   }
@@ -400,6 +561,7 @@ export async function evaluateFailover(
         if (gce.status !== "TERMINATED" && gce.status !== "STOPPING") {
           await postGceAction(env, token, "stop");
         }
+        await restoreProdDnsIfChanged(env, stub, "abort_failover", state.sbcIp);
         await clearGcpDdnsBestEffort(env, stub, "abort_failover");
         await stub.patchState({ transition: null, transitionLockUntilMs: null, gcpSyncedIp: null });
         await stub.syncAlarm();
@@ -410,14 +572,32 @@ export async function evaluateFailover(
   }
 
   if (state.mode === "FAILOVER") {
+    const canFailback =
+      pingAgeMs < failoverAfterMs &&
+      state.recoveredSinceMs !== null &&
+      now - state.recoveredSinceMs >= failbackStableMs;
+    if (!canFailback && state.transition === "failing_back") {
+      if (!dryRun) {
+        await abortFailbackToNormal(env, stub, {
+          source: "evaluate_failover",
+          detail: "SBC dropped or became unstable during failback; reverting to NORMAL for failover",
+        });
+      }
+      return {
+        action: "noop",
+        reason: pingAgeMs >= failoverAfterMs ? "sbc_still_down" : "awaiting_stable_recovery",
+        mode: dryRun ? state.mode : "NORMAL",
+        dryRun,
+      };
+    }
     if (pingAgeMs >= failoverAfterMs) {
-      if (state.transition === "failing_back" || state.recoveredSinceMs !== null) {
+      if (!dryRun && state.recoveredSinceMs !== null) {
         await stub.patchState({ transition: null, transitionLockUntilMs: null, recoveredSinceMs: null });
       }
       return { action: "noop", reason: "sbc_still_down", mode: state.mode, dryRun };
     }
-    if (state.recoveredSinceMs !== null && now - state.recoveredSinceMs >= failbackStableMs) {
-      return performFailback(env, stub, state, now, { dryRun });
+    if (canFailback) {
+      return performFailback(env, stub, state, now, { dryRun, failoverAfterMs, failbackStableMs });
     }
     return { action: "noop", reason: "awaiting_stable_recovery", mode: state.mode, dryRun };
   }

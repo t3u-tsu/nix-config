@@ -52,6 +52,15 @@ jobs:
       - name: Run YSH tests
         run: nix develop .#ysh-test -c just qa ysh-test
 
+      - name: Run Worker tests
+        run: |
+          nix shell --inputs-from . nixpkgs#nodejs nixpkgs#pnpm -c sh -eu -c '
+            pnpm --dir workers/gcp-failover install --frozen-lockfile --ignore-scripts
+            pnpm --dir workers/gcp-failover run types
+            pnpm --dir workers/gcp-failover run typecheck
+            pnpm --dir workers/gcp-failover test
+          '
+
       - name: Clean up deploy key
         if: always()
         run: |

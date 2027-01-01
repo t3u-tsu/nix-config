@@ -90,7 +90,7 @@ export async function getGcpAccessToken(env: WorkerEnv): Promise<string> {
     body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${assertion}`,
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
-  const data: unknown = await res.json();
+  const data: unknown = await res.json().catch(() => null);
   const accessToken = isRecord(data) && typeof data["access_token"] === "string" ? data["access_token"] : null;
   if (!res.ok || accessToken === null || accessToken === "") {
     const detail =
@@ -109,7 +109,7 @@ export async function getGceInstance(env: WorkerEnv, token: string): Promise<Gce
     headers: { Authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
-  const data: unknown = await res.json();
+  const data: unknown = await res.json().catch(() => null);
   if (!res.ok) {
     throw new Error(`GCE get instance failed (${res.status}): ${gceErrorDetail(data)}`);
   }

@@ -14,8 +14,6 @@ export interface WorkerEnv extends Omit<Env, "GCP_DNS_HOST"> {
   DISCORD_BOT_TOKEN?: string;
   DISCORD_NOTIFY_CHANNEL_ID?: string;
   DISCORD_ALLOWED_USER_IDS?: string;
-  AGENT_URL?: string;
-  AGENT_TOKEN?: string;
 }
 
 export type FailoverMode = "NORMAL" | "FAILOVER";
