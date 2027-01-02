@@ -15,7 +15,7 @@ runs:
   using: composite
   steps:
     - name: Validate mode
-      if: inputs.mode != 'setup' && inputs.mode != 'cleanup'
+      if: ${{ always() && inputs.mode != 'setup' && inputs.mode != 'cleanup' }}
       shell: bash
       env:
         MODE: ${{ inputs.mode }}
@@ -47,7 +47,7 @@ runs:
         SSHCONF
 
     - name: Clean up deploy key
-      if: inputs.mode == 'cleanup'
+      if: ${{ always() && inputs.mode == 'cleanup' }}
       shell: bash
       run: |
         rm -f ~/.ssh/nix-config-private
