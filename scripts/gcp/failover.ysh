@@ -8,7 +8,7 @@
 #   ysh scripts/gcp/failover.ysh down [--skip-dns] [--ip <WAN_IP>]
 #   ysh scripts/gcp/failover.ysh auto <status | on | off>
 
-source $_this_dir/../lib/common.ysh
+source $_this_dir/../lib/cli.ysh
 source $_this_dir/lib/config.ysh
 source $_this_dir/lib/worker.ysh
 

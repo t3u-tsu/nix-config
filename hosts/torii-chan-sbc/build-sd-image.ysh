@@ -7,7 +7,8 @@
 # target device before dd:
 #   nix build .#nixosConfigurations.torii-chan-sbc-sd-installer.config.system.build.sdImage
 
-source $_this_dir/../../scripts/lib/common.ysh
+source $_this_dir/../../scripts/lib/cli.ysh
+source $_this_dir/../../scripts/lib/password.ysh
 
 proc usage(; ; to_stderr=false) {
   var lines = [

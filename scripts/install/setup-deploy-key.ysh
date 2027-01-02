@@ -6,7 +6,8 @@
 # Usage:
 #   scripts/install/setup-deploy-key.ysh <hostname> [target_root]
 
-source $_this_dir/../lib/common.ysh
+source $_this_dir/../lib/fs.ysh
+source $_this_dir/../lib/cli.ysh
 
 const DEFAULT_TARGET_ROOT = '/mnt'
 const GITHUB_SSH_ALIAS = 'github-nix-config-private'

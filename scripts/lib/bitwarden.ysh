@@ -12,7 +12,7 @@ if source-guard lib-bitwarden.ysh {
   const _BW_LIB_DIR = _this_dir
   const BW_AGENT_PROGRAM = _BW_LIB_DIR ++ '/bw-agent.pl'
 
-  source $_BW_LIB_DIR/common.ysh
+  source $_BW_LIB_DIR/cli.ysh
   source $_BW_LIB_DIR/ui.ysh
   source $_BW_LIB_DIR/age.ysh
 

@@ -5,7 +5,7 @@
 # Sourced, never executed:
 #   source $_this_dir/lib/config.ysh
 
-source $_this_dir/../../lib/common.ysh
+source $_this_dir/../../lib/cli.ysh
 
 if source-guard gcp-config.ysh {
   const _GCP_TERRAFORM_DIR = _this_dir ++ '/../../../terraform'

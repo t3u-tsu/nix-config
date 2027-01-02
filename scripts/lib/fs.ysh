@@ -1,0 +1,70 @@
+#!/usr/bin/env ysh
+
+if source-guard lib-fs.ysh {
+  func file_exists(path) {
+    try { test --file $path }
+    return (_error.code === 0)
+  }
+
+  func dir_exists(path) {
+    try { test --dir $path }
+    return (_error.code === 0)
+  }
+
+  func path_exists(path) {
+    try { test --exists $path }
+    return (_error.code === 0)
+  }
+
+  func parent_dir(path) {
+    var trimmed = path
+    while (len(trimmed) > 1 and trimmed.endsWith('/')) {
+      setvar trimmed = trimmed[:-1]
+    }
+    if (trimmed === '/') {
+      return ('/')
+    }
+    var idx = trimmed.findLast('/')
+    if (idx === -1) {
+      return ('.')
+    }
+    if (idx === 0) {
+      return ('/')
+    }
+    var parent = trimmed[:idx]
+    while (len(parent) > 1 and parent.endsWith('/')) {
+      setvar parent = parent[:-1]
+    }
+    return (parent)
+  }
+
+  func find_repo_root(start_dir) {
+    var dir = start_dir
+    if (dir === '') {
+      return ('')
+    }
+    if (not dir.startsWith('/')) {
+      var pwd = get(ENV, 'PWD', '')
+      setvar dir = "${pwd}/${dir}"
+    }
+    while (true) {
+      if (path_exists("${dir}/.git")) {
+        return (dir)
+      }
+      var parent = parent_dir(dir)
+      if (parent === dir) {
+        return ('')
+      }
+      setvar dir = parent
+    }
+  }
+
+  func read_file(path) {
+    var content = ''
+    try { read --all (&content) < $path } 2>/dev/null
+    if failed {
+      return (null)
+    }
+    return (content)
+  }
+}

@@ -7,7 +7,8 @@
 # Usage:
 #   ysh scripts/gcp/deploy-image.ysh [--keep-image]
 
-source $_this_dir/../lib/common.ysh
+source $_this_dir/../lib/fs.ysh
+source $_this_dir/../lib/cli.ysh
 source $_this_dir/lib/config.ysh
 source $_this_dir/lib/worker.ysh
 
@@ -51,7 +52,7 @@ proc cleanup_staging() {
   }
   if (uploaded_gcs !== '') {
     echo "Cleaning up GCS staging object ${uploaded_gcs}"
-    try { gcloud storage rm $uploaded_gcs }
+    try { gcloud storage rm --quiet $uploaded_gcs }
     if failed {
       echo "WARNING: failed to remove GCS staging object ${uploaded_gcs}" >&2
     } else {

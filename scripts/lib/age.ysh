@@ -11,7 +11,8 @@ if source-guard lib-age.ysh {
 
   const _AGE_LIB_DIR = _this_dir
 
-  source $_AGE_LIB_DIR/common.ysh
+  source $_AGE_LIB_DIR/fs.ysh
+  source $_AGE_LIB_DIR/cli.ysh
   source $_AGE_LIB_DIR/ui.ysh
 
   var AGE_KEY_DIR = ''

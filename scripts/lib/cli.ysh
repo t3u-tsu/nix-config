@@ -1,0 +1,77 @@
+#!/usr/bin/env ysh
+
+if source-guard lib-cli.ysh {
+  func current_hostname() {
+    var name = ''
+    shopt --unset verbose_errexit {
+      try { setvar name = $(hostname 2>/dev/null) }
+    }
+    return (name.trim())
+  }
+
+  func valid_hostname(name) {
+    return (name ~ / %start [a-z A-Z 0-9] [a-z A-Z 0-9 '._-']* %end /)
+  }
+
+  func json_dict(raw) {
+    if (raw.trim() === '') {
+      return (null)
+    }
+    var obj = null
+    try { setvar obj = fromJson(raw) }
+    if failed {
+      return (null)
+    }
+    if (type(obj) !== 'Dict') {
+      return (null)
+    }
+    return (obj)
+  }
+
+  func json_list(raw) {
+    if (raw.trim() === '') {
+      return ([])
+    }
+    var obj = null
+    try { setvar obj = fromJson(raw) }
+    if failed {
+      return ([])
+    }
+    if (type(obj) !== 'List') {
+      return ([])
+    }
+    return (obj)
+  }
+
+  func is_help_arg(arg) {
+    return (arg === 'help' or arg === '-h' or arg === '--help')
+  }
+
+  func command_exists(name) {
+    try { command -v $name >/dev/null 2>&1 }
+    return (_error.code === 0)
+  }
+
+  proc die(msg) {
+    echo "ERROR: ${msg}" >&2
+    exit 1
+  }
+
+  proc require_cmd(cmd) {
+    if (not command_exists(cmd)) {
+      die "required command not found: ${cmd}"
+    }
+  }
+
+  # Avoid return/break/continue inside block; they bypass try and skip restoring umask.
+  proc with_umask(mask; ; ; block) {
+    var orig = $(umask)
+    umask $mask
+    try { call io->eval(block, in_captured_frame=true) }
+    var err = _error
+    umask $orig
+    if (err.code !== 0) {
+      error $[get(err, 'message', 'with_umask block failed')] (code=err.code)
+    }
+  }
+}

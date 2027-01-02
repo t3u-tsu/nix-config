@@ -1,6 +1,7 @@
 #!/usr/bin/env ysh
 
-source $_this_dir/../lib/common.ysh
+source $_this_dir/../lib/fs.ysh
+source $_this_dir/../lib/cli.ysh
 source $_this_dir/../lib/nix.ysh
 
 const ACTIONS = {

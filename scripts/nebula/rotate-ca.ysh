@@ -19,7 +19,8 @@
 #   ysh scripts/nebula/import-secrets.ysh "$CA_DIR"
 #   just secret rekey
 
-source $_this_dir/../lib/common.ysh
+source $_this_dir/../lib/fs.ysh
+source $_this_dir/../lib/cli.ysh
 source $_this_dir/../lib/bitwarden.ysh
 source $_this_dir/lib/fleet.ysh
 source $LIB_YSH/args.ysh

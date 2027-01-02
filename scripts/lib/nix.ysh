@@ -1,6 +1,7 @@
 #!/usr/bin/env ysh
 
-source $_this_dir/common.ysh
+source $_this_dir/fs.ysh
+source $_this_dir/cli.ysh
 
 if source-guard lib-nix.ysh {
   func nix_eval_json_file(nix_file, out; attr='') {

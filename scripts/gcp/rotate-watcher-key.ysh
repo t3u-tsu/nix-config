@@ -6,7 +6,8 @@
 # Usage:
 #   ysh scripts/gcp/rotate-watcher-key.ysh [--keep-old] [--skip-verify] [--dry-run]
 
-source $_this_dir/../lib/common.ysh
+source $_this_dir/../lib/fs.ysh
+source $_this_dir/../lib/cli.ysh
 source $_this_dir/lib/config.ysh
 source $_this_dir/lib/worker.ysh
 
