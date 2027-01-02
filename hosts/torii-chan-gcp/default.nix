@@ -55,8 +55,9 @@ let
 
       var secret_url = "https://secretmanager.googleapis.com/v1/projects/$project_id/secrets/$SECRET_NAME/versions/latest:access"
       var secret_resp = null
-      curl -fsSL --max-time 15 --retry 5 --retry-delay 2 --retry-connrefused \
-        -H "Authorization: Bearer $access_token" $secret_url \
+      # Pass the token via stdin to keep it out of /proc/<pid>/cmdline.
+      write -- "Authorization: Bearer $access_token" | curl -fsSL --max-time 15 --retry 5 --retry-delay 2 --retry-connrefused \
+        -H '@-' $secret_url \
         | json read (&secret_resp)
       var encoded_key = secret_resp.payload.data
 

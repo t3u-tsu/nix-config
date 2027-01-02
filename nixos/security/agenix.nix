@@ -30,7 +30,7 @@ in
 
     rekey = {
       storageMode = "local";
-      localStorageDir = ../../secrets/rekeyed/hosts/${config.networking.hostName};
+      localStorageDir = lib.mkDefault (../../secrets/rekeyed/hosts/${config.networking.hostName});
       masterIdentities = [ masterIdentity ];
       hostPubkey = lib.mkIf (hostInfo != null && hostInfo ? sshHostPubkey) (
         lib.mkDefault hostInfo.sshHostPubkey
