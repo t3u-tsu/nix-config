@@ -52,11 +52,18 @@ in
     };
   };
 
-  age.rekey.hostPubkey = lib.mkForce "age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq";
+  age = {
+    rekey = {
+      localStorageDir = ../../secrets/rekeyed/hosts/torii-chan-sbc-sd-installer;
+      # Override the inherited production hostPubkey with agenix-rekey's dummy key
+      # so this installer stays out of `agenix rekey` and uses placeholder secrets.
+      hostPubkey = lib.mkForce "age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq";
+    };
 
-  age.secrets = {
-    deploy_key.enable = lib.mkForce false;
-    user_password_hash.enable = lib.mkForce false;
+    secrets = {
+      deploy_key.enable = lib.mkForce false;
+      user_password_hash.enable = lib.mkForce false;
+    };
   };
 
   users.users = {
