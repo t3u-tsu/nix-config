@@ -14,8 +14,10 @@ description: パッケージ，モジュール，サービス，プロファイ�
 | サービス付随ツール | 各サービスモジュール内 (例: `nixos/services/minecraft/`) | 当該サービスの稼働に必要なツール |
 | デスクトップ専用 (GUI アプリ等) | `home/desktop/<カテゴリ>.nix` の `home.packages` | `nixos/profiles/desktop` 経由で desktop ホストにのみ適用 |
 | ユーザー共通ツール | `home/programs/` (Home Manager の `programs.*.enable`) | シェルや CLI ツールなどのユーザー環境設定 |
-| 再利用可能な独自パッケージ (nixpkgs にないカスタム派生物) | `github:t3u-tsu/nur-packages` (`inputs.t3u-nur`，[flake/overlays.nix](../../../flake/overlays.nix) でオーバーレイ適用) | `brscan2`, `cups-brother-dcp750cn`, `intuos3-pad-remap`, `niri-tablet-output` 等を `pkgs.<name>` として全ホストから参照可能 |
-| ホスト内部専用パッケージ | 管理元モジュール配下 (例: `nixos/services/gateway/torii-agent/`) | 当該モジュールから `pkgs.callPackage` で読み込む |
+| 外部公開する独自パッケージ・汎用 NixOS / Home Manager モジュール | `github:t3u-tsu/nur-packages` (`inputs.t3u-nur`，[flake/overlays.nix](../../../flake/overlays.nix) でオーバーレイ適用) | nixpkgs にない独自派生物や汎用 NixOS / Home Manager モジュールを整備する．`brscan2`, `cups-brother-dcp750cn`, `intuos3-pad-remap`, `niri-tablet-output` 等を `pkgs.<name>` や `nixosModules.<name>` / `homeModules.<name>` として参照する |
+| ホスト内部専用パッケージ | 管理元モジュール配下 (例: `nixos/services/gateway/torii-agent/`) | 当該ホスト・モジュール固有の依存を含む派生物を置き，管理元モジュールから `pkgs.callPackage` で読み込む |
+
+`nur-packages` へ置く基準は，他環境でも再利用できる汎用性があり，ホスト固有の設定や秘密情報に依存しないことである．
 
 ## モジュール・サービスを追加するとき
 
