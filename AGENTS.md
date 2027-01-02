@@ -18,6 +18,16 @@
 - ビルド・評価の排他実行: `nix flake check` や `nix build` は 1 プロセスあたり数 GiB のメモリを消費するため，複数同時に並列実行しない (OOM Kill 誘発防止)．並列ワーカーやサブエージェントを稼働させる場合は，子には軽量な構文検査 (`ysh -n`, `statix`, `treefmt <file>`, [scripts/docs/check.pl](scripts/docs/check.pl))のみを行わせ，統合評価やビルド検証は親が 1 プロセスずつ直列に実行する．
 - レビュー: 非自明な変更では内蔵サブエージェント (`invoke_subagent`) と外部ワーカー ([.agents/skills/coding-worker/scripts/run.ysh](.agents/skills/coding-worker/scripts/run.ysh) の `--read-only` モード，`worker=pi` 専用) の双方で静的レビューを行い，技術的正確性 (NixOS イディオム，コマンド・サービス名等の整合性，潜在的不具合，エッジケース) と文章品質 (自然な日本語，他ドキュメントとの整合，`hush` 規約遵守) を確認する．双方から LGTM (Blocker / Medium 0 件) を得るまで修正・再レビューを繰り返す (手順詳細は `dev-workflow` スキル参照)．
 
+## リポジトリの責務
+
+| リポジトリ | 公開範囲 | 役割 |
+| :--- | :--- | :--- |
+| `t3u-tsu/nix-config` | 公開 (本リポジトリ) | NixOS / Home Manager 設定を管理し，機能・不具合・上流追従の Issue を扱う |
+| `t3u-tsu/nix-config-private` | 非公開 | 公開できない非公開設定を管理し，セキュリティ関連 (ハードニング，監査，脆弱性) の Issue と公開しない内部基盤のロードマップ・計画を扱う |
+| `t3u-tsu/nur-packages` | 公開 | 再利用可能な独自パッケージと汎用 NixOS / Home Manager モジュールを整備し，`inputs.t3u-nur` で参照する |
+
+Issue は公開可否で振り分ける．セキュリティ関連と内部計画は `t3u-tsu/nix-config-private` に起票する．残タスクや未解決 Issue を確認する際は，3 リポジトリすべての Issue を確認する．外部公開に適する独自パッケージ・モジュールは `t3u-tsu/nur-packages` へ置き，配置基準は `editing-guide` スキルに従う．
+
 ## 手順・リファレンス
 
 | 目的・領域 | 参照先 |
