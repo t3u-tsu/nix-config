@@ -1,6 +1,11 @@
 { lib, ... }:
 
 {
+  imports = [
+    ../../services/discord-bridge
+    ../../services/minecraft
+  ];
+
   config = {
     my = {
       user.extraGroups = [

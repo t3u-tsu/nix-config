@@ -208,13 +208,22 @@ if source-guard lib-bitwarden.ysh {
     return ({ raw, name, error: err_msg, session_rejected })
   }
 
-  func bw_try_master_identity(session; allow_sync=true) {
+  func bw_try_master_identity(session; allow_sync=true, allow_unlock=false) {
     if (session === '' or not command_exists('bw')) {
       return ('')
     }
     var candidates = bw_master_key_candidates()
     var field = get(ENV, 'BW_MASTER_KEY_FIELD', '') or 'notes'
     var loaded = _bw_load_item(candidates; session=session)
+    if (loaded.raw === '' and loaded.session_rejected and allow_unlock and ui_stdin_is_tty()) {
+      try { bw_agent_lock }
+      bw_forget_session
+      var fresh_session = bw_try_session(allow_unlock=true)
+      if (fresh_session !== '') {
+        setvar session = fresh_session
+        setvar loaded = _bw_load_item(candidates; session=fresh_session)
+      }
+    }
     if (loaded.raw === '' and allow_sync and not loaded.session_rejected) {
       shopt --unset verbose_errexit {
         try { BW_SESSION=$session bw sync </dev/null >/dev/null 2>&1 }

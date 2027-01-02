@@ -50,7 +50,7 @@ if source-guard gcp-worker.ysh {
     var session = bw_try_session(allow_unlock=allow_unlock)
     if (session === '') { return ('') }
 
-    var identity = bw_try_master_identity(session)
+    var identity = bw_try_master_identity(session; allow_unlock=allow_unlock)
     if (identity === '') { return ('') }
 
     var plaintext = age_decrypt_file(secret_path, identity)

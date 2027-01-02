@@ -5,8 +5,13 @@
 }:
 
 {
-  config = {
+  imports = [
+    ../../services/desktop
+    ../../services/scanning
+    ../../virtualisation
+  ];
 
+  config = {
     my = {
       services.desktop.enable = lib.mkDefault true;
       hardware.pc-tools.enable = lib.mkDefault true;

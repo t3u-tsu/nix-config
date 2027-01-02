@@ -9,7 +9,7 @@
 | 頻度・世代・対象パス | [nixos/services/backup/default.nix](../../nixos/services/backup/default.nix) で定義 (`--keep-daily 7` 等) |
 | 耐障害範囲 | 拠点A 内のホスト障害に対応 (拠点全体の被災には別途外部保管が必要) |
 
-リモート転送は Nebula 経由で，`shosoin-tan` (`backup-client` グループ) から `kagutsuchi-sama` (`backup-target` グループ) の 22/tcp へ接続する．`kagutsuchi-sama` の sshd は `restic-shosoin` ユーザーに `ForceCommand internal-sftp` を強制し，TCP 転送・X11 転送・トンネル・エージェント転送を無効化する ([nixos/services/backup/receiver.nix](../../nixos/services/backup/receiver.nix))．
+リモート転送は Nebula 経由で，`shosoin-tan` (`backup-client` グループ) から `kagutsuchi-sama` (`backup-target` グループ) の 22/tcp へ接続する．`kagutsuchi-sama` の sshd は `restic-shosoin` ユーザーに `ForceCommand restic-sftp-server` を強制し，`mountPoint` (`/mnt/data`) がマウントされていることを確認してから `sftp-server` を起動する．TCP 転送・X11 転送・トンネル・エージェント転送も無効化する ([nixos/services/backup/receiver.nix](../../nixos/services/backup/receiver.nix))．
 
 ## バックアップ状況の確認
 

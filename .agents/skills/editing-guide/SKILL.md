@@ -22,7 +22,8 @@ description: パッケージ，モジュール，サービス，プロファイ�
 ## モジュール・サービスを追加するとき
 
 1. モジュールを作成し，親の `default.nix` の imports に追加する:
-   - 新サービス: `nixos/services/<name>/default.nix` + [nixos/services/default.nix](../../../nixos/services/default.nix)
+   - 共有サービス: `nixos/services/<name>/default.nix` + [nixos/services/default.nix](../../../nixos/services/default.nix)
+   - ロール固有サービス: `nixos/services/<name>/default.nix` + `nixos/profiles/<role>/default.nix` (例: [nixos/profiles/desktop/default.nix](../../../nixos/profiles/desktop/default.nix), [nixos/profiles/tower-server/default.nix](../../../nixos/profiles/tower-server/default.nix))
    - 新ハードウェア: `nixos/hardware/<name>.nix` + [nixos/hardware/default.nix](../../../nixos/hardware/default.nix)
    - デスクトップ新機能: `home/desktop/<name>.nix` + [home/desktop/default.nix](../../../home/desktop/default.nix)
 2. オプションは `my.*` 体系で定義する (例: `options.my.services.<name>.enable` を `mkEnableOption` で宣言する)．
