@@ -51,26 +51,20 @@ export async function cfApi(env: WorkerEnv, path: string, init: CfApiInit = {}):
   return data["result"];
 }
 
-function firstRecordId(result: unknown): string | null {
+function firstRecordField(result: unknown, field: "id" | "content"): string | null {
   if (!Array.isArray(result) || result.length === 0) return null;
   const first = result[0];
-  return isRecord(first) && typeof first["id"] === "string" ? first["id"] : null;
+  return isRecord(first) && typeof first[field] === "string" ? first[field] : null;
 }
 
 export async function getZoneId(env: WorkerEnv): Promise<string> {
   const cached = zoneIdCache.get(env.CF_ZONE_NAME);
   if (cached !== undefined) return cached;
   const zones = await cfApi(env, `/zones?name=${encodeURIComponent(env.CF_ZONE_NAME)}`);
-  const zoneId = firstRecordId(zones);
+  const zoneId = firstRecordField(zones, "id");
   if (zoneId === null) throw new Error(`Cloudflare zone not found: ${env.CF_ZONE_NAME}`);
   zoneIdCache.set(env.CF_ZONE_NAME, zoneId);
   return zoneId;
-}
-
-function firstRecordContent(result: unknown): string | null {
-  if (!Array.isArray(result) || result.length === 0) return null;
-  const first = result[0];
-  return isRecord(first) && typeof first["content"] === "string" ? first["content"] : null;
 }
 
 export async function readDnsARecords(
@@ -84,7 +78,7 @@ export async function readDnsARecords(
   const entries = await Promise.all(
     targets.map(async (name): Promise<[string, string | null]> => {
       const records = await cfApi(env, `/zones/${zoneId}/dns_records?type=A&name=${encodeURIComponent(name)}`);
-      return [name, firstRecordContent(records)];
+      return [name, firstRecordField(records, "content")];
     }),
   );
   return Object.fromEntries(entries);
@@ -99,7 +93,7 @@ export async function updateDnsRecords(env: WorkerEnv, domains: string[], target
   for (const name of targets) {
     const existing = await cfApi(env, `/zones/${zoneId}/dns_records?type=A&name=${encodeURIComponent(name)}`);
     const payload = JSON.stringify({ type: "A", name, content: targetIp, ttl: 60, proxied: false });
-    const recordId = firstRecordId(existing);
+    const recordId = firstRecordField(existing, "id");
     if (recordId !== null) {
       await cfApi(env, `/zones/${zoneId}/dns_records/${recordId}`, { method: "PUT", body: payload });
     } else {
