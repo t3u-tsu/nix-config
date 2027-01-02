@@ -297,4 +297,4 @@ layer-rule {
     place-within-backdrop true
 }
 debug { honor-xdg-activation-with-invalid-serial true; }
-include optional=true "@home-directory@/.config/niri/tablet.kdl"
+include optional=true "@home-directory@/.config/niri/tablet-output.kdl"
