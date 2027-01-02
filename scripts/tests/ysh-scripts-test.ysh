@@ -331,6 +331,76 @@ proc main() {
         ysh -c $sub_test -- $mock_repo
     }
 
+    run_case 'bitwarden.ysh: expired session re-unlock and non-interactive fallbacks' {
+      var expired_dir = "${_tmp_dir}/mock-bw-unlock"
+      var expired_bin = "${expired_dir}/bin"
+      mkdir -p $expired_bin
+
+      var expired_key_file = "${expired_dir}/master.key"
+      age-keygen -o $expired_key_file 2>/dev/null
+      var expired_raw_key = ''
+      read --all (&expired_raw_key) < $expired_key_file
+      var expired_item_json = toJson({
+        name: 'agenix-master-key',
+        notes: expired_raw_key,
+      })
+      write --end '' -- $expired_item_json > "${expired_dir}/item.json"
+      write -- '' > "${expired_dir}/unlock.log"
+
+      var expired_mock_bw = '''
+        #!/bin/sh
+        if [ "$1" = "status" ]; then
+          echo '{"status":"locked"}'
+          exit 0
+        fi
+        if [ "$1" = "lock" ]; then
+          exit 0
+        fi
+        if [ "$1" = "unlock" ]; then
+          echo "unlock" >> "$MOCK_BW_UNLOCK_LOG"
+          echo "fresh-session-123"
+          exit 0
+        fi
+        if [ "$1" = "get" ] && [ "$2" = "item" ]; then
+          if [ "$BW_SESSION" != "fresh-session-123" ]; then
+            echo "Vault is locked." >&2
+            exit 1
+          fi
+          cat "$MOCK_BW_ITEM_FILE"
+          exit 0
+        fi
+        exit 1
+        '''
+      write --end '' -- $expired_mock_bw > "${expired_bin}/bw"
+      chmod +x "${expired_bin}/bw"
+
+      var expired_test = '''
+        source scripts/lib/bitwarden.ysh
+
+        func ui_stdin_is_tty() { return (true) }
+
+        var identity = bw_try_master_identity('expired-session'; allow_sync=false, allow_unlock=true)
+        assert [identity.startsWith('AGE-SECRET-KEY-')]
+        assert [(read_file(ARGV[0]) or '').trim() === 'unlock']
+
+        setglobal ENV.BW_SESSION = 'expired-session'
+        var no_unlock = bw_try_master_identity('expired-session'; allow_sync=false, allow_unlock=false)
+        assert [no_unlock === '']
+        assert [(read_file(ARGV[0]) or '').trim() === 'unlock']
+
+        setglobal ENV.BW_SESSION = 'expired-session'
+        func ui_stdin_is_tty() { return (false) }
+        var non_tty = bw_try_master_identity('expired-session'; allow_sync=false, allow_unlock=true)
+        assert [non_tty === '']
+        assert [(read_file(ARGV[0]) or '').trim() === 'unlock']
+
+        try { bw_agent_lock }
+        '''
+      var expired_path = "${expired_bin}:$[ENV.PATH]"
+      env -u ADMIN_TOKEN "PATH=${expired_path}" "BW_SESSION=expired-session" "MOCK_BW_ITEM_FILE=${expired_dir}/item.json" "MOCK_BW_UNLOCK_LOG=${expired_dir}/unlock.log" "AGENIX_BW_AGENT_SOCK=${expired_dir}/unused.sock" "AGENIX_BW_SESSION_TTL=60" \
+        ysh -c $expired_test -- "${expired_dir}/unlock.log"
+    }
+
     run_case 'fleet.ysh: double source and cross-depth load_fleet_from_nix' {
       var fleet_test = '''
         source scripts/nebula/lib/fleet.ysh

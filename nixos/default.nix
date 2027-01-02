@@ -8,6 +8,5 @@
     ./hardware
     ./dev-tools
     ./services
-    ./virtualisation
   ];
 }
