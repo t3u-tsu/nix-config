@@ -30,8 +30,13 @@ export type ServiceHealthStatus =
   | "switching_to_sbc"
   | "down";
 
-interface ServiceHealthCommon {
+export interface ServiceHealthState {
+  status: ServiceHealthStatus;
+  httpStatus: 200 | 503;
   mode: FailoverMode;
+  transition: TransitionState;
+  activeHost: ActiveHost;
+  sbcStatus: SbcLivenessStatus;
   gcpStatus: GcpLivenessStatus;
   modeDurationSec: number | null;
   transitionDurationSec: number | null;
@@ -39,83 +44,11 @@ interface ServiceHealthCommon {
   gcpConnectedForSec: number | null;
   autoFailover: boolean;
   failoverInSec: number | null;
+  recoverStableSec: number | null;
+  failbackInSec: number | null;
   lastSeenAgoSec: number | null;
   gcpLastSeenAgoSec: number | null;
 }
-
-type SbcHealthFields =
-  | {
-      sbcStatus: "online";
-      recoverStableSec: null;
-      failbackInSec: null;
-    }
-  | {
-      sbcStatus: "disconnected" | "offline" | "unknown";
-      recoverStableSec: null;
-      failbackInSec: null;
-    }
-  | {
-      sbcStatus: "recovering";
-      recoverStableSec: number;
-      failbackInSec: number | null;
-    };
-
-type ServiceHealthBase = ServiceHealthCommon & SbcHealthFields;
-
-export type ServiceHealthState =
-  | (ServiceHealthCommon & {
-      status: "healthy";
-      httpStatus: 200;
-      mode: "NORMAL";
-      transition: null;
-      activeHost: "sbc";
-      sbcStatus: "online";
-      failoverInSec: null;
-      recoverStableSec: null;
-      failbackInSec: null;
-      lastSeenAgoSec: null;
-    })
-  | (ServiceHealthBase & {
-      status: "failover";
-      httpStatus: 200;
-      mode: "FAILOVER";
-      transition: null;
-      activeHost: "gcp";
-      gcpStatus: "online";
-      failoverInSec: null;
-    })
-  | (ServiceHealthBase & {
-      status: "switching_to_gcp";
-      httpStatus: 503;
-      transition: "failing_over";
-      activeHost: null;
-    })
-  | (ServiceHealthBase & {
-      status: "switching_to_sbc";
-      httpStatus: 503;
-      transition: "failing_back";
-      activeHost: null;
-      failoverInSec: null;
-    })
-  | (ServiceHealthCommon & {
-      status: "down";
-      httpStatus: 503;
-      mode: "NORMAL";
-      transition: null;
-      activeHost: null;
-      sbcStatus: Exclude<SbcLivenessStatus, "online" | "recovering">;
-      recoverStableSec: null;
-      failbackInSec: null;
-    })
-  | (ServiceHealthBase & {
-      status: "down";
-      httpStatus: 503;
-      mode: "FAILOVER";
-      transition: null;
-      activeHost: null;
-      gcpStatus: "offline";
-      failoverInSec: null;
-    });
 
 export type SbcHostHealth =
   | { status: "online"; connected_for?: string }
@@ -138,61 +71,15 @@ export interface HealthModeInfo {
   transition_duration?: string;
 }
 
-export type HealthResponseBody =
-  | {
-      status: "healthy";
-      active_host: "sbc";
-      mode: HealthModeInfo & { current: "normal"; transition?: undefined; transition_duration?: undefined };
-      hosts: {
-        sbc: { status: "online"; connected_for?: string };
-        gcp: GcpHostHealth;
-      };
-    }
-  | {
-      status: "failover";
-      active_host: "gcp";
-      mode: HealthModeInfo & { current: "failover"; transition?: undefined; transition_duration?: undefined };
-      hosts: {
-        sbc: SbcHostHealth;
-        gcp: { status: "online"; connected_for?: string };
-      };
-    }
-  | {
-      status: "switching_to_gcp";
-      active_host: null;
-      mode: HealthModeInfo & { transition: "failing_over" };
-      hosts: {
-        sbc: SbcHostHealth;
-        gcp: GcpHostHealth;
-      };
-    }
-  | {
-      status: "switching_to_sbc";
-      active_host: null;
-      mode: HealthModeInfo & { transition: "failing_back" };
-      hosts: {
-        sbc: SbcHostHealth;
-        gcp: GcpHostHealth;
-      };
-    }
-  | {
-      status: "down";
-      active_host: null;
-      mode: HealthModeInfo & { current: "normal"; transition?: undefined; transition_duration?: undefined };
-      hosts: {
-        sbc: Exclude<SbcHostHealth, { status: "online" }>;
-        gcp: GcpHostHealth;
-      };
-    }
-  | {
-      status: "down";
-      active_host: null;
-      mode: HealthModeInfo & { current: "failover"; transition?: undefined; transition_duration?: undefined };
-      hosts: {
-        sbc: SbcHostHealth;
-        gcp: { status: "offline"; last_seen_ago?: string };
-      };
-    };
+export interface HealthResponseBody {
+  status: ServiceHealthStatus;
+  active_host: ActiveHost;
+  mode: HealthModeInfo;
+  hosts: {
+    sbc: SbcHostHealth;
+    gcp: GcpHostHealth;
+  };
+}
 
 export interface AgentSocketAttachment {
   role: AgentRole;

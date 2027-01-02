@@ -11,6 +11,7 @@ import { COLOR_AMBER, COLOR_GREEN, COLOR_RED, notifyDiscord } from "./discord/em
 import { formatDuration, isIpv4 } from "./lib/format.ts";
 import { getFailoverStub } from "./state.ts";
 import type {
+  DiscordEmbedField,
   FailoverOutcome,
   FailoverPatch,
   FailoverSnapshot,
@@ -19,6 +20,10 @@ import type {
 } from "./types.ts";
 
 const DNS_ERROR_NOTIFY_COOLDOWN_MS = 1800_000;
+
+function errorMessage(reason: unknown): string {
+  return reason instanceof Error ? reason.message : String(reason);
+}
 
 async function rollbackDnsRecords(
   env: WorkerEnv,
@@ -29,8 +34,7 @@ async function rollbackDnsRecords(
   try {
     await updateDnsRecords(env, domains, previousIp);
   } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
-    console.error(`Failed to roll back DNS records: ${reason}`);
+    console.error(`Failed to roll back DNS records: ${errorMessage(err)}`);
   }
 }
 
@@ -71,10 +75,30 @@ async function restoreProdDnsIfChanged(
     await updateDnsRecords(env, mismatched, sbcIp);
     await stub.appendEvent("ddns", `${mismatched.join(", ")} -> ${sbcIp} (restored, ${source})`).catch(() => {});
   } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
+    const reason = errorMessage(err);
     console.error(`Failed to restore PROD_DOMAINS (${source}): ${reason}`);
-    await stub.appendEvent("dns_error", `restore_prod_dns: ${reason}`).catch(() => {});
+    await appendDnsError(stub, `restore_prod_dns: ${reason}`);
   }
+}
+
+async function parkGcpDns(env: WorkerEnv, host: string): Promise<void> {
+  await updateDnsRecords(env, [host], GCP_PARKED_IP);
+}
+
+async function appendDnsError(stub: FailoverStateMachine, detail: string): Promise<void> {
+  await stub.appendEvent("dns_error", detail).catch(() => {});
+}
+
+function notifyDnsFailure(
+  env: WorkerEnv,
+  title: string,
+  description: string,
+  fields: DiscordEmbedField[],
+  schedule?: (promise: Promise<unknown>) => void,
+): Promise<void> | void {
+  const pending = notifyDiscord(env, { title, description, color: COLOR_AMBER, fields });
+  if (schedule !== undefined) schedule(pending);
+  else return pending;
 }
 
 async function parkGcpDnsAfterAbortedSync(
@@ -84,11 +108,11 @@ async function parkGcpDnsAfterAbortedSync(
   label: string,
 ): Promise<void> {
   try {
-    await updateDnsRecords(env, [host], GCP_PARKED_IP);
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
-    console.error(`Failed to park GCP DDNS (${label}): ${reason}`);
-    await stub.appendEvent("dns_error", `park_gcp_ddns: ${reason}`).catch(() => {});
+    await parkGcpDns(env, host);
+  } catch (reason) {
+    const message = errorMessage(reason);
+    console.error(`Failed to park GCP DDNS (${label}): ${message}`);
+    await appendDnsError(stub, `park_gcp_ddns: ${message}`);
   }
   await stub.patchState({ gcpSyncedIp: null });
 }
@@ -117,6 +141,19 @@ async function abortFailbackToNormal(
   });
 }
 
+async function abortFailoverToNormal(
+  env: WorkerEnv,
+  stub: FailoverStateMachine,
+  sbcIp: string | null,
+  detail: string,
+): Promise<void> {
+  await restoreProdDnsIfChanged(env, stub, "abort_failover", sbcIp);
+  await clearGcpDdnsBestEffort(env, stub, "abort_failover");
+  await stub.patchState({ transition: null, transitionLockUntilMs: null, gcpSyncedIp: null });
+  await stub.syncAlarm();
+  await stub.appendEvent("abort_failover", detail).catch(() => {});
+}
+
 export interface DdnsSyncResult {
   ok: boolean;
   error?: string;
@@ -127,64 +164,53 @@ export interface DdnsSyncResult {
 async function reportDnsSyncFailure(
   env: WorkerEnv,
   stub: FailoverStateMachine,
-  {
-    connectingIp,
-    domains,
-    error,
-    now,
-    lastDnsErrorNotifyMs,
-    schedule,
-  }: {
-    connectingIp: string;
-    domains: string[];
-    error: unknown;
-    now: number;
-    lastDnsErrorNotifyMs: number | null;
-    schedule?: (promise: Promise<unknown>) => void;
-  },
+  connectingIp: string,
+  domains: string[],
+  error: unknown,
+  now: number,
+  lastDnsErrorNotifyMs: number | null,
+  schedule?: (promise: Promise<unknown>) => void,
 ): Promise<string> {
-  const dnsSyncError = error instanceof Error ? error.message : String(error);
-  await stub.appendEvent("dns_error", dnsSyncError).catch(() => {});
+  const dnsSyncError = errorMessage(error);
+  await appendDnsError(stub, dnsSyncError);
   const shouldNotify =
     lastDnsErrorNotifyMs === null || now - lastDnsErrorNotifyMs >= DNS_ERROR_NOTIFY_COOLDOWN_MS;
   if (shouldNotify) {
     await stub.patchState({ lastDnsErrorNotifyMs: now });
-    const notification = notifyDiscord(env, {
-      title: "DDNS Sync Failed",
-      description: dnsSyncError,
-      color: COLOR_AMBER,
-      fields: [
+    await notifyDnsFailure(
+      env,
+      "DDNS Sync Failed",
+      dnsSyncError,
+      [
         { name: "Target IP", value: connectingIp, inline: true },
         { name: "Domains", value: domains.join(", ") || "none", inline: false },
       ],
-    });
-    if (schedule !== undefined) {
-      schedule(notification);
-    } else {
-      await notification;
-    }
+      schedule,
+    );
   }
   return dnsSyncError;
+}
+
+interface DdnsSyncOptions {
+  now: number;
+  lastDnsErrorNotifyMs: number | null;
+  schedule?: (promise: Promise<unknown>) => void;
+}
+
+interface SbcDdnsOptions extends DdnsSyncOptions {
+  connectingIp: string | null;
+  needSbcSync: boolean;
+  needProdSync: boolean;
+}
+
+interface GcpDdnsOptions extends DdnsSyncOptions {
+  connectingIp: string;
 }
 
 export async function syncSbcDdns(
   env: WorkerEnv,
   stub: FailoverStateMachine,
-  {
-    connectingIp,
-    now,
-    needSbcSync,
-    needProdSync,
-    lastDnsErrorNotifyMs,
-    schedule,
-  }: {
-    connectingIp: string | null;
-    now: number;
-    needSbcSync: boolean;
-    needProdSync: boolean;
-    lastDnsErrorNotifyMs: number | null;
-    schedule?: (promise: Promise<unknown>) => void;
-  },
+  { connectingIp, now, needSbcSync, needProdSync, lastDnsErrorNotifyMs, schedule }: SbcDdnsOptions,
 ): Promise<DdnsSyncResult> {
   if (connectingIp === null || (!needSbcSync && !needProdSync)) {
     return { ok: true, dnsSynced: [], dnsSyncError: null };
@@ -217,14 +243,9 @@ export async function syncSbcDdns(
     return { ok: true, dnsSynced, dnsSyncError: null };
   } catch (err) {
     // Leave sbcSyncedIp/prodSyncedIp unchanged so the next heartbeat retries DDNS automatically.
-    const dnsSyncError = await reportDnsSyncFailure(env, stub, {
-      connectingIp,
-      domains: domainsToSync,
-      error: err,
-      now,
-      lastDnsErrorNotifyMs,
-      schedule,
-    });
+    const dnsSyncError = await reportDnsSyncFailure(
+      env, stub, connectingIp, domainsToSync, err, now, lastDnsErrorNotifyMs, schedule,
+    );
     return { ok: false, error: dnsSyncError, dnsSynced: [], dnsSyncError };
   }
 }
@@ -232,17 +253,7 @@ export async function syncSbcDdns(
 export async function syncGcpDdns(
   env: WorkerEnv,
   stub: FailoverStateMachine,
-  {
-    connectingIp,
-    now,
-    lastDnsErrorNotifyMs,
-    schedule,
-  }: {
-    connectingIp: string;
-    now: number;
-    lastDnsErrorNotifyMs: number | null;
-    schedule?: (promise: Promise<unknown>) => void;
-  },
+  { connectingIp, now, lastDnsErrorNotifyMs, schedule }: GcpDdnsOptions,
 ): Promise<DdnsSyncResult> {
   const host = gcpDnsHost(env);
   const domains = [host];
@@ -267,14 +278,9 @@ export async function syncGcpDdns(
     }
     return { ok: true, dnsSynced, dnsSyncError: null };
   } catch (err) {
-    const dnsSyncError = await reportDnsSyncFailure(env, stub, {
-      connectingIp,
-      domains,
-      error: err,
-      now,
-      lastDnsErrorNotifyMs,
-      schedule,
-    });
+    const dnsSyncError = await reportDnsSyncFailure(
+      env, stub, connectingIp, domains, err, now, lastDnsErrorNotifyMs, schedule,
+    );
     return { ok: false, error: dnsSyncError, dnsSynced: [], dnsSyncError };
   }
 }
@@ -285,7 +291,7 @@ export async function clearGcpDdns(
   source: string,
 ): Promise<void> {
   const host = gcpDnsHost(env);
-  await updateDnsRecords(env, [host], GCP_PARKED_IP);
+  await parkGcpDns(env, host);
   await stub.patchState({ gcpSyncedIp: null });
   await stub.appendEvent("ddns", `${host} -> ${GCP_PARKED_IP} (parked, ${source})`).catch(() => {});
 }
@@ -297,16 +303,13 @@ async function clearGcpDdnsBestEffort(
 ): Promise<void> {
   try {
     await clearGcpDdns(env, stub, source);
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
-    console.error(`Failed to clear GCP DDNS (${source}): ${reason}`);
-    await stub.appendEvent("dns_error", `clear_gcp_ddns: ${reason}`).catch(() => {});
-    await notifyDiscord(env, {
-      title: "GCP DNS Cleanup Failed",
-      description: reason,
-      color: COLOR_AMBER,
-      fields: [{ name: "Source", value: source, inline: true }],
-    });
+  } catch (reason) {
+    const message = errorMessage(reason);
+    console.error(`Failed to clear GCP DDNS (${source}): ${message}`);
+    await appendDnsError(stub, `clear_gcp_ddns: ${message}`);
+    await notifyDnsFailure(
+      env, "GCP DNS Cleanup Failed", message, [{ name: "Source", value: source, inline: true }],
+    );
   }
 }
 
@@ -350,20 +353,13 @@ export async function performFailover(
           await postGceAction(env, token, "stop");
         } catch (err) {
           await stub.patchState({ transitionLockUntilMs: null }).catch(() => {});
-          const reason = err instanceof Error ? err.message : String(err);
           await stub
-            .appendEvent("abort_failover", `SBC recovered; GCE stop failed: ${reason}`)
+            .appendEvent("abort_failover", `SBC recovered; GCE stop failed: ${errorMessage(err)}`)
             .catch(() => {});
           return { action: "failover_pending", dryRun: false, gceStatus: gceNow.status };
         }
       }
-      await restoreProdDnsIfChanged(env, stub, "abort_failover", current.sbcIp);
-      await clearGcpDdnsBestEffort(env, stub, "abort_failover");
-      await stub.patchState({ transition: null, transitionLockUntilMs: null, gcpSyncedIp: null });
-      await stub.syncAlarm();
-      await stub
-        .appendEvent("abort_failover", "SBC recovered before DNS cutover; stopped GCE")
-        .catch(() => {});
+      await abortFailoverToNormal(env, stub, current.sbcIp, "SBC recovered before DNS cutover; stopped GCE");
       return { action: "abort_failover", dryRun: false };
     }
 
@@ -561,11 +557,7 @@ export async function evaluateFailover(
         if (gce.status !== "TERMINATED" && gce.status !== "STOPPING") {
           await postGceAction(env, token, "stop");
         }
-        await restoreProdDnsIfChanged(env, stub, "abort_failover", state.sbcIp);
-        await clearGcpDdnsBestEffort(env, stub, "abort_failover");
-        await stub.patchState({ transition: null, transitionLockUntilMs: null, gcpSyncedIp: null });
-        await stub.syncAlarm();
-        await stub.appendEvent("abort_failover", "SBC recovered before GCE ready; stopped GCE").catch(() => {});
+        await abortFailoverToNormal(env, stub, state.sbcIp, "SBC recovered before GCE ready; stopped GCE");
       }
       return { action: "abort_failover", dryRun, pingAgeSec: Math.floor(pingAgeMs / 1000) };
     }

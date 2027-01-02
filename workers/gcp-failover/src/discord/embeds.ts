@@ -8,6 +8,7 @@ import type {
   DiscordEmbed,
   DiscordEmbedField,
   DiscordNotification,
+  DiscordWebhookEditPayload,
   FailoverOutcome,
   LiveDnsStatus,
   LiveSbcStatus,
@@ -27,6 +28,22 @@ function clampFields(fields: DiscordEmbedField[]): DiscordEmbedField[] {
     ...field,
     value: field.value.slice(0, DISCORD_FIELD_VALUE_MAX),
   }));
+}
+
+export async function editDiscordOriginalResponse(
+  applicationId: string,
+  token: string,
+  payload: DiscordWebhookEditPayload,
+): Promise<void> {
+  const res = await fetch(`${DISCORD_API_BASE}/webhooks/${applicationId}/${token}/messages/@original`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    console.error(`Discord webhook follow-up failed (${res.status}): ${await res.text()}`);
+  }
 }
 
 const GCE_STATUS_LABELS: Record<string, string> = {
@@ -129,7 +146,7 @@ function healthEmbedColor(health: ServiceHealthState): number {
 }
 
 export async function buildStatusEmbed(env: WorkerEnv): Promise<DiscordEmbed> {
-  const { report, health } = await collectLiveStatus(env);
+  const { report, health } = await collectLiveStatus(env, { includeMetrics: false });
   const { sbc, gcp, dns, thresholds } = report;
 
   const autoText = report.autoFailover

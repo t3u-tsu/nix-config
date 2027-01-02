@@ -1,8 +1,13 @@
 import { jsonResponse } from "../lib/auth.ts";
 import { getFailoverStub } from "../state.ts";
 import type { ConfirmAction, DiscordCommandDefinition, DiscordInteraction, WorkerEnv } from "../types.ts";
-import { editDiscordOriginalResponse } from "./api.ts";
-import { buildFailoverEmbed, COLOR_AMBER, COLOR_GREEN, COLOR_RED } from "./embeds.ts";
+import {
+  buildFailoverEmbed,
+  COLOR_AMBER,
+  COLOR_GREEN,
+  COLOR_RED,
+  editDiscordOriginalResponse,
+} from "./embeds.ts";
 
 const CONFIRM_TTL_SEC = 300;
 

@@ -8,7 +8,6 @@ import {
 import { getFailoverStub } from "../state.ts";
 import type { DiscordInteraction, WorkerEnv } from "../types.ts";
 import { isRecord } from "../types.ts";
-import { editDiscordOriginalResponse } from "./api.ts";
 import { buildConfirmResponse, handleDiscordComponent, TORII_COMMAND_DEF } from "./commands.ts";
 import {
   buildFailoverEmbed,
@@ -17,6 +16,7 @@ import {
   buildStatusEmbed,
   buildSysEmbed,
   COLOR_RED,
+  editDiscordOriginalResponse,
 } from "./embeds.ts";
 
 const MAX_DISCORD_BODY_BYTES = 65536;
@@ -121,28 +121,20 @@ export async function verifyDiscordSignature(
   }
 }
 
-async function fetchBotApplicationId(botToken: string): Promise<string | null> {
-  const res = await fetch(`${DISCORD_API_BASE}/applications/@me`, {
+async function fetchDiscordSnowflake(
+  botToken: string,
+  path: string,
+  field: string,
+): Promise<string | null> {
+  const res = await fetch(`${DISCORD_API_BASE}${path}`, {
     headers: { Authorization: `Bot ${botToken}` },
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) return null;
   const raw: unknown = await res.json().catch(() => null);
   if (!isRecord(raw)) return null;
-  const id = raw["id"];
-  return typeof id === "string" && DISCORD_SNOWFLAKE_RE.test(id) ? id : null;
-}
-
-async function fetchChannelGuildId(botToken: string, channelId: string): Promise<string | null> {
-  const res = await fetch(`${DISCORD_API_BASE}/channels/${channelId}`, {
-    headers: { Authorization: `Bot ${botToken}` },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  });
-  if (!res.ok) return null;
-  const raw: unknown = await res.json().catch(() => null);
-  if (!isRecord(raw)) return null;
-  const guildId = raw["guild_id"];
-  return typeof guildId === "string" && DISCORD_SNOWFLAKE_RE.test(guildId) ? guildId : null;
+  const value = raw[field];
+  return typeof value === "string" && DISCORD_SNOWFLAKE_RE.test(value) ? value : null;
 }
 
 export async function handleDiscordSync(request: Request, env: WorkerEnv): Promise<Response> {
@@ -177,7 +169,7 @@ export async function handleDiscordSync(request: Request, env: WorkerEnv): Promi
     }
     applicationId = rawApplicationId;
   } else {
-    applicationId = await fetchBotApplicationId(env.DISCORD_BOT_TOKEN);
+    applicationId = await fetchDiscordSnowflake(env.DISCORD_BOT_TOKEN, "/applications/@me", "id");
     if (applicationId === null) {
       return jsonResponse({ error: "failed_to_resolve_application_id" }, 502);
     }
@@ -186,7 +178,11 @@ export async function handleDiscordSync(request: Request, env: WorkerEnv): Promi
   const rawGuildId = body["guildId"];
   let scopedGuildId: string | null = null;
   if (rawGuildId === "auto" && env.DISCORD_NOTIFY_CHANNEL_ID) {
-    scopedGuildId = await fetchChannelGuildId(env.DISCORD_BOT_TOKEN, env.DISCORD_NOTIFY_CHANNEL_ID);
+    scopedGuildId = await fetchDiscordSnowflake(
+      env.DISCORD_BOT_TOKEN,
+      `/channels/${env.DISCORD_NOTIFY_CHANNEL_ID}`,
+      "guild_id",
+    );
   } else if (rawGuildId !== undefined && rawGuildId !== null && rawGuildId !== "") {
     if (typeof rawGuildId !== "string" || !DISCORD_SNOWFLAKE_RE.test(rawGuildId)) {
       return jsonResponse({ error: "invalid_guild_id" }, 400);

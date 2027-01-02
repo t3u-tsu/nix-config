@@ -94,7 +94,7 @@ function readSnapshot(stored: unknown): FailoverSnapshot {
     transition: isTransition(stored["transition"]) ? stored["transition"] : null,
     transitionStartedAtMs: optNumber(stored["transitionStartedAtMs"]),
     transitionLockUntilMs: optNumber(stored["transitionLockUntilMs"]),
-    autoFailover: stored["autoFailover"] !== undefined ? stored["autoFailover"] === true : stored["paused"] !== true,
+    autoFailover: typeof stored["autoFailover"] === "boolean" ? stored["autoFailover"] : true,
     autoResumeAtMs: optNumber(stored["autoResumeAtMs"]),
     lastPingMs: optNumber(stored["lastPingMs"]),
     gcpLastSeenMs: optNumber(stored["gcpLastSeenMs"]),
@@ -212,6 +212,26 @@ function readAttachment(raw: unknown): AgentSocketAttachment | null {
   };
 }
 
+function disconnectedAgentConnection(): AgentConnectionInfo {
+  return { connected: false, ip: null, connectedAtMs: null, lastSeenMs: null };
+}
+
+function disconnectedAgentReport(): LiveAgentReport {
+  return { ...disconnectedAgentConnection(), metrics: null };
+}
+
+function connectedAgentConnection(
+  attachment: AgentSocketAttachment,
+  lastSeenMs = attachment.lastSeenMs,
+): AgentConnectionInfo {
+  return {
+    connected: true,
+    ip: attachment.ip,
+    connectedAtMs: attachment.connectedAtMs,
+    lastSeenMs,
+  };
+}
+
 interface PendingMetricsResult {
   metrics: HostMetrics | null;
   timedOut: boolean;
@@ -265,22 +285,57 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
     return best;
   }
 
-  private resolvePendingForRole(role: AgentRole): void {
+  private resolvePending(matches: (pending: PendingMetricsRequest) => boolean): void {
     for (const [id, pending] of this.pendingMetrics.entries()) {
-      if (pending.role !== role) continue;
+      if (!matches(pending)) continue;
       clearTimeout(pending.timer);
       this.pendingMetrics.delete(id);
       pending.resolve({ metrics: null, timedOut: false, closed: true });
     }
   }
 
-  private resolvePendingForSocket(ws: WebSocket): void {
-    for (const [id, pending] of this.pendingMetrics.entries()) {
-      if (pending.ws !== ws) continue;
-      clearTimeout(pending.timer);
-      this.pendingMetrics.delete(id);
-      pending.resolve({ metrics: null, timedOut: false, closed: true });
+  private async recordSbcActivity(
+    ip: string | null,
+    now: number,
+    onPatched?: () => void,
+  ): Promise<void> {
+    const prev = await this.getState();
+    const recoveredSinceMs = prev.mode === "FAILOVER" ? (prev.recoveredSinceMs ?? now) : null;
+    const needSbcSync = Boolean(this.env.SBC_DNS_HOST) && ip !== null && ip !== prev.sbcSyncedIp;
+    const needProdSync = prev.mode === "NORMAL" && ip !== null && ip !== prev.prodSyncedIp;
+    await this.patchState({
+      modeChangedAtMs: prev.modeChangedAtMs ?? now,
+      lastPingMs: now,
+      sbcDisconnectedAtMs: null,
+      sbcIp: ip ?? prev.sbcIp,
+      recoveredSinceMs,
+    });
+    onPatched?.();
+    await this.syncAlarm();
+    if (ip !== null && (needSbcSync || needProdSync)) {
+      this.ctx.waitUntil(
+        syncSbcDdns(this.env, this, {
+          connectingIp: ip,
+          now,
+          needSbcSync,
+          needProdSync,
+          lastDnsErrorNotifyMs: prev.lastDnsErrorNotifyMs,
+          schedule: (promise) => this.ctx.waitUntil(promise),
+        }),
+      );
     }
+  }
+
+  private async recordGcpActivity(
+    ip: string | null,
+    now: number,
+    onPatched?: () => void,
+  ): Promise<void> {
+    const prev = await this.getState();
+    await this.patchState({ gcpLastSeenMs: now });
+    onPatched?.();
+    await this.syncAlarm();
+    this.scheduleGcpDdnsSync(ip, prev, now);
   }
 
   private scheduleGcpDdnsSync(ip: string | null, prev: FailoverSnapshot, now: number): void {
@@ -309,7 +364,7 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
     } catch {
       // Ignore already-closed sockets.
     }
-    this.resolvePendingForSocket(ws);
+    this.resolvePending((pending) => pending.ws === ws);
     if (attachment?.role !== "sbc") return;
 
     const remaining = this.ctx.getWebSockets("sbc").filter((s) => s !== ws);
@@ -365,38 +420,9 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
     server.serializeAttachment(attachment);
 
     if (role === "sbc") {
-      const prev = await this.getState();
-      const sbcIp = ip ?? prev.sbcIp;
-      const recoveredSinceMs = prev.mode === "FAILOVER" ? (prev.recoveredSinceMs ?? now) : null;
-      const needSbcSync = Boolean(this.env.SBC_DNS_HOST) && ip !== null && ip !== prev.sbcSyncedIp;
-      const needProdSync = prev.mode === "NORMAL" && ip !== null && ip !== prev.prodSyncedIp;
-
-      await this.patchState({
-        modeChangedAtMs: prev.modeChangedAtMs ?? now,
-        lastPingMs: now,
-        sbcDisconnectedAtMs: null,
-        sbcIp,
-        recoveredSinceMs,
-      });
-      await this.syncAlarm();
-
-      if (ip !== null && (needSbcSync || needProdSync)) {
-        this.ctx.waitUntil(
-          syncSbcDdns(this.env, this, {
-            connectingIp: ip,
-            now,
-            needSbcSync,
-            needProdSync,
-            lastDnsErrorNotifyMs: prev.lastDnsErrorNotifyMs,
-            schedule: (promise) => this.ctx.waitUntil(promise),
-          }),
-        );
-      }
+      await this.recordSbcActivity(ip, now);
     } else {
-      const prev = await this.getState();
-      await this.patchState({ gcpLastSeenMs: now });
-      await this.syncAlarm();
-      this.scheduleGcpDdnsSync(ip, prev, now);
+      await this.recordGcpActivity(ip, now);
     }
 
     return new Response(null, { status: 101, webSocket: client });
@@ -418,40 +444,9 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
       }
       ws.serializeAttachment({ ...attachment, lastSeenMs: now });
       if (attachment.role === "sbc") {
-        const prev = await this.getState();
-        const recoveredSinceMs = prev.mode === "FAILOVER" ? (prev.recoveredSinceMs ?? now) : null;
-        const ip = attachment.ip;
-        const needSbcSync = Boolean(this.env.SBC_DNS_HOST) && ip !== null && ip !== prev.sbcSyncedIp;
-        const needProdSync = prev.mode === "NORMAL" && ip !== null && ip !== prev.prodSyncedIp;
-
-        await this.patchState({
-          modeChangedAtMs: prev.modeChangedAtMs ?? now,
-          lastPingMs: now,
-          sbcDisconnectedAtMs: null,
-          sbcIp: ip ?? prev.sbcIp,
-          recoveredSinceMs,
-        });
-        sendPong(ws);
-        await this.syncAlarm();
-
-        if (ip !== null && (needSbcSync || needProdSync)) {
-          this.ctx.waitUntil(
-            syncSbcDdns(this.env, this, {
-              connectingIp: ip,
-              now,
-              needSbcSync,
-              needProdSync,
-              lastDnsErrorNotifyMs: prev.lastDnsErrorNotifyMs,
-              schedule: (promise) => this.ctx.waitUntil(promise),
-            }),
-          );
-        }
+        await this.recordSbcActivity(attachment.ip, now, () => sendPong(ws));
       } else {
-        const prev = await this.getState();
-        await this.patchState({ gcpLastSeenMs: now });
-        sendPong(ws);
-        await this.syncAlarm();
-        this.scheduleGcpDdnsSync(attachment.ip, prev, now);
+        await this.recordGcpActivity(attachment.ip, now, () => sendPong(ws));
       }
       return;
     }
@@ -593,15 +588,9 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
       now,
       staleTimeoutMsForRole(role, failoverAfterSec * 1000),
     );
-    if (fresh === null) {
-      return { connected: false, ip: null, connectedAtMs: null, lastSeenMs: null };
-    }
-    return {
-      connected: true,
-      ip: fresh.attachment.ip,
-      connectedAtMs: fresh.attachment.connectedAtMs,
-      lastSeenMs: fresh.attachment.lastSeenMs,
-    };
+    return fresh === null
+      ? disconnectedAgentConnection()
+      : connectedAgentConnection(fresh.attachment);
   }
 
   /**
@@ -617,7 +606,7 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
       staleTimeoutMsForRole(role, failoverAfterSec * 1000),
     );
     if (fresh === null) {
-      return { connected: false, ip: null, connectedAtMs: null, lastSeenMs: null, metrics: null };
+      return disconnectedAgentReport();
     }
 
     const id = crypto.randomUUID();
@@ -635,20 +624,17 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
     } catch {
       if (timer !== undefined) clearTimeout(timer);
       this.pendingMetrics.delete(id);
-      return { connected: false, ip: null, connectedAtMs: null, lastSeenMs: null, metrics: null };
+      return disconnectedAgentReport();
     }
 
     const result = await metricsPromise;
     if (result.closed) {
-      return { connected: false, ip: null, connectedAtMs: null, lastSeenMs: null, metrics: null };
+      return disconnectedAgentReport();
     }
     const latestLastSeenMs =
       readAttachment(fresh.ws.deserializeAttachment())?.lastSeenMs ?? fresh.attachment.lastSeenMs;
     return {
-      connected: true,
-      ip: fresh.attachment.ip,
-      connectedAtMs: fresh.attachment.connectedAtMs,
-      lastSeenMs: latestLastSeenMs,
+      ...connectedAgentConnection(fresh.attachment, latestLastSeenMs),
       metrics: result.metrics,
       ...(result.timedOut ? { timedOut: true } : {}),
     };
@@ -659,7 +645,7 @@ export class FailoverState extends DurableObject<WorkerEnv> implements FailoverS
    * requests targeting that role.
    */
   async closeSockets(role: AgentRole, reason = "closed"): Promise<void> {
-    this.resolvePendingForRole(role);
+    this.resolvePending((pending) => pending.role === role);
     for (const ws of this.ctx.getWebSockets(role)) {
       try {
         ws.close(1000, reason);
