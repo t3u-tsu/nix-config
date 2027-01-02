@@ -12,11 +12,47 @@
   ];
 
   config = {
+    nixpkgs.overlays = [
+      # ffado / libcamera / roc-toolkit are broken on 32-bit, so disable them there.
+      (final: prev: {
+        pkgsi686Linux = prev.pkgsi686Linux // {
+          pipewire = prev.pkgsi686Linux.pipewire.override {
+            ffadoSupport = false;
+            ffado = null;
+            libcamera = prev.pkgsi686Linux.libcamera.overrideAttrs (old: {
+              meta = (old.meta or { }) // {
+                platforms = [ ];
+              };
+            });
+            rocSupport = false;
+            roc-toolkit = null;
+          };
+        };
+      })
+
+      (final: prev: {
+        tree-sitter-grammars = prev.tree-sitter-grammars // {
+          tree-sitter-julia = prev.tree-sitter-grammars.tree-sitter-julia.overrideAttrs (old: {
+            nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
+              prev.tree-sitter
+              prev.nodejs
+            ];
+            patches = (old.patches or [ ]) ++ [ ../../../flake/patches/tree-sitter-julia-juxtaposition.patch ];
+            preBuild = (old.preBuild or "") + ''
+              tree-sitter generate
+            '';
+          });
+        };
+      })
+    ];
+
     my = {
       services.desktop.enable = lib.mkDefault true;
       hardware.pc-tools.enable = lib.mkDefault true;
       dev-tools.enable = lib.mkDefault true;
       privateConfig.allowUnprivilegedRead = lib.mkDefault true;
+      # Required by zotero (embeds prebuilt Firefox ESR 140 runtime).
+      nixpkgs.permittedInsecurePackageNames = [ "firefox-esr-140-bin-unwrapped" ];
     };
 
     nix.settings = {
