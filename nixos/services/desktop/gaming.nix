@@ -37,8 +37,6 @@ in
     programs = {
       steam = {
         enable = true;
-        remotePlay.openFirewall = true;
-        dedicatedServer.openFirewall = true;
         package = lib.mkIf cfg.nvidiaOffload.enable (
           pkgs.steam.override {
             extraEnv = {

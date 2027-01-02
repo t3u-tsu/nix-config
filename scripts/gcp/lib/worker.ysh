@@ -5,7 +5,8 @@
 # Sourced, never executed:
 #   source $_this_dir/lib/worker.ysh
 
-source $_this_dir/../../lib/common.ysh
+source $_this_dir/../../lib/fs.ysh
+source $_this_dir/../../lib/cli.ysh
 source $_this_dir/../../lib/bitwarden.ysh
 source $_this_dir/../../lib/age.ysh
 

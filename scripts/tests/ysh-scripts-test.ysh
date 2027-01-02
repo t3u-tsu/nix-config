@@ -25,9 +25,13 @@ proc main() {
   cd $_this_dir/../.. { setvar repo_root = PWD }
 
   cd $repo_root {
-    run_case 'common.ysh: helpers, sha512_crypt_hash, and with_umask' {
-      source scripts/lib/common.ysh
-      source scripts/lib/common.ysh
+    run_case 'fs.ysh, cli.ysh, password.ysh: helpers, sha512_crypt_hash, and with_umask' {
+      source scripts/lib/fs.ysh
+      source scripts/lib/fs.ysh
+      source scripts/lib/cli.ysh
+      source scripts/lib/cli.ysh
+      source scripts/lib/password.ysh
+      source scripts/lib/password.ysh
 
       assert [file_exists('flake.nix')]
       assert [dir_exists('scripts')]
@@ -414,7 +418,6 @@ proc main() {
     }
 
     run_case 'nix.ysh: nix_eval_json_file full file and attr projection' {
-      source scripts/lib/common.ysh
       source scripts/lib/nix.ysh
       source scripts/lib/nix.ysh
 
@@ -445,7 +448,7 @@ proc main() {
     }
 
     run_case 'deploy.ysh: SSOT list, errors, flake validation, and mocked commands' {
-      source scripts/lib/common.ysh
+      source scripts/lib/fs.ysh
       var list_res = io.captureAll(^(ysh scripts/deploy/deploy.ysh list))
       assert [list_res.status === 0]
       assert [list_res.stdout.contains('shosoin-tan -> t3u@shosoin-tan.internal')]
@@ -664,7 +667,7 @@ proc main() {
     }
 
     run_case 'failover.ysh: GCP_DNS_HOST guarding, failover update, and failback parking' {
-      source scripts/lib/common.ysh
+      source scripts/lib/fs.ysh
       var failover_bin = "${_tmp_dir}/failover-bin"
       var failover_log_dir = "${_tmp_dir}/failover-logs"
       mkdir -p $failover_bin $failover_log_dir
@@ -748,7 +751,8 @@ proc main() {
     }
 
     run_case 'rotate-watcher-key.ysh: happy path, rollback, --keep-old, --dry-run, and verify guard' {
-      source scripts/lib/common.ysh
+      source scripts/lib/fs.ysh
+      source scripts/lib/cli.ysh
       var rot_bin = "${_tmp_dir}/rotate-watcher-bin"
       var rot_log_dir = "${_tmp_dir}/rotate-watcher-logs"
       mkdir -p $rot_bin $rot_log_dir
@@ -918,7 +922,7 @@ proc main() {
       assert [rot_bad_res.status === 2]
     }
 
-    run_case 'restart-touchpad.ysh: uses common parent_dir' {
+    run_case 'restart-touchpad.ysh: parent_dir helper' {
       source scripts/hardware/restart-touchpad.ysh
       assert [parent_dir('/ysh') === '/']
       assert [parent_dir('/a/b/c') === '/a/b']
@@ -961,7 +965,7 @@ proc main() {
     }
 
     run_case 'nebula scripts: passphrase input, CA_DIR permissions, and plaintext key removal' {
-      source scripts/lib/common.ysh
+      source scripts/lib/fs.ysh
       var stdin_res = io.captureAll(^(write -- 'from-stdin' | ysh -c 'source scripts/nebula/rotate-ca.ysh; var p = read_ca_passphrase(); write -- $p'))
       assert [stdin_res.status === 0]
       assert [stdin_res.stdout.trim() === 'from-stdin']
@@ -1063,7 +1067,8 @@ proc main() {
     }
 
     run_case 'nebula rotate-ca.ysh: Bitwarden passphrase storage, rollback, and --no-bitwarden' {
-      source scripts/lib/common.ysh
+      source scripts/lib/fs.ysh
+      source scripts/lib/cli.ysh
       var nbw_test_dir = "${_tmp_dir}/nebula-bw"
       var nbw_mock_bin = "${nbw_test_dir}/bin"
       mkdir -p $nbw_mock_bin
@@ -1375,7 +1380,7 @@ proc main() {
     }
 
     run_case 'ssh-restore.ysh: --force replaces keypair atomically without .bak files' {
-      source scripts/lib/common.ysh
+      source scripts/lib/fs.ysh
 
       var ssh_restore_seed_key = "${_tmp_dir}/ssh-restore-seed"
       ssh-keygen -q -t ed25519 -N '' -f $ssh_restore_seed_key
@@ -1502,7 +1507,7 @@ proc main() {
     }
 
     run_case 'import-secrets.ysh: ca-only and half-present fail, single-node import succeeds' {
-      source scripts/lib/common.ysh
+      source scripts/lib/fs.ysh
       var import_repo = "${_tmp_dir}/import-repo"
       mkdir -p "${import_repo}/lib" "${import_repo}/scripts/nebula"
       write -- 'gitdir: /nonexistent' > "${import_repo}/.git"
@@ -1617,7 +1622,7 @@ proc main() {
     }
 
     run_case 'apply-staging.ysh: excludes swap files from encryption but fails residual check' {
-      source scripts/lib/common.ysh
+      source scripts/lib/fs.ysh
       var staging_repo = "${_tmp_dir}/apply-staging-repo"
       mkdir -p "${staging_repo}/scripts/secrets"
       cp -R scripts/lib "${staging_repo}/scripts/lib"

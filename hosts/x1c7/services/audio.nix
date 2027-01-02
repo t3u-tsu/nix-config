@@ -21,6 +21,10 @@ let
               -e '/Number 3/,/Priority/s/Priority 700/Priority 50/' \
               "$ucm/Intel/sof-hda-dsp/Hdmi.conf"
 
+            grep -q '[[:space:]]Priority 700$' "$ucm/Intel/sof-hda-dsp/Hdmi.conf"
+            grep -q '[[:space:]]Priority 100$' "$ucm/Intel/sof-hda-dsp/Hdmi.conf"
+            grep -q '[[:space:]]Priority 50$' "$ucm/Intel/sof-hda-dsp/Hdmi.conf"
+
             substituteInPlace "$ucm/HDA/HiFi-analog.conf" \
               --replace-fail 'PlaybackPriority 200' 'PlaybackPriority 900'
     '';

@@ -1,0 +1,59 @@
+name: Setup private repo deploy key
+description: Configure or clean up SSH access to the private nix-config flake input repository
+
+inputs:
+  mode:
+    description: Operation to perform (setup or cleanup)
+    required: false
+    default: setup
+  deploy-key:
+    description: SSH deploy key for the private repository (required when mode is setup)
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Validate mode
+      if: ${{ always() && inputs.mode != 'setup' && inputs.mode != 'cleanup' }}
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        echo "invalid mode: $MODE (expected setup or cleanup)" >&2
+        exit 1
+
+    - name: Set up deploy key
+      if: inputs.mode == 'setup'
+      shell: bash
+      env:
+        DEPLOY_KEY: ${{ inputs.deploy-key }}
+      run: |
+        if [ -z "$DEPLOY_KEY" ]; then
+          echo "deploy-key input is required when mode is setup" >&2
+          exit 1
+        fi
+        install -d -m 700 ~/.ssh
+        (umask 077; printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/nix-config-private)
+        echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> ~/.ssh/known_hosts
+        cat >> ~/.ssh/config <<'SSHCONF'
+        # >>> nix-config-private
+        Host github-nix-config-private
+          HostName github.com
+          User git
+          IdentityFile ~/.ssh/nix-config-private
+          IdentitiesOnly yes
+        # <<< nix-config-private
+        SSHCONF
+
+    - name: Clean up deploy key
+      if: ${{ always() && inputs.mode == 'cleanup' }}
+      shell: bash
+      run: |
+        rm -f ~/.ssh/nix-config-private
+        if [ -f ~/.ssh/config ]; then
+          sed -i '/^# >>> nix-config-private$/,/^# <<< nix-config-private$/d' ~/.ssh/config
+        fi
+        if [ -f ~/.ssh/known_hosts ]; then
+          sed -i '/^github\.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl$/d' ~/.ssh/known_hosts
+        fi

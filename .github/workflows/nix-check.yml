@@ -30,21 +30,10 @@ jobs:
           nix_path: nixpkgs=channel:nixos-unstable
 
       - name: Deploy key for the private flake input
-        env:
-          DEPLOY_KEY: ${{ secrets.NIX_CONFIG_PRIVATE_DEPLOY_KEY }}
-        run: |
-          install -d -m 700 ~/.ssh
-          (umask 077; printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/nix-config-private)
-          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> ~/.ssh/known_hosts
-          cat >> ~/.ssh/config <<'SSHCONF'
-          # >>> nix-config-private
-          Host github-nix-config-private
-            HostName github.com
-            User git
-            IdentityFile ~/.ssh/nix-config-private
-            IdentitiesOnly yes
-          # <<< nix-config-private
-          SSHCONF
+        uses: ./.github/actions/setup-private-repo
+        with:
+          mode: setup
+          deploy-key: ${{ secrets.NIX_CONFIG_PRIVATE_DEPLOY_KEY }}
 
       - name: Check Nix Flake
         run: nix flake check --show-trace --all-systems
@@ -63,14 +52,9 @@ jobs:
 
       - name: Clean up deploy key
         if: always()
-        run: |
-          rm -f ~/.ssh/nix-config-private
-          if [ -f ~/.ssh/config ]; then
-            sed -i '/^# >>> nix-config-private$/,/^# <<< nix-config-private$/d' ~/.ssh/config
-          fi
-          if [ -f ~/.ssh/known_hosts ]; then
-            sed -i '/^github\.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl$/d' ~/.ssh/known_hosts
-          fi
+        uses: ./.github/actions/setup-private-repo
+        with:
+          mode: cleanup
 
   convco-check:
     runs-on: ubuntu-latest
@@ -90,21 +74,10 @@ jobs:
           nix_path: nixpkgs=channel:nixos-unstable
 
       - name: Deploy key for the private flake input
-        env:
-          DEPLOY_KEY: ${{ secrets.NIX_CONFIG_PRIVATE_DEPLOY_KEY }}
-        run: |
-          install -d -m 700 ~/.ssh
-          (umask 077; printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/nix-config-private)
-          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> ~/.ssh/known_hosts
-          cat >> ~/.ssh/config <<'SSHCONF'
-          # >>> nix-config-private
-          Host github-nix-config-private
-            HostName github.com
-            User git
-            IdentityFile ~/.ssh/nix-config-private
-            IdentitiesOnly yes
-          # <<< nix-config-private
-          SSHCONF
+        uses: ./.github/actions/setup-private-repo
+        with:
+          mode: setup
+          deploy-key: ${{ secrets.NIX_CONFIG_PRIVATE_DEPLOY_KEY }}
 
       - name: Check Conventional Commits (convco)
         env:
@@ -126,11 +99,6 @@ jobs:
 
       - name: Clean up deploy key
         if: always()
-        run: |
-          rm -f ~/.ssh/nix-config-private
-          if [ -f ~/.ssh/config ]; then
-            sed -i '/^# >>> nix-config-private$/,/^# <<< nix-config-private$/d' ~/.ssh/config
-          fi
-          if [ -f ~/.ssh/known_hosts ]; then
-            sed -i '/^github\.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl$/d' ~/.ssh/known_hosts
-          fi
+        uses: ./.github/actions/setup-private-repo
+        with:
+          mode: cleanup

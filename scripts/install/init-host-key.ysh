@@ -5,7 +5,8 @@
 # Usage:
 #   scripts/install/init-host-key.ysh [target_root]
 
-source $_this_dir/../lib/common.ysh
+source $_this_dir/../lib/fs.ysh
+source $_this_dir/../lib/cli.ysh
 
 const DEFAULT_TARGET_ROOT = '/mnt'
 const HOST_KEY_PATH = 'etc/ssh/ssh_host_ed25519_key'
